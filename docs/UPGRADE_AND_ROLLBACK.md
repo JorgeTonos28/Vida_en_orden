@@ -1,5 +1,14 @@
 # Actualización y reversión de fases 3–7
 
+## Candidato de paridad Site/MCP · 28 noviembre 2026
+
+El `main` vigente confirmado es `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. La interfaz y los servicios recientes del Site se integran en un candidato local con migración aditiva 0013; falta PR, revisión y CI del nuevo HEAD. No se ha publicado ni cambiado una instalación.
+
+El Site usa números locales 0008–0010 que no representan las migraciones homónimas de GitHub. No se pueden comparar solo por el número. El planificador `sites-upgrade-migration-plan.mjs` es únicamente seco: requiere ledger/schema administrativos completos, crea nombres consecutivos posteriores al ledger, y omite solamente columnas verificadas; no ejecuta SQL ni cambia el ledger. El fixture sintético con ledger 11 terminó en 17 tras incorporar seis migraciones, con fallo deliberado/reversión y reintento. El ledger real no está disponible; no recomendar despliegue todavía.
+
+El esquema visible confirma los tres campos recientes de obligación, pero no determina el ledger ni los demás objetos. Sites no expuso una exportación/snapshot D1 nativa restaurable ni un mecanismo probado para actualizar el mismo Site aplicando solo pendientes. El respaldo lógico existente no contiene ledger/DDL/triggers/índices/metadatos completos. La puerta real requiere snapshot nativo, restauración aislada, inventario administrativo, artefacto final ensayado y autorización específica. No ejecutar `prepare:sites`, migración, publicación ni escritura productiva como sustituto. Ver [análisis de integración](SITE_MCP_INTEGRATION.md).
+
+
 ## Estado posterior a revisión #18
 
 Main0162720 ya integra #17. La corrección f5a0f81 exige autorización en todo commit nuevo y mantiene el cierre público false/null; #19 la incorpora por merge sin cambiar lib/tests/app ni el arnés nativo de recuperación. Orden pendiente #18 → #19, con nueva auditoría y CI de cada HEAD; no integrar o desplegar automáticamente. Para las primeras dos pruebas ficticias alojadas usar QA_HOSTED_EXECUTION_RUNBOOK, no otra instalación.

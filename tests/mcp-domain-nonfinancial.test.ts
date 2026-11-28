@@ -47,7 +47,7 @@ test("tarea completa/reabre ancestros, duplica, ordena, archiva y revierte archi
     const created=await f.run([a("p","task.create",{title:"Synthetic parent"}),a("c","task.create",{title:"Synthetic child",parentId:ref("p")})]);
     const [p,c]=created.receipt.results.map(r=>r.entityId!);
     await assert.rejects(()=>f.engine.prepare([a("p","task.complete",{id:p,done:true})]));
-    await f.run([a("c","task.complete",{id:c,done:true})]);
+    await f.run([a("c","task.complete",{id:c,done:true,keepParentPending:false})]);
     assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(p)?.done,1);
     await f.run([a("c","task.complete",{id:c,done:false}),a("dup","task.duplicate",{id:c}),a("archive","task.archive",{id:c,archived:true})]);
     assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(p)?.done,0);
@@ -55,6 +55,27 @@ test("tarea completa/reabre ancestros, duplica, ordena, archiva y revierte archi
     const task=f.sqlite.prepare("SELECT title,archived,order_index FROM home_tasks WHERE id=?").get(c);
     assert.equal(task?.title,"Synthetic renamed"); assert.equal(task?.archived,0); assert.equal(task?.order_index,0);
   } finally { f.close(); }
+});
+
+test("completar la última subtarea requiere una decisión explícita para la tarea madre",async()=>{
+ const f=domainFixture();try{
+  const made=await f.run([a("p","task.create",{title:"Synthetic explicit parent"}),a("c","task.create",{title:"Synthetic explicit child",parentId:ref("p")})]);const [parent,child]=made.receipt.results.map(r=>r.entityId!);
+  await assert.rejects(()=>f.engine.prepare([a("missing-choice","task.complete",{id:child,done:true})]),/Indica explícitamente/);
+  assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(child)?.done,0);
+  await f.run([a("keep-pending","task.complete",{id:child,done:true,keepParentPending:true})]);
+  assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(child)?.done,1);
+  assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(parent)?.done,0);
+  await f.run([a("complete-parent","task.complete",{id:child,done:true,keepParentPending:false})]);
+  assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(parent)?.done,1);
+ }finally{f.close();}
+});
+
+test("las tareas MCP comparten reglas de fecha de jerarquía con la interfaz",async()=>{
+ const f=domainFixture();try{
+  const made=await f.run([a("p","task.create",{title:"Synthetic dated parent",startDate:"2026-11-20",scheduledDate:"2026-11-25",dueDate:"2026-11-30"}),a("c","task.create",{title:"Synthetic dated child",parentId:ref("p"),startDate:"2026-11-21",scheduledDate:"2026-11-24",dueDate:"2026-11-29"})]);const child=made.receipt.results[1].entityId!;
+  await assert.rejects(()=>f.engine.prepare([a("worsen","task.update",{id:child,scheduledDate:"2026-11-27"})]),/posterior a la fecha para hacerla/);
+  assert.equal(f.sqlite.prepare("SELECT scheduled_date FROM home_tasks WHERE id=?").get(child)?.scheduled_date,"2026-11-24");
+ }finally{f.close();}
 });
 
 test("referencias inválidas, ciclos, fechas, duplicados y propietarios fallan sin efectos",async()=>{
@@ -120,7 +141,7 @@ test("actualiza área/proyecto/evento/contexto y configuración sin omitir el di
 test("mover subtarea recalcula ambos ancestros y un ciclo previo falla antes de escribir",async()=>{
  const f=domainFixture();try{
   const made=await f.run([a("one","task.create",{title:"Synthetic parent A"}),a("two","task.create",{title:"Synthetic parent B"}),a("child","task.create",{title:"Synthetic child",parentId:{$ref:"one"}})]);const [one,two,child]=made.receipt.results.map(r=>r.entityId!);
-  await f.run([a("done","task.complete",{id:child,done:true})]);assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(one)?.done,1);
+  await f.run([a("done","task.complete",{id:child,done:true,keepParentPending:false})]);assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(one)?.done,1);
   await f.run([a("move","task.update",{id:child,parentId:two})]);assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(one)?.done,0);assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(two)?.done,1);
   f.sqlite.prepare("UPDATE home_tasks SET parent_id=? WHERE id=?").run(child,two);
   const before=JSON.stringify(f.sqlite.prepare("SELECT * FROM home_tasks ORDER BY id").all());await assert.rejects(()=>f.engine.prepare([a("bad","task.update",{id:child,title:"Should not persist"})]));assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM home_tasks ORDER BY id").all()),before);
@@ -133,5 +154,22 @@ test("completado usa fecha de dominio y no rechaza el mismo día entre UTC/local
   const clock=()=>new Date("2026-11-25T02:00:00Z"),created=await runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic",{action:"createTask",title:"Synthetic midnight task"}),clock) as {id:string};
   await assert.rejects(()=>runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic",{action:"setDone",id:created.id,done:true,completedAt:"2026-11-25"}),clock));
   await runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic",{action:"setDone",id:created.id,done:true,completedAt:"2026-11-24"}),clock);assert.equal(f.sqlite.prepare("SELECT done FROM home_tasks WHERE id=?").get(created.id)?.done,1);
+ }finally{f.close();}
+});
+
+test("la interfaz escribe auditoría de tareas consultable por dominio y no mezcla finanzas",async()=>{
+ const f=domainFixture();try{
+  const {runWithDomainDatabase}=await import("../lib/domain/context.ts"),{action}=await import("../lib/domain/home-service.ts"),{createMcpReadService}=await import("../lib/mcp/read-service.ts");
+  const task=await runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic owner",{action:"createTask",title:"Synthetic audited task"})) as {id:string};
+  await runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic owner",{action:"updateTask",id:task.id,title:"Synthetic audited task updated"}));
+  await f.run([a("account","finance.account.create",{name:"Synthetic audited account",type:"bank",openingBalanceMinor:10000,openingBalanceDate:"2026-11-28"}),a("settings","finance.settings.update",{timezone:"America/Santo_Domingo",safetyBufferMinor:0,transferSameBankRateBps:0,transferAchRateBps:0,transferLbtrSurchargeMinor:0,transferBankFees:{}})]);
+  const reads=createMcpReadService(f.database,{userId:"synthetic-owner",email:"owner@example.test",fullName:"Synthetic owner"});
+  const home=await reads.listAuditLog({domain:"home",entity_id:task.id,query:"updated",limit:50}) as {items:Array<{entityType:string;action:string;metadata:Record<string,unknown>}>};
+  const finance=await reads.listAuditLog({domain:"finance",limit:50}) as {items:Array<{entityType:string}>};
+  assert.ok(home.items.some(item=>item.entityType==="task"&&item.action==="updated"&&(item.metadata.fields as string[]).includes("title")));
+  assert.ok(!home.items.some(item=>item.entityType==="account"));
+  assert.ok(finance.items.some(item=>item.entityType==="account"));
+  assert.ok(finance.items.some(item=>item.entityType==="settings"));
+  assert.ok(!finance.items.some(item=>item.entityType==="task"));
  }finally{f.close();}
 });

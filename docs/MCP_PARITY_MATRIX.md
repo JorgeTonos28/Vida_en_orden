@@ -1,5 +1,14 @@
 # Matriz de paridad MCP — fases 3–7 integradas
 
+## Candidato de integración Site/MCP · 28 noviembre 2026
+
+Las 31 herramientas conservan nombres y modo read-only; los esquemas opcionales suman filtros y campos compatibles para obligaciones, presupuesto, agenda, tareas, movimientos y auditoría. La implementación reusa `lib/finance-math.ts` y servicios de dominio. El PR candidato sincroniza funcionalidades recientes del Site; falta CI/revisión remota. Ningún cambio de Sites/D1 fue publicado.
+
+El catálogo pasa de 43 a 45 tipos: 19 no financieros y 26 financieros, con `finance.obligation.stop` y `finance.obligation.reactivate`. El ensayo local ejecuta 45 tipos en 57 escenarios sobre SQLite y D1/workerd; resultados sintéticos, sin aprobación humana ni ejecución productiva. Cierres compartidos: `MCP_BUSINESS_WRITES_ENABLED=false`, `QA_EXECUTION_RELEASE_ID=null`.
+
+La migración Site 0010 y GitHub 0010 tienen contenido diferente. La nueva 0013 no modifica archivos aplicados; un planificador seco ensaya aliases consecutivos basados en ledger nativo verificado. La simulación 11→17 y su reversión no certifican el ledger ni el mecanismo de actualización de Sites. Ver `SITE_MCP_INTEGRATION.md` y `PHASE2_UPGRADE_REHEARSAL.md`.
+
+
 Esta matriz describe el código del repositorio, no datos ni permisos de una instalación concreta. `Implementado` significa que existe código y prueba correspondiente. Cada instalación debe repetir la validación de conexión con sus propios datos.
 
 Main767f71f integra #4–#12. Issue #13 revalidó las 31 lecturas alojadas y ensayó restauración lógica/0012 local, sin negocio ni despliegue.166 pruebas aprobadas; ver ISSUE13_ACCEPTANCE_REPORT. Respaldo nativo/ledger, actualización administrativa y aceptación funcional de escrituras siguen pendientes. La restauración offline de prueba no agrega una herramienta de importación/restauración MCP.
@@ -13,7 +22,7 @@ Actualización de candidatos posterior a ca336b7: PR #17 corrige referencias con
 | Autorización de ejecución | commit directo y transporte MCP | Corrección de revisión #18: autorizador obligatorio/estricto, SQL sin bypass nulo, recibos recuperables sin repetir negocio; distribución cerrada | tests/mcp-engine-authorization.test.ts, QA_HOSTED_EXECUTION_RUNBOOK |
 | Recuperación/actualización | Sin herramienta MCP de importación | Export/restore nativo LOCAL y ledger incremental aprobados; Sites pendiente | scripts/verify-phase2-upgrade.mjs, PHASE2_UPGRADE_REHEARSAL, SITES_ADMIN_SUPPORT_REQUEST |
 | Descubrimiento e identidad | `get_capabilities`, `get_my_profile` | Implementado | `lib/mcp/server.ts`, `tests/mcp-auth.test.ts`, `tests/mcp-server.test.ts` |
-| Tareas | `search_tasks`, `get_task`, `list_task_relations` | Implementado | `lib/mcp/read-service.ts`, `tests/mcp-phase2.test.ts` |
+| Tareas | `search_tasks`, `get_task`, `list_task_relations` | Ancestros/descendientes, área/proyecto efectivos y discrepancias con IDs madre/hija; fechas comparten reglas del dominio | `lib/mcp/read-service.ts`, `lib/task-date-rules.ts`, pruebas MCP |
 | Áreas | `list_areas`, `get_area` | Implementado | `lib/mcp/read-service.ts` |
 | Proyectos | `list_projects`, `get_project` | Implementado | `lib/mcp/read-service.ts` |
 | Planificación | `list_calendar_events`, `get_calendar_event`, `get_agenda` | Implementado | `lib/mcp/read-service.ts`, pruebas MCP |
@@ -21,10 +30,10 @@ Actualización de candidatos posterior a ca336b7: PR #17 corrige referencias con
 | Catálogos financieros | `list_categories`, `list_concepts` | Implementado | `lib/mcp/read-service.ts` |
 | Movimientos | `search_transactions`, `get_transaction` | Implementado | `lib/mcp/read-service.ts`, filtros financieros |
 | Presupuesto | `get_budget`, `list_budget_allocations` | Implementado | `lib/mcp/read-service.ts`, `lib/finance-math.ts` |
-| Obligaciones | `list_obligations`, `get_obligation`, `list_obligation_occurrences` | Implementado | `lib/mcp/read-service.ts` |
+| Obligaciones | `list_obligations`, `get_obligation`, `list_obligation_occurrences` | Modalidades fija/variable, stop/reactivate, estados e historial de pagos; filtros por tipo/mes/período/estado/detención | `lib/mcp/read-service.ts`, `lib/finance-math.ts` |
 | Metas | `list_goals`, `get_goal`, `list_goal_entries` | Implementado | `lib/mcp/read-service.ts` |
 | Reportes | `get_finance_report` | Implementado | `lib/mcp/read-service.ts`, pruebas financieras |
-| Auditoría | `list_audit_log` | Implementado | `lib/mcp/read-service.ts` |
+| Auditoría | `list_audit_log` | Filtros hogar/finanzas y paginación; el dominio home registra cambios futuros de tareas/notas, sin backfill histórico | `lib/mcp/read-service.ts`, `lib/domain/home-service.ts` |
 | Configuración | `get_configuration` | Implementado | `lib/mcp/read-service.ts` |
 | Integridad | `validate_references` | Implementado | `lib/mcp/read-service.ts`, `tests/mcp-phase2.test.ts` |
 | Búsqueda transversal | `search_all` | Implementado | `lib/mcp/read-service.ts`, pruebas MCP |

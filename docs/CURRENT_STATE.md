@@ -1,6 +1,20 @@
 # Estado actual reproducible
 
-## Revisión vigente de #18 → #19 · 25 noviembre 2026
+## Corte de integración · 28 noviembre 2026
+
+GitHub API confirma que `main` sigue en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. El candidato local incorpora el código reciente del Site a las bases compartidas, amplía el MCP y prepara una migración de compatibilidad; todavía no está en GitHub ni publicado en Sites. No se copiaron datos privados.
+
+El candidato añade las últimas vistas y servicios de tareas/finanzas/calendario, reglas comunes de fechas, lecturas MCP extendidas y auditoría futura de tareas/notas. El catálogo MCP pasa de 43 a 45 operaciones al sumar detener/reactivar obligaciones. Decisiones sobre faltantes variables y cierre de la tarea madre quedan explícitas en la propuesta. `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null` se conservan.
+
+La migración histórica del Site `0010_obligation_stops.sql` colisiona por número con GitHub `0010_mcp_hardening.sql`. Ninguna se renumera retroactivamente: el nuevo SQL compartido es `0013_sites_domain_parity.sql`; un planificador seco asigna aliases consecutivos después del ledger real y omite solo columnas verificadas. El ensayo aislado con datos sintéticos pasó de ledger 11 a 17 y comprobó rollback/reintento. El ledger/DDL real de Sites sigue sin estar disponible, así que no se ha probado ni autorizado una actualización productiva.
+
+El Site personal inspeccionado permanece owner-only, con 31 lecturas MCP y escrituras deshabilitadas. Su respaldo lógico está fuera del repositorio y no es una copia restaurable de toda D1. No se modificó Site, D1, permisos ni secretos. Ver [integración Site/MCP](SITE_MCP_INTEGRATION.md) y [ensayo local de actualización](PHASE2_UPGRADE_REHEARSAL.md).
+
+Verificación local final: 208 pruebas (14 finanzas, 186 MCP, 4 auditoría, 4 recuperación), 0 omitidas; 45 operaciones/57 escenarios SQLite+D1; `audit:dependencies` sin vulnerabilidades, TypeScript y `verify:schema` aprobados, `audit:public` 290 archivos/0 hallazgos, build, D1 independiente, `verify:worker`, `verify:sites` y `verify:upgrade` aprobados. `lint` finaliza con 0 errores y 4 avisos de componentes sin uso. CI remoto obligatorio: consultar el estado del PR antes de integrar.
+
+La instalación no está lista para publicar: falta un snapshot D1 nativo consistente, ledger/DDL cotejado, restauración en una D1 aislada y confirmar que Sites aplica el código y solo las migraciones pendientes al mismo binding. `prepare:sites` no es un actualizador incremental. No fusionar, publicar ni habilitar escrituras automáticamente.
+
+## Registro histórico de revisión #18 → #19 · 25 noviembre 2026
 
 #19 incorpora por merge normal la corrección f5a0f81 de #18, sin diferencias en lib/tests/app; arnés de backup/restore/upgrade y CI propios preservados byte a byte. El árbol combinado audita 289 archivos sin hallazgos. Las 199 pruebas locales corresponden al mismo código de ejecución validado en #18; el CI de cada HEAD y la nueva conformidad siguen requeridos. Ver DEVELOPMENT_PROGRESS para trazabilidad y estado final de recuperación.
 

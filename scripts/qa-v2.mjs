@@ -34,7 +34,7 @@ try {
   check(child?.parentId === parent.id, "conserva la jerarquía recursiva");
   await post("setDone", { id: parent.id, done: true, completedAt: qaToday }, 400);
   console.log("PASS · impide completar la tarea madre con subtareas pendientes");
-  state = await post("setDone", { id: child.id, done: true, completedAt: qaToday });
+  state = await post("setDone", { id: child.id, done: true, completedAt: qaToday, keepParentPending: false });
   check(state.tasks.find((x) => x.id === parent.id)?.done === true, "propaga el completado hacia la tarea madre");
 
   state = await post("area.create", { name: `QA Hogar ${stamp}`, color: "#2463eb" });

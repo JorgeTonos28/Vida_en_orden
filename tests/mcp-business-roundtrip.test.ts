@@ -6,10 +6,10 @@ import {tmpdir} from "node:os";
 import {join,resolve,sep} from "node:path";
 import assert from "node:assert/strict";
 import {getPlatformProxy,unstable_splitSqlQuery} from "wrangler";
-test("all 43 operations: signed proposal, execution, exact persistence, read-back, audit and replay (SQLite isolated)",async()=>{
+test("all 45 operations: signed proposal, execution, exact persistence, read-back, audit and replay (SQLite isolated)",async()=>{
  const f=testDatabase();try{await businessRoundTrip(f.database);}finally{f.close();}
 });
-test("all 43 operations persist the approved delta under real local D1/workerd",async(t)=>{
+test("all 45 operations persist the approved delta under real local D1/workerd",async(t)=>{
  const root=mkdtempSync(join(tmpdir(),"veo-all-operations-")),config=join(root,"wrangler.json");let proxy;
  try{
   writeFileSync(config,JSON.stringify({name:"synthetic-all-operations",compatibility_date:"2026-05-15",compatibility_flags:["nodejs_compat"],d1_databases:[{binding:"DB",database_name:"synthetic-business",database_id:"00000000-0000-4000-8000-000000000000"}]}));

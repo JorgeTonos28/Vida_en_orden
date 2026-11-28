@@ -1,5 +1,15 @@
 # Historial de cambios
 
+## Paridad del Site y lecturas MCP · 2026-11-28
+
+- Integradas las funciones recientes de tareas, finanzas, obligaciones, calendario, transferencias e interfaces móviles junto con sus servicios de dominio; UI y MCP comparten reglas financieras y de fechas.
+- Extendidas las 31 lecturas para obligaciones fijas/variables y detenidas, pagos, presupuesto e ingresos comparables, jerarquía/agenda, transferencias y bitácora por dominio. Sin herramienta nueva para cambios solo visuales.
+- Añadidas `finance.obligation.stop` y `finance.obligation.reactivate`; decisiones de faltante variable y finalización de tarea madre quedan explícitas. Las escrituras de negocio siguen deshabilitadas.
+- Añadida migración aditiva 0013 y planificador seco para mapear migraciones de GitHub después de un ledger nativo verificado; sin reescribir 0008–0012 ni editar ledger. El ensayo sintético reproduce la colisión Site/GitHub 0010 y rollback/reintento.
+- Código aún candidato a PR/CI. La base productiva no se publicó ni migró; el ledger y respaldo D1 nativos de Sites continúan pendientes. Ver `docs/SITE_MCP_INTEGRATION.md`.
+- Verificación local completa: 208 pruebas aprobadas, 45 operaciones/57 escenarios, auditoría pública sin hallazgos, D1 independiente y ensayos Worker/Sites/upgrade aprobados; CI remoto pendiente del PR.
+
+
 ## Revisión de autorización obligatoria en el motor · 2026-11-25
 
 - commit exige autorizador y valida su resultado completo/vigente, release y huella antes de toda ejecución nueva; ausencia, excepción o datos inválidos deniegan writes_disabled sin efectos. El lote SQL no acepta un deadline nulo y audita la autorización atómicamente.

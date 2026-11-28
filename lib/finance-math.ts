@@ -35,11 +35,11 @@ export function transferFeeFor(
   return percent(achRateBps);
 }
 
-export type IncomeBudgetObligation = { id: string; title: string; kind: string; categoryId: string | null };
-export type IncomeBudgetOccurrence = { id: string; obligationId: string; dueDate: string; expectedMinor: number; paidMinor: number };
+export type IncomeBudgetObligation = { id: string; title: string; kind: string; categoryId: string | null; active?: boolean; stoppedFromMonth?: string | null; incomePaymentMode?: string; expensePaymentMode?: string };
+export type IncomeBudgetOccurrence = { id: string; obligationId: string; dueDate: string; expectedMinor: number; paidMinor: number; status?: string };
 export type IncomeBudgetRow = {
   id: string; month: string; obligationId: string; title: string; categoryId: string | null;
-  expectedMinor: number; receivedMinor: number; remainingMinor: number;
+  expectedMinor: number; receivedMinor: number; remainingMinor: number; paymentMode: string; status: string; stoppedFromMonth: string | null;
 };
 
 export function calculateIncomeBudgetRows(obligations: IncomeBudgetObligation[], occurrences: IncomeBudgetOccurrence[]): IncomeBudgetRow[] {
@@ -47,8 +47,12 @@ export function calculateIncomeBudgetRows(obligations: IncomeBudgetObligation[],
   return occurrences.flatMap((occurrence) => {
     const obligation = byId.get(occurrence.obligationId);
     if (!obligation || obligation.kind !== "income") return [];
+    const month = occurrence.dueDate.slice(0, 7);
+    const historicalReceipt = occurrence.status === "paid" || occurrence.status === "cancelled" && occurrence.paidMinor > 0;
+    if (!obligationActiveForMonth({ active: obligation.active ?? true, stoppedFromMonth: obligation.stoppedFromMonth }, month) && !historicalReceipt) return [];
+    if (occurrence.status === "cancelled" && occurrence.paidMinor <= 0) return [];
     const expectedMinor = Math.max(0, occurrence.expectedMinor);
-    const receivedMinor = Math.min(expectedMinor, Math.max(0, occurrence.paidMinor));
+    const receivedMinor = Math.max(0, occurrence.paidMinor);
     return [{
       id: `income-${occurrence.id}`,
       month: occurrence.dueDate.slice(0, 7),
@@ -57,7 +61,10 @@ export function calculateIncomeBudgetRows(obligations: IncomeBudgetObligation[],
       categoryId: obligation.categoryId,
       expectedMinor,
       receivedMinor,
-      remainingMinor: Math.max(0, expectedMinor - receivedMinor),
+      remainingMinor: occurrence.status === "paid" || occurrence.status === "cancelled" ? 0 : Math.max(0, expectedMinor - receivedMinor),
+      paymentMode: obligation.incomePaymentMode === "variable" ? "variable" : "fixed",
+      status: String(occurrence.status || (receivedMinor ? "partial" : "pending")),
+      stoppedFromMonth: obligation.stoppedFromMonth || null,
     }];
   });
 }
@@ -78,6 +85,7 @@ export type ObligationCommitment = {
   categoryId: string | null;
   coveredByBudget: boolean;
   reserveMonth: string;
+  stoppedFromMonth?: string | null;
 };
 export type ObligationOccurrenceCommitment = {
   id: string;
@@ -96,6 +104,11 @@ export type GoalCommitment = {
   coveredByBudget: boolean;
 };
 export type GoalContribution = { goalId: string; amountMinor: number; occurredOn: string };
+
+export function obligationActiveForMonth(obligation: { active: boolean; stoppedFromMonth?: string | null }, month: string) {
+  if (obligation.stoppedFromMonth) return month < obligation.stoppedFromMonth;
+  return obligation.active;
+}
 
 export function dateInTimeZone(value = new Date(), timeZone = "America/Santo_Domingo") {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -163,12 +176,12 @@ export function calculateCommitments(input: {
   const obligationProvision = new Map<string, number>();
   for (const occurrence of input.obligationOccurrences) {
     const obligation = obligationById.get(occurrence.obligationId);
-    if (!obligation || !obligation.active || obligation.kind !== "expense" || !occurrence.dueDate.startsWith(input.month)) continue;
+    if (!obligation || !obligationActiveForMonth(obligation, input.month) || obligation.kind !== "expense" || !occurrence.dueDate.startsWith(input.month) || occurrence.status === "cancelled") continue;
     obligationsDueThisMonth.add(obligation.id);
     const paidThisMonth = input.obligationPayments
       .filter((payment) => payment.status === "confirmed" && payment.occurrenceId === occurrence.id && payment.occurredOn.startsWith(input.month))
       .reduce((sum, payment) => sum + payment.amountMinor, 0);
-    const remaining = Math.max(0, occurrence.expectedMinor - occurrence.paidMinor);
+    const remaining = occurrence.status === "paid" ? 0 : Math.max(0, occurrence.expectedMinor - occurrence.paidMinor);
     const categoryId = obligation.categoryId || "";
     obligationProvision.set(categoryId, (obligationProvision.get(categoryId) || 0) + remaining + paidThisMonth);
   }
@@ -214,7 +227,7 @@ export function calculateCommitments(input: {
   const budgetRemainingMinor = budgetRows.reduce((sum, row) => sum + row.remainingMinor, 0);
 
   const obligationReservedMinor = input.obligations
-    .filter((item) => item.active && item.kind === "expense" && !obligationsDueThisMonth.has(item.id))
+    .filter((item) => obligationActiveForMonth(item, input.month) && item.kind === "expense" && !obligationsDueThisMonth.has(item.id))
     .reduce((sum, item) => sum + item.reservedMinor, 0);
   const goalReservedMinor = input.goals
     .filter((item) => item.status === "active" || item.status === "funded")

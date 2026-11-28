@@ -64,7 +64,7 @@ export type FinanceIncomeBudget = {
 };
 export type FinanceObligation = {
   id: string; title: string; concept: string; kind: string; expectedAmountMinor: number; reservedMinor: number;
-  accountId: string | null; categoryId: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; nextDueDate: string; active: boolean;
+  accountId: string | null; categoryId: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
 };
 export type FinanceOccurrence = {
   id: string; obligationId: string; dueDate: string; expectedMinor: number; paidMinor: number;
@@ -126,4 +126,5 @@ export const emptyData: AppData = {
   budgetLimit: null, sort: "manual", tasks: [], notes: [], movements: [], areas: [], projects: [], events: [], finance: emptyFinance,
 };
 
-export type ActionFn = (action: string, payload?: Record<string, unknown>) => Promise<void>;
+export type ActionOptions = { errorDisplay?: "global" | "inline" };
+export type ActionFn = (action: string, payload?: Record<string, unknown>, options?: ActionOptions) => Promise<void>;

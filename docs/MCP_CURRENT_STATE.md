@@ -1,5 +1,10 @@
 # Estado técnico MCP para una instalación nueva
 
+## Candidato Site/MCP · 28 noviembre 2026
+
+La base común incorpora un candidato para las funciones recientes del Site: lecturas ampliadas, 45 tipos de operación y migración aditiva 0013. Pendiente PR/CI/revisión; no está publicado. Obligaciones detenidas/modalidades, presupuesto/ingresos, calendario, jerarquía de tareas y bitácora por dominio comparten servicios/reglas. La actualización de producción sigue bloqueada por la ausencia de ledger/DDL completo y backup D1 nativo verificable; `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null` permanecen.
+
+
 Actualizado para la rama de fases 3–7. El estado integrado/deployado se distingue en CURRENT_STATE.md; este documento no registra una instalación personal.
 
 Este documento es una guía pública del código transferido. No contiene un inventario de usuarios, permisos, datos, URLs ni versiones privadas de una instalación concreta.

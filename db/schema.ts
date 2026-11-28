@@ -153,6 +153,9 @@ export const financeObligations = sqliteTable("finance_obligations", {
   categoryId: text("category_id"), frequency: text("frequency").notNull().default("monthly"),
   coveredByBudget: integer("covered_by_budget").notNull().default(1),
   reserveMonth: text("reserve_month").notNull().default(""),
+  incomePaymentMode: text("income_payment_mode").notNull().default("fixed"),
+  expensePaymentMode: text("expense_payment_mode").notNull().default("fixed"),
+  stoppedFromMonth: text("stopped_from_month"),
   nextDueDate: text("next_due_date").notNull(), active: integer("active").notNull().default(1),
   createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });

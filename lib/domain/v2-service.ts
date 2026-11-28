@@ -17,6 +17,12 @@ const now = domainNow;
 const today = () => dateInTimeZone(new Date(now()), "America/Santo_Domingo");
 const uid = () => crypto.randomUUID();
 const db = domainDatabase;
+const shiftMonth = (value: string, delta: number) => {
+  const [year, month] = value.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+const paymentMode = (value: unknown) => String(value) === "variable" ? "variable" : "fixed";
 
 function text(value: unknown, label: string, required = false) {
   const result = String(value ?? "").trim();
@@ -141,7 +147,9 @@ async function ensureConceptSchema() {
   await ensureColumns("finance_goals", [
     ["category_id", "TEXT"], ["covered_by_budget", "INTEGER NOT NULL DEFAULT 1"], ["used_minor", "INTEGER NOT NULL DEFAULT 0"],
   ]);
-  await ensureColumns("finance_obligations", [["covered_by_budget", "INTEGER NOT NULL DEFAULT 1"], ["reserve_month", "TEXT NOT NULL DEFAULT ''"]]);
+  await ensureColumns("finance_obligations", [
+    ["covered_by_budget", "INTEGER NOT NULL DEFAULT 1"], ["reserve_month", "TEXT NOT NULL DEFAULT ''"],
+  ]);
   await ensureColumns("finance_goal_entries", [
     ["concept", "TEXT NOT NULL DEFAULT ''"], ["voided_at", "TEXT"], ["updated_at", "TEXT NOT NULL DEFAULT ''"],
   ]);
@@ -408,7 +416,7 @@ export async function v2StateFor(ownerId: string) {
       budgets: computedBudgets,
       budgetAllocations: budgets.results.map((r) => ({ id: String(r.id), month: String(r.month), categoryId: String(r.category_id), assignedMinor: Number(r.assigned_minor), concept: String(r.concept || "Asignación base"), allocationType: String(r.allocation_type || "base") === "additional" ? "additional" : "base" })),
       incomeBudgets: incomeBudgetRows,
-      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), nextDueDate: String(r.next_due_date), active: Number(r.active) === 1 })),
+      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null })),
       occurrences: occurrences.results.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null })),
       goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status) })),
       goalEntries: goalEntries.results.map((r) => ({ id: String(r.id), goalId: String(r.goal_id), amountMinor: Number(r.amount_minor), occurredOn: String(r.occurred_on), concept: String(r.concept || ""), note: String(r.note || ""), voidedAt: r.voided_at ? String(r.voided_at) : null })),
@@ -876,6 +884,49 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     await audit(ownerId, "budget", id, "deleted");
     return;
   }
+  if (action === "finance.obligation.stop") {
+    const id = text(body.id, "La obligación", true);
+    const obligation = await database.prepare("SELECT id,active,stopped_from_month FROM finance_obligations WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
+    if (!obligation) throw new DomainReferenceError("Obligación no encontrada");
+    if (obligation.stopped_from_month) throw new Error("Esta obligación ya tiene una detención programada");
+    if (Number(obligation.active) !== 1) throw new Error("Esta obligación ya no está activa");
+    const currentMonth = today().slice(0, 7);
+    const effectiveMonth = text(body.effectiveMonth, "El mes de detención", true);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(effectiveMonth) || ![currentMonth, shiftMonth(currentMonth, 1)].includes(effectiveMonth)) {
+      throw new Error("La detención solo puede comenzar este mes o el próximo");
+    }
+    await database.batch([
+      database.prepare("UPDATE finance_obligations SET active=0,stopped_from_month=?,updated_at=? WHERE id=? AND owner_id=?").bind(effectiveMonth, stamp, id, ownerId),
+      database.prepare("UPDATE finance_obligation_occurrences SET status='cancelled',updated_at=? WHERE owner_id=? AND obligation_id=? AND due_date>=? AND status IN ('pending','partial')").bind(stamp, ownerId, id, `${effectiveMonth}-01`),
+    ]);
+    await audit(ownerId, "obligation", id, "stopped", { effectiveMonth });
+    return;
+  }
+  if (action === "finance.obligation.reactivate") {
+    const id = text(body.id, "La obligación", true);
+    const existing = await database.prepare("SELECT * FROM finance_obligations WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
+    if (!existing || !existing.stopped_from_month || Number(existing.active) === 1) throw new DomainReferenceError("No se encontró una obligación detenida para reactivar");
+    const requestedDue = date(body.nextDueDate, "El próximo vencimiento", true);
+    const openOccurrence = await database.prepare("SELECT id,due_date FROM finance_obligation_occurrences WHERE owner_id=? AND obligation_id=? AND status IN ('pending','partial') ORDER BY due_date,created_at LIMIT 1").bind(ownerId, id).first<Row>();
+    const cancelledOccurrence = openOccurrence ? null : await database.prepare("SELECT id,due_date,expected_minor,paid_minor FROM finance_obligation_occurrences WHERE owner_id=? AND obligation_id=? AND due_date=? AND status='cancelled' ORDER BY created_at LIMIT 1").bind(ownerId, id, requestedDue).first<Row>();
+    const duplicate = !openOccurrence && !cancelledOccurrence ? await database.prepare("SELECT id,status FROM finance_obligation_occurrences WHERE owner_id=? AND obligation_id=? AND due_date=? LIMIT 1").bind(ownerId, id, requestedDue).first<Row>() : null;
+    if (duplicate) throw new Error("Ya existe un vencimiento con esa fecha; elige otra fecha para evitar duplicados");
+    const effectiveDue = openOccurrence ? String(openOccurrence.due_date) : requestedDue;
+    const statements: D1PreparedStatement[] = [
+      database.prepare("UPDATE finance_obligations SET active=1,stopped_from_month=NULL,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?").bind(effectiveDue, stamp, id, ownerId),
+    ];
+    if (cancelledOccurrence) {
+      const paidMinor = Number(cancelledOccurrence.paid_minor || 0);
+      const status = paidMinor >= Number(cancelledOccurrence.expected_minor || 0) ? "paid" : paidMinor > 0 ? "partial" : "pending";
+      statements.push(database.prepare("UPDATE finance_obligation_occurrences SET status=?,updated_at=? WHERE id=? AND owner_id=?").bind(status, stamp, cancelledOccurrence.id, ownerId));
+    } else if (!openOccurrence) {
+      statements.push(database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(uid(), ownerId, id, requestedDue, Number(existing.expected_amount_minor || 0), 0, "pending", null, stamp, stamp));
+    }
+    await database.batch(statements);
+    await audit(ownerId, "obligation", id, "reactivated", { nextDueDate: effectiveDue, reusedOccurrence: !!openOccurrence || !!cancelledOccurrence });
+    return;
+  }
   if (action === "finance.obligation.create") {
     const id = uid();
     const amount = minor(body.expectedAmountMinor, "El importe", false);
@@ -883,6 +934,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const due = date(body.nextDueDate, "El vencimiento", true);
     const frequency = ["once", "weekly", "monthly", "yearly"].includes(String(body.frequency)) ? String(body.frequency) : "monthly";
     const kind = String(body.kind) === "income" ? "income" : "expense";
+    const incomeMode = paymentMode(body.incomePaymentMode);
+    const expenseMode = paymentMode(body.expensePaymentMode);
     const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
     if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
     const occurrenceId = uid();
@@ -899,13 +952,13 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (kind === "expense" && !categoryId) throw new Error("Toda obligación de gasto necesita una categoría presupuestaria");
     const coveredByBudget = kind === "expense";
     await database.batch([
-      database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,next_due_date,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", due, 1, stamp, stamp),
+      database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, due, 1, null, stamp, stamp),
       database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(occurrenceId, ownerId, id, due, amount, 0, "pending", null, stamp, stamp),
     ]);
     await rememberConcept(ownerId, concept);
-    await audit(ownerId, "obligation", id, "created");
+    await audit(ownerId, "obligation", id, "created", { incomePaymentMode: incomeMode, expensePaymentMode: expenseMode });
     return { id: id };
   }
   if (action === "finance.obligation.update") {
@@ -917,6 +970,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const due = date(body.nextDueDate, "El vencimiento", true);
     const frequency = ["once", "weekly", "monthly", "yearly"].includes(String(body.frequency)) ? String(body.frequency) : "monthly";
     const kind = String(body.kind) === "income" ? "income" : "expense";
+    const incomeMode = Object.prototype.hasOwnProperty.call(body, "incomePaymentMode") ? paymentMode(body.incomePaymentMode) : paymentMode(existing.income_payment_mode);
+    const expenseMode = Object.prototype.hasOwnProperty.call(body, "expensePaymentMode") ? paymentMode(body.expensePaymentMode) : paymentMode(existing.expense_payment_mode);
     const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
     if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
     if (body.accountId) await owned("finance_accounts", String(body.accountId), ownerId);
@@ -934,13 +989,14 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       const linkedPayment = await database.prepare("SELECT id FROM finance_transactions WHERE owner_id=? AND obligation_occurrence_id IN (SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? ) LIMIT 1").bind(ownerId, id).first<Row>();
       if (linkedPayment) throw new Error("No se puede cambiar el tipo de una obligación que ya tiene cobros o pagos registrados");
     }
-    const pending = await database.prepare("SELECT id,paid_minor FROM finance_obligation_occurrences WHERE owner_id=? AND obligation_id=? AND status!='paid' ORDER BY due_date,created_at LIMIT 1").bind(ownerId, id).first<Row>();
-    if (pending && Number(pending.paid_minor) > amount) throw new Error("El importe no puede ser menor que lo ya pagado o cobrado en el próximo vencimiento");
+    const pending = await database.prepare("SELECT id,paid_minor FROM finance_obligation_occurrences WHERE owner_id=? AND obligation_id=? AND status IN ('pending','partial') ORDER BY due_date,created_at LIMIT 1").bind(ownerId, id).first<Row>();
+    const variableMode = kind === "income" ? incomeMode === "variable" : expenseMode === "variable";
+    if (pending && Number(pending.paid_minor) > amount && !variableMode) throw new Error("El importe no puede ser menor que lo ya pagado o cobrado en el próximo vencimiento fijo");
     const coveredByBudget = kind === "expense" ? 1 : 0;
     const reserveMonth = reserved ? today().slice(0, 7) : "";
     const statements: D1PreparedStatement[] = [
-      database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
-        .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, due, stamp, id, ownerId),
+      database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
+        .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, due, stamp, id, ownerId),
     ];
     if (pending) {
       const paidMinor = Number(pending.paid_minor || 0);
@@ -952,13 +1008,14 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     }
     await database.batch(statements);
     await rememberConcept(ownerId, concept);
-    await audit(ownerId, "obligation", id, "updated", { kind, amount, due, frequency });
+    await audit(ownerId, "obligation", id, "updated", { kind, amount, due, frequency, incomePaymentMode: incomeMode, expensePaymentMode: expenseMode });
     return;
   }
   if (action === "finance.obligation.pay") {
     const occurrenceId = text(body.occurrenceId, "La ocurrencia", true);
     const occurrence = await database.prepare("SELECT * FROM finance_obligation_occurrences WHERE id=? AND owner_id=?").bind(occurrenceId, ownerId).first<Row>();
     if (!occurrence) throw new DomainReferenceError("Vencimiento no encontrado");
+    if (String(occurrence.status) === "cancelled") throw new Error("Este vencimiento está cancelado y no admite pagos ni cobros");
     const obligation = await database.prepare("SELECT * FROM finance_obligations WHERE id=? AND owner_id=?").bind(occurrence.obligation_id, ownerId).first<Row>();
     if (!obligation) throw new DomainReferenceError("Obligación no encontrada");
     const accountId = text(body.accountId || obligation.account_id, "La cuenta", true);
@@ -970,8 +1027,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const remaining = Number(occurrence.expected_minor) - Number(occurrence.paid_minor);
     if (remaining <= 0) throw new Error("Este vencimiento ya está pagado");
     const paid = minor(body.amountMinor, "El pago", false);
-    if (paid > remaining) throw new Error("El pago no puede superar el saldo pendiente del vencimiento");
     const type = String(obligation.kind) === "income" ? "income" : "expense";
+    const variableMode = type === "income"
+      ? paymentMode(obligation.income_payment_mode) === "variable"
+      : paymentMode(obligation.expense_payment_mode) === "variable";
     const description = text(body.description !== undefined ? body.description : (obligation.concept || obligation.title), "El concepto", true);
     const paymentMethod = type === "expense" && String(body.paymentMethod) === "transfer" ? "transfer" : "standard";
     const counterpartyBank = paymentMethod === "transfer" ? text(body.counterpartyBank, "El banco destino", true) : "";
@@ -994,7 +1053,12 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     await shared("home_projects", type === "expense" ? body.projectId : null);
     const transactionId = uid();
     const totalPaid = Number(occurrence.paid_minor) + paid;
-    const full = totalPaid >= Number(occurrence.expected_minor);
+    const shortfall = totalPaid < Number(occurrence.expected_minor);
+    if (variableMode && shortfall && typeof body.keepShortfall !== "boolean") {
+      throw new Error("Indica explícitamente si el faltante variable debe quedar pendiente o cerrar este vencimiento");
+    }
+    const keepShortfall = variableMode && shortfall && body.keepShortfall === true;
+    const full = !shortfall || (variableMode && !keepShortfall);
     const reservation = String(obligation.kind) === "expense" ? consumeReservation(Number(obligation.reserved_minor), paid) : { consumedMinor: 0, remainingReservedMinor: Number(obligation.reserved_minor) };
     const reservationMonth = reservation.consumedMinor ? String(obligation.reserve_month || "") : "";
     const statements = [
@@ -1006,10 +1070,14 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
         .bind(reservation.remainingReservedMinor, reservation.remainingReservedMinor ? String(obligation.reserve_month || today().slice(0, 7)) : "", stamp, obligation.id, ownerId),
     ];
     if (full && String(obligation.frequency) !== "once") {
-      const due = nextRecurringDate(String(occurrence.due_date), String(obligation.frequency));
-      statements.push(database.prepare("UPDATE finance_obligations SET next_due_date=?,updated_at=? WHERE id=? AND owner_id=?").bind(due, stamp, obligation.id, ownerId));
-      statements.push(database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-        .bind(uid(), ownerId, obligation.id, due, obligation.expected_amount_minor, 0, "pending", null, stamp, stamp));
+      const existingNext = await database.prepare("SELECT id,due_date FROM finance_obligation_occurrences WHERE owner_id=? AND obligation_id=? AND id!=? AND status IN ('pending','partial') AND due_date>? ORDER BY due_date,created_at LIMIT 1").bind(ownerId, obligation.id, occurrenceId, String(occurrence.due_date)).first<Row>();
+      const due = existingNext ? String(existingNext.due_date) : nextRecurringDate(String(occurrence.due_date), String(obligation.frequency));
+      const stopMonth = obligation.stopped_from_month ? String(obligation.stopped_from_month) : null;
+      if (!stopMonth || due.slice(0, 7) < stopMonth) {
+        statements.push(database.prepare("UPDATE finance_obligations SET next_due_date=?,updated_at=? WHERE id=? AND owner_id=?").bind(due, stamp, obligation.id, ownerId));
+        if (!existingNext) statements.push(database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+          .bind(uid(), ownerId, obligation.id, due, obligation.expected_amount_minor, 0, "pending", null, stamp, stamp));
+      }
     } else if (full) statements.push(database.prepare("UPDATE finance_obligations SET active=0,updated_at=? WHERE id=? AND owner_id=?").bind(stamp, obligation.id, ownerId));
     await database.batch(statements);
     await rememberConcept(ownerId, description);

@@ -119,7 +119,7 @@ test("una obligación de ingreso recurrente aparece automáticamente en el presu
   );
   assert.deepEqual(rows[0], {
     id: "income-o", month: "2026-11", obligationId: "i", title: "Pago App", categoryId: "otros",
-    expectedMinor: 250_000, receivedMinor: 50_000, remainingMinor: 200_000,
+    expectedMinor: 250_000, receivedMinor: 50_000, remainingMinor: 200_000, paymentMode: "fixed", status: "partial", stoppedFromMonth: null,
   });
 });
 

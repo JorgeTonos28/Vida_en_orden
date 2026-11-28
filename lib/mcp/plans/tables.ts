@@ -186,7 +186,10 @@ export const BUSINESS_TABLES = [
       "updated_at",
       "covered_by_budget",
       "reserve_month",
-      "concept"
+      "concept",
+      "income_payment_mode",
+      "expense_payment_mode",
+      "stopped_from_month"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
