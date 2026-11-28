@@ -10,9 +10,10 @@ const mappings:Record<string,{table:string;shared:boolean;columns:Record<string,
  "finance.account.update":{table:"finance_accounts",shared:false,columns:{name:"name",type:"type",bankName:"bank_name"}},
  "finance.category.update":{table:"finance_categories",shared:false,columns:{name:"name",kind:"kind",color:"color"}},
  "finance.obligation.update":{table:"finance_obligations",shared:false,columns:{title:"title",concept:"concept",kind:"kind",expectedAmountMinor:"expected_amount_minor",reservedMinor:"reserved_minor",accountId:"account_id",categoryId:"category_id",frequency:"frequency",incomePaymentMode:"income_payment_mode",expensePaymentMode:"expense_payment_mode",nextDueDate:"next_due_date"}},
+ "finance.obligation.reactivate":{table:"finance_obligations",shared:false,columns:{title:"title",concept:"concept",kind:"kind",expectedAmountMinor:"expected_amount_minor",reservedMinor:"reserved_minor",accountId:"account_id",categoryId:"category_id",frequency:"frequency",incomePaymentMode:"income_payment_mode",expensePaymentMode:"expense_payment_mode",nextDueDate:"next_due_date"}},
  "finance.goal.update":{table:"finance_goals",shared:false,columns:{title:"title",targetMinor:"target_minor",targetDate:"target_date",priority:"priority",accountId:"account_id",categoryId:"category_id",linkedTaskId:"linked_task_id",linkedProjectId:"linked_project_id"}},
 };
-export function patchFields(kind:string,fields:Record<string,Field>){return mappings[kind]?Object.fromEntries(Object.entries(fields).map(([key,field])=>[key,key==="id"?field:optional(field)])):fields;}
+export function patchFields(kind:string,fields:Record<string,Field>){return mappings[kind]?Object.fromEntries(Object.entries(fields).map(([key,field])=>[key,key==="id"||(kind==="finance.obligation.reactivate"&&key==="nextDueDate")?field:optional(field)])):fields;}
 export function patchDefinition(definition:ActionDefinition):ActionDefinition{return mappings[definition.kind]?{...definition,schema:definition.schema.refine(input=>Object.keys(input).length>1),inputSchema:{...definition.inputSchema,minProperties:2}}:definition;}
 /** Keeps domain validation/calculation in v2Action; only fills omitted form fields. */
 export async function mergeUpdate(kind:string,actor:McpIdentity,input:Record<string,unknown>){

@@ -23,7 +23,7 @@ export const financialActions: readonly ActionDefinition[] = [
  fin("finance.budget.set","finance_budgets",budget),fin("finance.budget.update","finance_budgets",{id,...budget,allocationType:enumeration(["base","additional"])}),
  fin("finance.budget.addition.create","finance_budgets",{...budget,concept:string(500,1),assignedMinor:integer(1)}),fin("finance.budget.delete","finance_budgets",{id}),
  fin("finance.obligation.create","finance_obligations",obligation),fin("finance.obligation.update","finance_obligations",{id,...obligation}),
- fin("finance.obligation.stop","finance_obligations",{id,effectiveMonth:month}),fin("finance.obligation.reactivate","finance_obligations",{id,nextDueDate:date}),
+ fin("finance.obligation.stop","finance_obligations",{id,effectiveMonth:month}),fin("finance.obligation.reactivate","finance_obligations",{id,...obligation}),
  fin("finance.obligation.pay","finance_transactions",{occurrenceId:id,accountId:o(id),occurredOn:o(date),amountMinor:integer(1),description:o(string(500,1)),keepShortfall:o(bool),taskId:o(n(id)),projectId:o(n(id)),...payment}),
  fin("finance.goal.create","finance_goals",goal),fin("finance.goal.update","finance_goals",{id,...goal}),
  fin("finance.goal.contribute","finance_goal_entries",{goalId:id,amountMinor:integer(1),occurredOn:o(date),note:o(string(2000))}),

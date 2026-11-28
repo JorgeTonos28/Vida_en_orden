@@ -5,7 +5,7 @@ Este documento conserva el plan real de siete fases del plan maestro y separa el
 
 ## Corte de integración · 28 noviembre 2026
 
-`main` confirmado por GitHub API en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. La integración del código actual del Site está en candidato local; pruebas locales 208/208; el CI remoto obligatorio se consulta en el PR. Ninguna instalación fue actualizada. Fase 2 amplía las 31 lecturas y los cambios visuales/dominio; fases 4–5 suman dos operaciones, para 45 tipos (19 no financieras y 26 financieras), probadas en 57 escenarios sintéticos. Las escrituras MCP continúan cerradas.
+`main` confirmado por GitHub API en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. La integración está abierta en PR #21; esta revisión corrige la reactivación de obligaciones y requiere su propio CI antes de integrar. Ninguna instalación fue actualizada. Fase 2 amplía las 31 lecturas y los cambios visuales/dominio; fases 4–5 suman dos operaciones, para 45 tipos (19 no financieras y 26 financieras), probadas en 57 escenarios sintéticos. Las escrituras MCP continúan cerradas.
 
 La divergencia numérica del Site/GitHub se ensaya mediante aliases secuenciales creados después del ledger nativo; fixture 11→17 aprobado. El ledger productivo y el mecanismo incremental de Sites no se pudieron inspeccionar/verificar. Mantener pendiente el despliegue, la restauración aislada y cualquier aprobación productiva. Ver `SITE_MCP_INTEGRATION.md`.
 
