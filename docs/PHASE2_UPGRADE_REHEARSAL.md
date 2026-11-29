@@ -4,7 +4,7 @@
 
 El commit público integrado es `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21–#23 están fusionados. `npm run verify:upgrade` sigue siendo un ensayo local/sintético. El fixture de divergencia con 11 entradas termina con seis aliases 0012–0017; las migraciones históricas se preservan byte por byte y el script solo prepara un plan. No es el ledger del Site personal ni determina sus migraciones pendientes.
 
-La instalación personal permanece sin cambios. Las herramientas disponibles no exponen su ledger/DDL completos ni un snapshot D1 restaurable, y no confirman un restore aislado. No se publicó ni migró la instalación.
+La instalación personal permanece sin cambios. El helper oficial de Sites abrió la fuente interna y el flujo alojado aplica migraciones antes de subir Worker. Las herramientas no exponen snapshot D1 restaurable, restore aislado ni ledger/DDL completos. No se sincronizó código, publicó ni migró la instalación.
 
 ## Registro histórico: ensayo de instalación hasta 0012
 
@@ -45,9 +45,9 @@ El límite de preparación persiste: las otras 17 tablas suman como máximo 2.00
 ## Actualización real y rollback
 
 - Obtener por canal administrativo soportado el snapshot íntegro, el ledger real, DDL/triggers/índices y el método para restaurar una copia aislada bajo control del propietario. El respaldo lógico no sustituye estos elementos.
-- La publicación parte de `67f19af49267011a284002ba1c56b6ecf763ff99`, pero Sites usa una fuente interna `cloudflare_artifact` separada del repositorio público. El artefacto debe construirse desde el commit de la rama interna vigente. Esta sesión no tuvo el helper interno para importar y empaquetar el candidato; no hay paquete listo.
+- La publicación parte de `67f19af49267011a284002ba1c56b6ecf763ff99`, pero Sites usa una fuente interna `cloudflare_artifact` separada del repositorio público. El helper oficial abrió esa fuente y puede empaquetar desde el commit interno. La sincronización no es automática: hay que copiar el código integrado preservando el manifiesto/configuración privada, crear un commit interno y empaquetarlo con el helper. No se hizo porque las migraciones deben esperar el ledger real; no hay paquete listo.
 - Con ledger y esquema aislados, ejecutar el planificador en modo plan, revisar cada alias/DDL y ensayar el paquete exacto. No usarlo como aplicador ni editar el ledger.
-- Confirmar con Sites el orden soportado de migraciones y Worker. Conservar mismo Site, binding, propietario, configuración y filas. Mantener `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
+- Sites documenta que el despliegue aplica migraciones alojadas antes de subir el Worker. Obtener confirmación de soporte sobre estado/recuperación si falla la carga y ensayar el paquete exacto en una D1 aislada. Conservar el mismo Site, binding, propietario, configuración y filas. Mantener `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
 - Rollback ordinario: volver al código anterior desde el historial de versiones; las migraciones aditivas y los datos permanecen. No restaurar D1 automáticamente. Recuperar datos requiere snapshot íntegro verificado, conciliación de operaciones posteriores y autorización independiente.
 
-La solicitud está preparada en [SITES_ADMIN_SUPPORT_REQUEST.md](SITES_ADMIN_SUPPORT_REQUEST.md), pero no se ha enviado.
+La solicitud se envió por el chat autenticado de soporte de OpenAI; la respuesta está pendiente. Véase [SITES_ADMIN_SUPPORT_REQUEST.md](SITES_ADMIN_SUPPORT_REQUEST.md).
