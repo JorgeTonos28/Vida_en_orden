@@ -4,9 +4,9 @@
 
 GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21, #22 y #23 están fusionados. El código integrado conserva 31 lecturas, 45 operaciones y las tres compuertas de escritura en `false / false / null`. La autorización WebAuthn productiva vence 60 segundos después de `approved_at`; consultar autorización no renueva el plazo.
 
-La instalación personal no recibió este código ni cambió durante este trabajo. Las herramientas de Sites permiten inspeccionar versiones/metadatos, binding, permisos, variables y páginas acotadas de filas. Sites usa un repositorio interno `cloudflare_artifact`, separado de GitHub; guardar/desplegar requiere el commit interno y su paquete. El push no publica automáticamente.
+La instalación personal no recibió este código ni cambió durante este trabajo. Sites usa una fuente interna `cloudflare_artifact`, separada de GitHub. El helper oficial abrió la fuente del mismo Site y puede generar un paquete a partir de un commit interno; no importa automáticamente `main`. Guardar/desplegar requiere el commit interno y el paquete exacto. Push no publica automáticamente.
 
-No existe en las herramientas disponibles una operación de snapshot/restore D1, lectura completa de ledger/DDL o aplicación incremental de migraciones. El historial de versiones permite volver al código, no revierte D1.
+El flujo de despliegue alojado aplica las migraciones antes de subir el Worker. Las herramientas no exponen snapshot/restore D1, lectura completa de ledger/DDL ni una acción de migración independiente. Si falla la carga tras aplicar DDL, no se debe asumir que la base se revirtió; revisar el ledger antes de reintentar. El historial de versiones permite volver al código, no revierte D1.
 
 ## Alcance y estado
 
@@ -45,7 +45,7 @@ El ensayo 11→17 no determina el ledger productivo. La sesión no expuso ledger
 
 ## Actualización y reversión
 
-La publicación requiere transferir `main` al repositorio interno de Sites, producir el paquete asociado al commit interno, revisar el ledger real y aplicar solo pendientes mediante una ruta soportada sobre el mismo binding. El orden entre esquema y Worker aún debe confirmarse. La reversión de código vuelve a una versión Sites anterior; migraciones aditivas y datos permanecen.
+La publicación sincroniza el código de `main` al repositorio interno de Sites, preserva su manifiesto/configuración privada y genera el paquete desde el commit interno exacto. Sites aplica las migraciones alojadas antes de subir el Worker. El plan incremental depende del ledger real; el ensayo aislado y la revisión del paquete deben preceder a cualquier publicación. Si la carga del Worker falla después del DDL, no asumir que D1 retrocedió. La reversión de código vuelve a una versión Sites anterior; migraciones aditivas y datos permanecen.
 
 El respaldo lógico de registros obtenido previamente se conserva fuera del repositorio. Es útil para cotejar y reconstruir registros, pero no equivale a una copia íntegra/restaurable de D1 con ledger, DDL, triggers, índices y metadatos internos. No se probó restauración sobre la base viva ni en una instancia productiva.
 
@@ -54,4 +54,4 @@ El respaldo lógico de registros obtenido previamente se conserva fuera del repo
 
 Los PR #21–#23 están fusionados en `main` y su CI obligatorio aprobó. El commit `${sha}` es la referencia pública integrada. Esto no acredita un paquete interno de Sites ni una publicación.
 
-El ensayo sintético de migraciones, las pruebas locales y el CI del repositorio no certifican una copia restaurable, el ledger real o la compatibilidad de publicación de un Site administrado. No se aplicaron migraciones ni se activaron escrituras alojadas.
+El ensayo sintético de migraciones, las pruebas locales y el CI del repositorio no certifican una copia restaurable ni el ledger real. La solicitud administrativa se envió por el chat de soporte autenticado; su respuesta está pendiente. No se sincronizó el código interno, no se publicó ni migró el Site, y las escrituras alojadas siguen deshabilitadas.
