@@ -56,3 +56,8 @@ La corrección de auditoría del PR #12 fue aprobada e integrada en main767f71f;
 El PR #12 implementa proyección de esquema y bootstrap autenticado; originales conservados y nueva 0011. El 503 de registro se corrigió en 5359d43 con tres regresiones nuevas,146 pruebas/CI/clon aprobados. Registro, conexión y firma de propuesta ya verificados; APPROVED y evidencia durable, seguidos de writes_disabled y cero negocio. Ver DEVELOPMENT_PROGRESS. El propietario no necesita otra credencial/instancia ni repetir una firma porque después expire el plan de prueba.
 
 El responsable autoriza las fases 3–7 en ramas dependientes. La exposición histórica sigue abierta; no se continúa la sustitución del repositorio y no bloquea este desarrollo. Se implementan y prueban componentes aislados sin habilitar escrituras reales. El seguimiento reproducible y los bloqueos están en `DEVELOPMENT_PROGRESS.md` y las pruebas humanas en `USER_ACCEPTANCE_TESTS.md`.
+
+
+## Siguiente gate de seguridad
+
+PR #23 prepara una política de ejecución productiva por propuesta, distinta de `synthetic-qa`. Aún no se activa ni se despliega. Para habilitarla en una instalación real se requiere integrar el PR, fijar el release ID del artefacto revisado, comprobar D1/ledger y respaldo, completar la credencial WebAuthn owner-only, y aprobar una publicación y migración incremental explícitas. La función de Sites disponible en esta sesión no expone el ledger interno ni un snapshot nativo restaurable.

@@ -4,6 +4,10 @@
  */
 export const MCP_BUSINESS_WRITES_ENABLED = false as const;
 
+/** Product-specific per-proposal WebAuthn authorization remains unarmed until a reviewed production activation. */
+export const MCP_PRODUCTION_EXECUTION_ENABLED = false as const;
+export const MCP_PRODUCTION_EXECUTION_RELEASE_ID: string | null = null;
+
 export type ChangePlanState =
   | "DRAFT"
   | "VALIDATED"

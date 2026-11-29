@@ -25,8 +25,10 @@ export const qaExecutionAuthorizationSchema = z.object({
   expiresAt: z.number().int().positive().safe(),
   permitDigest: z.string().regex(/^[a-f0-9]{64}$/),
   releaseId: z.string().regex(/^[a-f0-9]{40}$/),
+  policy: z.enum(["synthetic-qa", "production"]).optional(),
 }).strict();
-export type QaExecutionAuthorization = z.infer<typeof qaExecutionAuthorizationSchema>;
+export type ExecutionAuthorization = z.infer<typeof qaExecutionAuthorizationSchema>;
+export type QaExecutionAuthorization = ExecutionAuthorization;
 export async function executionCatalogDigest(registry: ActionRegistry) {
   return digest([...registry.values()].map(entry => ({kind:entry.kind,phase:entry.phase,risk:entry.risk,input:entry.inputSchema??null})).sort((a,b)=>a.kind<b.kind?-1:a.kind>b.kind?1:0));
 }
@@ -54,6 +56,6 @@ export async function authorizeQaExecution(input: {
     if(grant.issuedAt>now||grant.expiresAt<=now||grant.expiresAt<=grant.issuedAt||grant.expiresAt-grant.issuedAt>MAX_QA_PERMIT_MS)throw denied();
     if(grant.catalogDigest!==await executionCatalogDigest(input.registry))throw denied();
     await webAuthnVerifier({origin:context.origin,credentials:input.credentials}).verify(proof,await qaExecutionChallenge(grant),actor);
-    return {expiresAt:grant.expiresAt,releaseId:grant.releaseId,permitDigest:await digest({domain:"vida-en-orden/qa-authorization-record/v1",grant,proof})};
+    return {expiresAt:grant.expiresAt,releaseId:grant.releaseId,permitDigest:await digest({domain:"vida-en-orden/qa-authorization-record/v1",grant,proof}),policy:"synthetic-qa"};
   } catch { throw denied(); }
 }

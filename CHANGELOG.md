@@ -1,3 +1,7 @@
+## No publicado
+
+- PR #23 prepara autorización de ejecución productiva ligada a la aprobación WebAuthn de la propuesta exacta. Los gates siguen desactivados; no hay migraciones ni escrituras productivas.
+
 # Historial de cambios
 
 ## Historial de agenda por fecha local · 2026-11-29

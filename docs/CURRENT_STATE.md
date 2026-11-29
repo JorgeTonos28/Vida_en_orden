@@ -82,3 +82,8 @@ Registro y firma del propietario ya verificados; código revisado e integrado. R
 Las protecciones efectivas consultadas exigen PR/verify y bloquean force/delete, pero admiten cero aprobaciones y no exigen check actualizado con base. La cuenta ejecutora solo lee el oficial y publica en su fork. Se exige revisión humana por procedimiento; no se eluden controles ni se fusiona por tener CI verde.
 
 Continuidad/commits: DEVELOPMENT_PROGRESS. Informe: IMPLEMENTATION_REPORT. Aceptación: USER_ACCEPTANCE_TESTS. Actualización/rollback: UPGRADE_AND_ROLLBACK. Todo distingue verificación local, publicación y aceptación; fase 7 no se declara completada.
+
+
+## Autorización productiva
+
+El complemento de autorización productiva se prepara en PR #23, dependiente del arreglo de agenda del PR #22. Está separado del permiso QA y vuelve a validar la firma WebAuthn de la propuesta exacta antes de ejecutar. No cambia migraciones ni activa escrituras: los cierres de código y el release ID productivo siguen en falso/nulo. La instalación Sites no recibe este código hasta que el PR se revise e integre y luego se autorice explícitamente una actualización soportada.

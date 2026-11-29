@@ -41,3 +41,10 @@ Para retirar una credencial, quitarla de la configuración de esa instalación y
 0009 solo añade desafíos de registro con propietario, caducidad y consumición. Ninguna migración modifica saldos o entidades productivas. Revertir al código anterior con propuestas deshabilitadas deja tablas aditivas inactivas. No borrar tablas/restaurar D1 como rollback ordinario. El registro y las propuestas contienen datos del propietario y requieren una política de retención de desarrollo; el endurecimiento y recuperación se entregan separadamente.
 
 0010 invalida propuestas y aprobaciones anteriores sin evidencia durable. Deshabilitar propuestas y drenar requests al aplicar el upgrade; preparar nuevas versiones después. El diff incluye efectos por acción y el impacto financiero calculado, también ligado a la huella. La firma/evidencia permanece después del commit y una clave retirada se deniega antes de una ejecución nueva.
+
+
+## Autorización de ejecución productiva preparada
+
+El modo productivo ahora tiene una política separada del permiso `synthetic-qa`. Solo puede autorizar una ejecución una propuesta en estado aprobado cuya evidencia WebAuthn vigente vuelva a verificarse contra el propietario, la revisión, el digest exacto, la instalación D1, el origen HTTPS y el catálogo actual. La propuesta incluye en su digest el release y el hash del catálogo con que fue preparada; una versión o catálogo distinto invalida la autorización. La autorización de ejecución dura como máximo un minuto y queda registrada dentro del lote atómico; la clave y la firma no se copian a un token ni a una variable de entorno. El permiso QA no puede usarse para habilitar el modo productivo.
+
+Este cambio permanece preparado y cerrado: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`. Activarlo requerirá otro cambio de código revisado y aprobado, un release ID del artefacto exacto, configuración de la credencial del propietario y aprobación explícita antes de publicar. No hay migraciones nuevas en este complemento.
