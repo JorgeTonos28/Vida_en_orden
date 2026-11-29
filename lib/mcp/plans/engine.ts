@@ -2,7 +2,8 @@ import { financialImpact } from "./financial-impact.ts";
 import { initializeRuntimeMetadata, runtimeMetadata, requireRuntimeSchema, requireRuntimeMetadata, MCP_METADATA_VERSION } from "./metadata.ts";
 import { webAuthnVerifier } from "./approval.ts";
 import { DomainReferenceError } from "../../domain/errors.ts";
-import { MAX_QA_PERMIT_MS, qaExecutionAuthorizationSchema, type QaExecutionAuthorization } from "./qa-execution-policy.ts";
+import { executionCatalogDigest, MAX_QA_PERMIT_MS, qaExecutionAuthorizationSchema, type ExecutionAuthorization } from "./qa-execution-policy.ts";
+import { MAX_PRODUCTION_EXECUTION_WINDOW_MS } from "./production-execution-policy.ts";
 import { MCP_BUSINESS_WRITES_ENABLED } from "../future-contracts.ts";
 import { queryBudget } from "./budget.ts";
 import { parseBoundedJson } from "./limits.ts";
@@ -26,7 +27,8 @@ const MAX_CHANGED_ROWS = 100;
 const STATE_TABLES = BUSINESS_TABLES.filter(table=>table.name!=="audit_log");
 type RevisionBase = { proposalId:string; revision:number; expectedState:ProposalState; expectedDigest:string };
 type Stored = { proposal_id: string; revision: number; state: ProposalState; digest: string; payload: string; expires_at: number; base_revision: number };
-type EngineOptions = { actor: McpIdentity; registry: ActionRegistry; verifier: ApprovalVerifier; executionEnabled: boolean; authorizeExecution?:()=>Promise<QaExecutionAuthorization>; now?: () => Date; ttlMs?: number; queryLimit?: number };
+type ExecutionAuthorizationRequest = { proposal: Proposal };
+type EngineOptions = { actor: McpIdentity; registry: ActionRegistry; verifier: ApprovalVerifier; executionEnabled: boolean; executionAuthorizationMode?: "synthetic-qa" | "production"; executionReleaseId?: string | null; authorizeExecution?:(request?:ExecutionAuthorizationRequest)=>Promise<ExecutionAuthorization>; now?: () => Date; ttlMs?: number; queryLimit?: number };
 
 function changes(before: Snapshot, after: Snapshot, tables:ReadonlyArray<typeof BUSINESS_TABLES[number]> = BUSINESS_TABLES): RowChange[] {
   const result: RowChange[] = [];
@@ -199,7 +201,7 @@ export class ProposalEngine {
       const afterFinance = hasFinance ? await reads.getBudget({month,limit:1}) as {summary:Record<string,number>} : null;
       const impact = beforeFinance && afterFinance ? financialImpact(before,after,beforeFinance.summary,afterFinance.summary,now) : null;
       if(impact && ![...Object.values(impact.before),...Object.values(impact.after),...impact.accounts.flatMap(a=>[a.beforeMinor??0,a.afterMinor??0])].every(Number.isSafeInteger))throw new PlanError("numeric_limit","El impacto excede el rango entero seguro.",400);
-      const payload: PreparedPayload = { ...(impact?{financialImpact:impact}:{}), contractVersion: 1, metadataVersion:MCP_METADATA_VERSION, installationId: info.installation_id, ownerId: this.owner(), proposalId, revision, createdAt: now.getTime(), expiresAt, contextDate: dateInTimeZone(now, "America/Santo_Domingo"), baseRevision: info.business_revision, actions: resolved, changes: delta, results, risk: definitions.some((definition) => definition.risk === "R2") || delta.some(change=>change.table.startsWith("finance_")||change.table==="home_movements") ? "R2" : "R1" };
+      const payload: PreparedPayload = { ...(impact?{financialImpact:impact}:{}), contractVersion: 1, metadataVersion:MCP_METADATA_VERSION, executionReleaseId:this.options.executionReleaseId??null, executionCatalogDigest:await executionCatalogDigest(this.options.registry), installationId: info.installation_id, ownerId: this.owner(), proposalId, revision, createdAt: now.getTime(), expiresAt, contextDate: dateInTimeZone(now, "America/Santo_Domingo"), baseRevision: info.business_revision, actions: resolved, changes: delta, results, risk: definitions.some((definition) => definition.risk === "R2") || delta.some(change=>change.table.startsWith("finance_")||change.table==="home_movements") ? "R2" : "R1" };
       if(new TextEncoder().encode(canonicalize(payload)).byteLength>128*1024)throw new PlanError("diff_limit","La propuesta completa excede 128 KiB; divide el plan.",413);
       const fingerprint = await digest({ domain: "vida-en-orden/proposal/v1", payload });
       const revisionGuard = crypto.randomUUID();
@@ -312,19 +314,23 @@ export class ProposalEngine {
     const row = await this.database.prepare("SELECT result FROM mcp_executions WHERE proposal_id=? AND revision=? AND owner_id=?").bind(proposalId, revision, this.owner()).first<{ result: string }>();
     return row ? JSON.parse(row.result) as ExecutionReceipt : null;
   }
-  private async requireExecutionAuthorization(): Promise<QaExecutionAuthorization> {
+  private async requireExecutionAuthorization(request?:ExecutionAuthorizationRequest): Promise<ExecutionAuthorization> {
     try {
       if (typeof this.options.authorizeExecution !== "function") throw Error("Missing authorizer");
-      const authorization = qaExecutionAuthorizationSchema.parse(await this.options.authorizeExecution());
+      if (this.options.executionAuthorizationMode === "production" && !request) throw Error("A proposal-specific approval is required");
+      const authorization = qaExecutionAuthorizationSchema.parse(await this.options.authorizeExecution(request));
       const now = this.now().getTime();
-      if (!Number.isSafeInteger(now) || authorization.expiresAt <= now || authorization.expiresAt - now > MAX_QA_PERMIT_MS) throw Error("Invalid authorization window");
+      if (!Number.isSafeInteger(now) || authorization.expiresAt <= now || authorization.expiresAt - now > (authorization.policy === "production" ? MAX_PRODUCTION_EXECUTION_WINDOW_MS : MAX_QA_PERMIT_MS)) throw Error("Invalid authorization window");
+      if (this.options.executionAuthorizationMode === "production" && authorization.policy !== "production") throw Error("Production authorization required");
+      if (this.options.executionAuthorizationMode !== "production" && authorization.policy === "production") throw Error("Production authorization cannot arm QA");
       return authorization;
     } catch {
-      throw new PlanError("writes_disabled", "La ejecución QA no tiene una autorización válida y vigente.", 403);
+      throw new PlanError("writes_disabled", this.options.executionAuthorizationMode === "production" ? "La ejecución productiva no tiene una autorización válida y vigente." : "La ejecución QA no tiene una autorización válida y vigente.", 403);
     }
   }
   async businessWritesEnabled():Promise<boolean>{
     if(!MCP_BUSINESS_WRITES_ENABLED||!this.options.executionEnabled)return false;
+    if(this.options.executionAuthorizationMode === "production")return true;
     try{await this.requireExecutionAuthorization();return true;}catch{return false;}
   }
   async health() {
@@ -361,7 +367,6 @@ export class ProposalEngine {
     const existing = await this.executionResult(proposalId, revision);
     if (existing) { if (existing.digest !== fingerprint) throw new PlanError("digest_mismatch", "La huella no coincide."); return existing; }
     if (!this.options.executionEnabled) throw new PlanError("writes_disabled", "Las escrituras MCP reales permanecen deshabilitadas.", 403);
-    const executionAuthorization = await this.requireExecutionAuthorization();
     const proposal = await this.get(proposalId, revision);
     await requireRuntimeMetadata(this.database);
     if(proposal.payload.metadataVersion!==MCP_METADATA_VERSION)throw new PlanError("proposal_version_unsupported","Prepara una propuesta nueva con esta versión del motor.",403);
@@ -381,10 +386,12 @@ export class ProposalEngine {
       const archived = JSON.parse(evidence.evidence) as {channel:string;proof:unknown};
       if (archived.channel !== this.options.verifier.channel || (await this.options.verifier.verify(archived.proof,evidence.challenge,this.options.actor)).credentialId !== evidence.credential_id) throw Error("revoked");
     } catch { const concurrent = await this.executionResult(proposalId,revision);if(concurrent?.digest===fingerprint)return concurrent;throw new PlanError("approval_revoked","La credencial ya no es válida; prepara y aprueba nuevamente.",403); }
+    const executionAuthorization = await this.requireExecutionAuthorization({proposal});
     const executionId = crypto.randomUUID();
     const executionDeadline = Math.min(executionAuthorization.expiresAt, proposal.payload.expiresAt);
     const statements = [this.database.prepare("INSERT INTO mcp_execution_guards(execution_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM mcp_proposals p JOIN mcp_proposal_heads h ON h.proposal_id=p.proposal_id AND h.revision=p.revision JOIN mcp_approvals a ON a.proposal_id=p.proposal_id AND a.revision=p.revision JOIN mcp_approval_evidence e ON e.proposal_id=a.proposal_id AND e.revision=a.revision AND e.owner_id=a.owner_id AND e.digest=a.digest AND e.challenge=a.challenge AND e.credential_id=a.credential_id JOIN mcp_installation i ON i.id=1 WHERE p.proposal_id=? AND p.revision=? AND p.owner_id=? AND p.state='APPROVED' AND p.digest=? AND p.expires_at>? AND a.expires_at>? AND a.owner_id=p.owner_id AND a.digest=p.digest AND i.installation_id=? AND i.business_revision=p.base_revision AND i.metadata_version=1 AND e.evidence=? AND a.credential_id=? AND ? > CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)) THEN 1 ELSE 0 END").bind(executionId, proposalId, revision, this.owner(), fingerprint, this.now().getTime(), this.now().getTime(), proposal.payload.installationId,evidence.evidence,evidence.credential_id,executionDeadline)];
-    statements.push(this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) VALUES(?,?,?,?,'qa_execution_authorized',?,?)").bind(crypto.randomUUID(),this.owner(),proposalId,revision,this.now().getTime(),JSON.stringify(executionAuthorization)));
+    const authorizationEvent=executionAuthorization.policy==="production"?"production_execution_authorized":"qa_execution_authorized";
+    statements.push(this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),this.owner(),proposalId,revision,authorizationEvent,this.now().getTime(),JSON.stringify(executionAuthorization)));
     for (const change of proposal.payload.changes) {
       const table = BUSINESS_TABLES.find((entry) => entry.name === change.table);
       if (!table) throw new PlanError("invalid_delta", "Tabla no autorizada.", 403);
