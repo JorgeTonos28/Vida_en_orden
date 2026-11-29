@@ -18,6 +18,8 @@ La clasificación se deriva de las acciones validadas, el delta real del staging
 
 Los umbrales son conservadores y están versionados en `lib/mcp/plans/risk-policy.ts`. Cualquier cambio futuro de umbral o de semántica de una acción debe pasar revisión y pruebas; el nivel presentado por la propuesta se vuelve a calcular al ejecutar y una discrepancia bloquea el commit.
 
+El umbral de RD$50,000 suma los importes de las acciones financieras dentro de **una propuesta**. La variación de liquidez también se compara contra el estado previo de esa propuesta. Esta versión no acumula el total de varias propuestas R2 realizadas durante los cinco días; el permiso limita los tipos de riesgo, pero no impone un techo financiero global para todo el período. Esa exposición debe revisarse antes de habilitar R2 productivo. Para un primer ensayo de una sola tarea R1, se debe cerrar la ejecución de negocio inmediatamente después de verificar su recibo y auditoría.
+
 ## Permiso temporal R1/R2
 
 - El propietario inicia el flujo desde la página autenticada del Site y firma un desafío WebAuthn. La credencial se toma únicamente de `MCP_APPROVAL_CREDENTIALS` privado y se verifica con el origen HTTPS exacto.
