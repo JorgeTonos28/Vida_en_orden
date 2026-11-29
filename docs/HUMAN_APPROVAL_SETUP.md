@@ -1,4 +1,4 @@
-# Aprobación humana de propuestas (desarrollo)
+# Aprobación humana y autorización de ejecución productiva
 
 ## Estado de seguridad
 
@@ -34,9 +34,9 @@ La configuración y los IDs pertenecen exclusivamente a cada instalación. No su
 
 Todavía **no autorizada por esta entrega**: las escrituras productivas no están habilitadas ni desplegadas. La autorización de producción se mantiene separada de la ruta `synthetic-qa`: un permiso o credencial de QA solo sirve para datos sintéticos y nunca satisface la política productiva.
 
-La política productiva vuelve a leer y verificar la aprobación WebAuthn exacta antes de ejecutar. Exige coincidencia de propietario, instalación D1, origen HTTPS, release, catálogo, propuesta, revisión y digest; confirma la evidencia y el desafío consumido. El resultado de autorización conserva su vencimiento dentro del guard del lote atómico del motor, con idempotencia y auditoría. La aprobación no es un token reutilizable ni un permiso permanente.
+### Autorización de ejecución productiva preparada\n\nLa política productiva vuelve a leer y verificar la aprobación WebAuthn exacta antes de ejecutar. Exige coincidencia de propietario, instalación D1, origen HTTPS, release, catálogo, propuesta, revisión y digest; confirma la evidencia y el desafío consumido. El resultado de autorización conserva su vencimiento dentro del guard del lote atómico del motor, con idempotencia y auditoría. La aprobación no es un token reutilizable ni un permiso permanente.
 
-Antes de una futura habilitación se requiere un cambio de código explícito, revisado y con CI aprobado; configurar fuera del repositorio una credencial WebAuthn fijada para el propietario y el origen exacto del Site; identificar el release exacto revisado; validar el flujo en un entorno aislado; y obtener la autorización administrativa y del propietario para publicar y habilitarlo. Solo entonces podría fijarse un release productivo en código y abrirse el gate en un cambio posterior revisable. No hay activación alojada ni configuración productiva realizada por este PR.
+### Condiciones para cualquier habilitación futura\n\nAntes de una futura habilitación se requiere un cambio de código explícito, revisado y con CI aprobado; configurar fuera del repositorio una credencial WebAuthn fijada para el propietario y el origen exacto del Site; identificar el release exacto revisado; validar el flujo en un entorno aislado; y obtener la autorización administrativa y del propietario para publicar y habilitarlo. Solo entonces podría fijarse un release productivo en código y abrirse el gate en un cambio posterior revisable. No hay activación alojada ni configuración productiva realizada por este PR.
 
 En una futura activación productiva, la autorización para ejecutar comienza en el `approved_at` de la misma fila de aprobación asociada a la evidencia WebAuthn y vence a los 60 segundos. Se exige `now >= approved_at` y `now < approved_at + 60_000`; el vencimiento entregado al motor es el mínimo entre la expiración de la propuesta y `approved_at + 60_000`. Cada comprobación vuelve a verificar la evidencia, pero no renueva ni desplaza ese plazo. El TTL propio de la propuesta (hasta diez minutos) no extiende la ventana posterior a la firma.
 
