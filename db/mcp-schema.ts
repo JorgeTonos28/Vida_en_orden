@@ -57,6 +57,43 @@ export const mcp_schema_installation = sqliteTable("mcp_schema_installation", {
   check("mcp_schema_installation_digest",sql.raw("length(manifest_digest)=64")),
 ]);
 
+export const mcp_owner_authorization_challenges = sqliteTable("mcp_owner_authorization_challenges", {
+  challenge: text("challenge").notNull().primaryKey(),
+  owner_id: text("owner_id").notNull(),
+  installation_id: text("installation_id").notNull(),
+  origin: text("origin").notNull(),
+  release_id: text("release_id").notNull(),
+  catalog_digest: text("catalog_digest").notNull(),
+  created_at: integer("created_at").notNull(),
+  expires_at: integer("expires_at").notNull(),
+  used: integer("used").notNull().default(sql.raw("0")),
+}, () => [
+  check("mcp_owner_authorization_challenge_used", sql.raw("used IN (0,1)")),
+  check("mcp_owner_authorization_challenge_expiry", sql.raw("expires_at=created_at+120000")),
+  check("mcp_owner_authorization_challenge_digest", sql.raw("length(catalog_digest)=64")),
+]);
+
+export const mcp_owner_authorizations = sqliteTable("mcp_owner_authorizations", {
+  authorization_id: text("authorization_id").notNull().primaryKey(),
+  owner_id: text("owner_id").notNull(),
+  installation_id: text("installation_id").notNull(),
+  origin: text("origin").notNull(),
+  release_id: text("release_id").notNull(),
+  catalog_digest: text("catalog_digest").notNull(),
+  risk_scope: text("risk_scope").notNull(),
+  credential_id: text("credential_id").notNull(),
+  challenge: text("challenge").notNull().unique(),
+  evidence: text("evidence").notNull(),
+  authorized_at: integer("authorized_at").notNull(),
+  expires_at: integer("expires_at").notNull(),
+  revoked_at: integer("revoked_at"),
+}, (table) => [
+  index("mcp_owner_authorizations_active").on(table.owner_id, table.installation_id, table.expires_at),
+  check("mcp_owner_authorizations_scope", sql.raw("risk_scope='R1,R2'")),
+  check("mcp_owner_authorizations_expiry", sql.raw("expires_at=authorized_at+432000000")),
+  check("mcp_owner_authorizations_digest", sql.raw("length(catalog_digest)=64")),
+]);
+
 export const mcp_plan_audit = sqliteTable("mcp_plan_audit", {
   id: text("id").notNull().primaryKey(),
   owner_id: text("owner_id").notNull(),

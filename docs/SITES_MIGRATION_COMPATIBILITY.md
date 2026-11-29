@@ -6,7 +6,7 @@ GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`. El PR #25 pre
 
 La ruta histórica `prepare:sites` sigue siendo `freshInstallationOnly`. Para un Site nuevo se aplican sus migraciones oficiales completas mediante Sites. Para un Site existente compatible, el Worker puede inspeccionar el D1 al que ya está ligado y ejecutar el manifiesto fijo `/admin/mcp-schema`; esta ruta no consulta, falsifica ni actualiza `d1_migrations`.
 
-El instalador deriva sus sentencias de esquema de `drizzle/0008`–`0014`, valida objetos y columnas existentes contra variantes conocidas, añade únicamente faltantes en un lote D1 y verifica el resultado. La versión del manifiesto sigue al identificador más alto de migración; toda ampliación debe añadir una migración nueva, nunca reescribir una aplicada. Se detiene ante un esquema no reconocido. Detalles de seguridad, huellas, recuperación y rollback están en la guía del instalador.
+El instalador deriva sus sentencias de esquema de las migraciones versionadas, valida objetos y columnas existentes contra variantes conocidas, añade únicamente faltantes en un lote D1 y verifica el resultado. `main` llega a `0014`; este PR agrega `0015` aditivamente. La versión del manifiesto sigue al identificador más alto de migración; toda ampliación debe añadir una migración nueva, nunca reescribir una aplicada. Se detiene ante un esquema no reconocido. Detalles de seguridad, huellas, recuperación y rollback están en la guía del instalador.
 
 ## Matriz
 

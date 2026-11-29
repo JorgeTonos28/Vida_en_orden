@@ -23,7 +23,7 @@ La autorización para publicar código y la autorización de la página owner-on
 
 ## Historia de migraciones
 
-Las migraciones publicadas no se renumeran ni se editan retroactivamente. En instalaciones nuevas se ejecuta la cadena oficial completa. Para el esquema MCP compatible de una instalación existente, el instalador obtiene las sentencias DDL de las migraciones `0008`–`0014` desde el manifiesto generado y aplica solo objetos/columnas faltantes después de verificarlos directamente en D1. No consulta ni modifica `d1_migrations`.
+Las migraciones publicadas no se renumeran ni se editan retroactivamente. En instalaciones nuevas se ejecuta la cadena oficial completa. Para el esquema MCP compatible de una instalación existente, el instalador obtiene las sentencias DDL desde el manifiesto generado y aplica solo objetos/columnas faltantes después de verificarlos directamente en D1. `main` incluye `0008`–`0014`; este PR propone la migración aditiva `0015` de autorización temporal. No consulta ni modifica `d1_migrations`.
 
 Esto evita la colisión numérica histórica del `0010` original de Sites con el `0010_mcp_hardening.sql` de GitHub: los identificadores se conservan y la actualización MCP compatible usa definiciones comprobadas, no ordena ni reproduce aliases del ledger. El planificador histórico `scripts/sites-upgrade-migration-plan.mjs` sigue siendo una herramienta de proyección/ensayo; no se usa como migrador remoto ni como requisito para el instalador portable.
 

@@ -32,6 +32,7 @@ export async function authorizeProductionExecution(input: {
     const { database, actor, context, proposal, expectedReleaseId } = input;
     const now = input.now ?? Date.now();
     if (!Number.isSafeInteger(now) || !context || !expectedReleaseId || !/^[a-f0-9]{40}$/.test(expectedReleaseId) ||
+        proposal.payload.risk !== "R3" ||
         context.releaseId !== expectedReleaseId || !context.projectId || context.origin !== input.approvalOrigin ||
         proposal.state !== "APPROVED" || proposal.payload.proposalId !== proposal.proposalId ||
         proposal.payload.revision !== proposal.revision || proposal.payload.ownerId !== actor.userId ||

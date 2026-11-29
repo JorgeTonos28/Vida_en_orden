@@ -1,5 +1,13 @@
 ## No publicado
 
+### Autorización productiva proporcional al riesgo · 2026-11-29
+
+- Esta rama añade permiso WebAuthn temporal R1/R2 con vencimiento absoluto de cinco días, revocación, alcance de propietario/instalación/origen/release/catálogo y comprobación en el lote de ejecución.
+- R3 se calcula en servidor según acción, delta, alcance, importe e impacto de liquidez; conserva WebAuthn individual y ventana fija de 60 segundos desde `approved_at`.
+- La captura de propuestas expone campos recibidos, referencias verificadas e inferencias declaradas; los campos obligatorios faltantes y las inferencias que no coinciden bloquean la preparación.
+- Migración aditiva `0015_married_butterfly.sql` añade tablas de desafío y autorización. No se ha aplicado en Sites/D1 y las tres compuertas de escritura permanecen cerradas.
+- Pruebas focalizadas cubren vencimiento, revocación, bindings, clasificación de riesgo, captura ambigua y denegación de R3 sin firma específica.
+
 ### Instalador portable MCP para ChatGPT Sites · 2026-11-29
 
 - PR #25 abierto; CI en curso. Ruta administrativa owner-only `/admin/mcp-schema` inspecciona y añade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.

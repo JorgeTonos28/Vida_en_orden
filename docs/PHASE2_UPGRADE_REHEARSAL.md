@@ -4,7 +4,7 @@
 
 ## Estado y alcance vigentes · 29 de noviembre de 2026
 
-`verify:upgrade` sigue ensayando el planificador histórico, exclusivamente en D1 local sintética; con la migración 0014 nueva, su proyección aliasada termina en `0018`. Este planificador no se usa para instalar el esquema MCP en un Site existente compatible. El instalador propuesto `/admin/mcp-schema` inspecciona y extiende objetos MCP aditivos por el binding D1, sin leer ni cambiar `d1_migrations`. Ver [procedimiento actual](SITES_MCP_SCHEMA_INSTALL.md).
+`verify:upgrade` sigue ensayando el planificador histórico, exclusivamente en D1 local sintética; con la migración 0015 de autorización temporal, su proyección aliasada termina en `0019`. El arnés comprueba la creación aditiva de las dos tablas nuevas y conserva filas y vistas sintéticas. Este planificador no se usa para instalar el esquema MCP en un Site existente compatible. El instalador `/admin/mcp-schema` inspecciona y extiende objetos MCP aditivos por el binding D1, sin leer ni cambiar `d1_migrations`. Ver [procedimiento actual](SITES_MCP_SCHEMA_INSTALL.md).
 
 La descripción inferior conserva los ensayos anteriores como registro histórico; sus límites de soporte/ledger describen ese método aliasado y no son un requisito del instalador portable.
 

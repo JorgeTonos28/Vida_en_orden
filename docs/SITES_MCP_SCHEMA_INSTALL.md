@@ -4,7 +4,7 @@
 
 Desde GitHub `main` `67f19af49267011a284002ba1c56b6ecf763ff99`, el PR #25 añade el instalador portable en `/admin/mcp-schema`. El CI está en curso y debe revisarse e integrarse antes de usarse. El instalador prepara únicamente las estructuras MCP y las seis columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
 
-El manifiesto se genera desde las migraciones oficiales MCP `0008`–`0014` mediante `npm run generate:mcp-schema-manifest`. Su verificación reproducible es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
+El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`0014`; este PR agrega `0015` para la autorización temporal y conserva la generación con `npm run generate:mcp-schema-manifest`. Su verificación reproducible es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
 
 ## Instalación nueva
 
@@ -25,7 +25,7 @@ La aplicación debe tener el esquema base de Vida en Orden que verifica `BUSINES
 5. El Worker aplica solo sentencias DDL fijas del manifiesto versionado mediante un lote D1. Al final de ese mismo lote inserta el singleton de instalación MCP, de modo que los triggers de revisión nunca se ejecuten antes de que exista su fila base. El request no acepta SQL, nombres de objetos ni migraciones proporcionados por el navegador o el modelo.
 6. El instalador vuelve a inspeccionar objetos y columnas, guarda un marcador en `mcp_schema_installation` y una fila de auditoría MCP en un segundo lote fijo, y presenta `ready=true` únicamente al verificar todo el manifiesto.
 
-La aplicación reconoce 109 objetos MCP entre tablas, índices y triggers, más las columnas declaradas para obligaciones y staging. El manifiesto vigente contiene 117 pasos. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
+En `main`, la aplicación reconoce 109 objetos MCP entre tablas, índices y triggers, más las columnas declaradas para obligaciones y staging; el manifiesto tiene 117 pasos. Este PR proyecta 113 objetos y 121 pasos al agregar la tabla de autorización y sus desafíos. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
 
 ## Seguridad, atomicidad y reintento
 

@@ -4,11 +4,11 @@ Aplicación web para organizar tareas, subtareas, áreas, proyectos, eventos, bi
 
 Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**. El transporte MCP se sirve desde `/mcp`. La aplicación conserva sus propias rutas de interfaz y negocio; **MCP no reutiliza `/api/action` para saltarse sus controles**.
 
-> **Estado de referencia: 29 de noviembre de 2026.** GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99` e integra PR #21–#23 con CI aprobado. El PR #25 propone un instalador de esquema MCP portable; su CI está en curso y requiere revisión antes de integrarse. No se ha desplegado y no modifica Sites ni ninguna D1 real.
+> **Estado de referencia: 29 de noviembre de 2026.** GitHub `main` está en `d0691fc529b3b6ce48487080956859a5cfb0432f`, con PR #21–#25 integrados y CI aprobado. Este PR prepara autorización de escrituras proporcional al riesgo y una migración aditiva `0015`; todavía no está integrada ni publicada.
 
 ## Estado del proyecto
 
-**Código oficial integrado:** [`67f19af49267011a284002ba1c56b6ecf763ff99`](https://github.com/JorgeTonos28/Vida_en_orden/commit/67f19af49267011a284002ba1c56b6ecf763ff99). El PR #25 contiene el instalador portable candidato; aún no está integrado.
+**Código oficial integrado:** [`d0691fc529b3b6ce48487080956859a5cfb0432f`](https://github.com/JorgeTonos28/Vida_en_orden/commit/d0691fc529b3b6ce48487080956859a5cfb0432f). Este PR añade una política R1/R2 temporal y R3 por propuesta; falta revisión y CI.
 
 | Componente | Estado comprobado |
 | --- | --- |
@@ -16,18 +16,18 @@ Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**
 | Propuestas y aprobaciones | **13 herramientas adicionales** de propuestas, seguimiento, aprobación y recibos, disponibles únicamente cuando el entorno y sus controles las exponen. |
 | Catálogo de negocio | **45 tipos de operación** (tareas, planificación, eventos, finanzas y relaciones), con cobertura automatizada sintética. |
 | Motor de ejecución | Diff, revisión/huella, WebAuthn, caducidad, concurrencia, idempotencia, auditoría y comprobaciones atómicas, **probados en SQLite/D1 locales**. |
-| Pruebas del commit de referencia | CI aprobado en PR #21–#23. El CI de PR #25 está en curso. |
-| Migraciones | `drizzle/0000`–`0014`. Instalación nueva: cadena oficial completa. Instalación existente: instalador aditivo del Worker, que inspecciona D1 y no lee ni cambia el ledger histórico. |
+| Pruebas del commit de referencia | CI aprobado hasta `main` `d0691fc`; PR #25 ya está integrado. La política de riesgo de esta rama aún requiere revisión y CI. |
+| Migraciones | `main`: `drizzle/0000`–`0014`. Este PR propone `0015_married_butterfly.sql` para autorizaciones temporales; aún no se ha aplicado en ningún Site. |
 | Ejecución MCP alojada | **Pendiente** de habilitación específica y de firmas humanas reales para operaciones alojadas. |
-| Instalación MCP en Sites existentes | PR #25 está sujeto a revisión y CI; el ensayo sintético usa el binding D1 del Worker y conserva filas de negocio. |
+| Instalación MCP en Sites existentes | El instalador integrado en PR #25 fue probado con una proyección sintética del binding D1 del Worker y conserva filas de negocio. |
 
-El código compartido mantiene **`MCP_BUSINESS_WRITES_ENABLED=false`** y **`QA_EXECUTION_RELEASE_ID=null`**. No basta con publicar un build, cambiar una variable o aprobar en el chat para habilitar escrituras. El permiso temporal `synthetic-qa` está reservado a una QA aislada: **no es un mecanismo de activación para producción**.
+El código compartido mantiene **`MCP_BUSINESS_WRITES_ENABLED=false`**, **`MCP_PRODUCTION_EXECUTION_ENABLED=false`** y **`MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`**. No basta con publicar un build, cambiar una variable o aprobar en el chat para habilitar escrituras. El permiso `synthetic-qa` sigue reservado a una QA aislada y no es un mecanismo de activación para producción.
 
 ### Código integrado no equivale a Site actualizado
 
 El repositorio, la versión guardada en Sites, el deployment, la D1 y el estado del plugin son entidades diferentes. Existen instalaciones que permanecen en **fase 2, solo lectura**, aunque `main` ya integre el motor completo. Un merge no actualiza automáticamente sus aplicaciones ni sus datos.
 
-Las propuestas, el registro WebAuthn y la ejecución de negocio conservan sus controles independientes. El instalador solo prepara estructuras. Consulta el [estado técnico](docs/CURRENT_STATE.md), el [roadmap](docs/ROADMAP.md), la [matriz de operaciones](docs/OPERATION_ACCEPTANCE_MATRIX.md) y la [aceptación QA](docs/ISSUE15_QA_ACCEPTANCE_REPORT.md).
+Las propuestas, el registro WebAuthn y la ejecución de negocio conservan sus controles independientes. La política de riesgo está en revisión y no se ha desplegado. Consulta el [estado técnico](docs/CURRENT_STATE.md), el [roadmap](docs/ROADMAP.md), la [política de autorización por riesgo](docs/MCP_RISK_BASED_WRITE_AUTHORIZATION.md), la [configuración de aprobación humana](docs/HUMAN_APPROVAL_SETUP.md) y la [matriz de operaciones](docs/OPERATION_ACCEPTANCE_MATRIX.md).
 
 ## Capacidades de la aplicación
 
@@ -69,7 +69,7 @@ npm run verify:sites
 npm run verify:upgrade
 ```
 
-`verify:independent`, `verify:worker`, `verify:sites` y `verify:upgrade` operan sobre fixtures y D1 locales aisladas. **Sus resultados no certifican el backup ni el ledger de un Site administrado.** `verify:upgrade` ensaya la proyección histórica con aliases hasta 0018 en una base ficticia; `verify:sites` comprueba ahora el instalador MCP mediante el binding de un Worker local. Ninguno debe apuntar a producción. Más información en [ensayo de migración](docs/PHASE2_UPGRADE_REHEARSAL.md) y [procedimiento del instalador](docs/SITES_MCP_SCHEMA_INSTALL.md).
+`verify:independent`, `verify:worker`, `verify:sites` y `verify:upgrade` operan sobre fixtures y D1 locales aisladas. **Sus resultados no certifican el backup ni el ledger de un Site administrado.** `verify:upgrade` ensaya la proyección histórica con aliases hasta 0019 en una base ficticia; `verify:sites` comprueba ahora el instalador MCP mediante el binding de un Worker local. Ninguno debe apuntar a producción. Más información en [ensayo de migración](docs/PHASE2_UPGRADE_REHEARSAL.md) y [procedimiento del instalador](docs/SITES_MCP_SCHEMA_INSTALL.md).
 
 ## Instalaciones independientes en ChatGPT Sites
 
@@ -107,13 +107,13 @@ No uses `migrate:fresh`, `DROP`, restauraciones destructivas, SQL enviado por el
 
 - **Lecturas:** se ejecutan dentro del alcance autenticado; no requieren aprobación de cambios.
 - **Preparación de propuestas:** no altera registros de negocio; puede crear metadatos de staging.
-- **Ejecución:** exige una propuesta íntegra, vigente y autorizada mediante el mecanismo humano autenticado y las guardas del motor. Una confirmación textual (`confirmed=true` o «sí») no es una firma.
+- **Ejecución:** esta rama prepara autorización temporal WebAuthn R1/R2 por cinco días y WebAuthn específica R3 de 60 segundos desde `approved_at`. La clasificación se deriva en el servidor. El cambio está pendiente de revisión; tres compuertas siguen cerradas y una confirmación textual (`confirmed=true` o «sí») no es una firma.
 - **QA:** el perfil privado de ejecución temporal solo se usa con datos sintéticos, artefacto auditado y autorización administrativa independiente. No se porta a `main` ni a un Site personal.
 - **Producción:** requiere un mecanismo y revisión de habilitación propios; **no está activada** en la distribución compartida.
 
 Los límites actuales del motor de preparación (2.000 filas fuente entre 17 tablas fuera del historial auditado y 2 MiB por snapshot) pueden denegar planes grandes sin truncar datos. No se han certificado las cuotas efectivas del hosting para escala productiva.
 
-Documentación: [seguridad QA](docs/QA_EXECUTION_SECURITY_REVIEW.md), [aprobación humana](docs/HUMAN_APPROVAL_SETUP.md), [pruebas alojadas pendientes](docs/QA_HOSTED_EXECUTION_RUNBOOK.md) y [matriz de aceptación](docs/USER_ACCEPTANCE_TESTS.md).
+Documentación: [seguridad QA](docs/QA_EXECUTION_SECURITY_REVIEW.md), [aprobación humana](docs/HUMAN_APPROVAL_SETUP.md), [política R1/R2/R3](docs/MCP_RISK_BASED_WRITE_AUTHORIZATION.md), [pruebas alojadas pendientes](docs/QA_HOSTED_EXECUTION_RUNBOOK.md) y [matriz de aceptación](docs/USER_ACCEPTANCE_TESTS.md).
 
 ## Contribuciones y mantenimiento
 

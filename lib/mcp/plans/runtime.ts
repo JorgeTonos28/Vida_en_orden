@@ -8,6 +8,7 @@ import type { McpIdentity } from "../auth.ts";
 import { PlanError } from "./types.ts";
 import { authorizeQaExecution, type QaBuildContext } from "./qa-execution-policy.ts";
 import { authorizeProductionExecution } from "./production-execution-policy.ts";
+import { authorizeTemporaryOwnerExecution } from "./temporary-authorization.ts";
 import { runtimeMetadata } from "./metadata.ts";
 export type ProposalEnvironment={MCP_PROPOSALS_ENABLED?:string;MCP_EXTENDED_READS_ENABLED?:string;MCP_APPROVAL_ORIGIN?:string;MCP_APPROVAL_CREDENTIALS?:string;MCP_QA_EXECUTION_PERMIT?:string;};
 const pins=z.array(z.object({ownerId:z.string().min(1).max(200),id:z.string().regex(/^[A-Za-z0-9_-]+$/).max(2048),publicKey:z.string().regex(/^[A-Za-z0-9_-]+$/).max(8192)}).strict()).max(5).refine(values=>new Set(values.map(v=>v.ownerId+":"+v.id)).size===values.length);
@@ -29,7 +30,8 @@ export function runtimeProposalEngine(database:D1Database,actor:McpIdentity,envi
   authorizeExecution:async(request)=>{
    if(productionMode){
     if(!request)throw new PlanError("writes_disabled","Se requiere una propuesta aprobada para autorizar ejecución productiva.",403);
-    return authorizeProductionExecution({database,actor,context,expectedReleaseId:MCP_PRODUCTION_EXECUTION_RELEASE_ID,approvalOrigin:config.origin,credentials:config.credentials,registry:actionRegistry,proposal:request.proposal,now:Date.now()});
+    if(request.risk==="R3")return authorizeProductionExecution({database,actor,context,expectedReleaseId:MCP_PRODUCTION_EXECUTION_RELEASE_ID,approvalOrigin:config.origin,credentials:config.credentials,registry:actionRegistry,proposal:request.proposal,now:Date.now()});
+    return authorizeTemporaryOwnerExecution({database,actor,context,expectedReleaseId:MCP_PRODUCTION_EXECUTION_RELEASE_ID,approvalOrigin:config.origin,credentials:config.credentials,registry:actionRegistry,risk:request.risk,proposal:request.proposal,now:Date.now()});
    }
    return authorizeQaExecution({serializedPermit:environment.MCP_QA_EXECUTION_PERMIT,context,actor,installation:await runtimeMetadata(database),approvalOrigin:config.origin,credentials:config.credentials,registry:actionRegistry});
   }});
