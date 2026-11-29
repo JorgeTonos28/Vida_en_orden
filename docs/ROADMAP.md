@@ -6,13 +6,13 @@ Este documento distingue el código integrado en GitHub del estado desplegado en
 
 GitHub `main`: `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21, #22 y #23 están fusionados. El código de paridad de interfaz/dominio, las 31 lecturas MCP, el catálogo de 45 operaciones y la preparación de autorización productiva están integrados. Las tres compuertas de escritura siguen cerradas: `false / false / null`.
 
-La instalación personal permanece sin cambios. La fusión pública no publica Sites: el código debe llegar a la fuente interna de artefactos, y el paquete publicado debe corresponder al commit interno exacto. La sesión permite gestionar versiones de Sites, pero no tuvo el helper de esa fuente para importar y empaquetar el commit público.
+La instalación personal permanece sin cambios. El helper oficial abrió su repositorio interno de Sites y puede generar el paquete desde el commit interno. El origen es separado de GitHub; no hay importación automática y push no publica.
 
-La colisión de IDs 0008–0010 está cubierta por un planificador que usa el ledger y el esquema cotejados para crear aliases. El ensayo 11→17 es sintético. El ledger/DDL completo y snapshot/restauración aislada de la D1 real no están disponibles en las herramientas actuales. La solicitud de soporte está preparada, no enviada.
+Sites ejecuta migraciones alojadas antes de subir el Worker. No hay snapshot/restore nativo ni lectura completa del ledger/DDL disponibles en las herramientas. El planificador 11→17 es sintético; el plan real depende de una attestation y de un ensayo aislado. La solicitud de soporte se envió y espera respuesta.
 
 | Fase | Alcance | Estado verificable | Criterio pendiente |
 |---|---|---|---|
-| 0 | Auditoría, respaldo, recuperación y paridad | Ensayos locales documentados. En esta sesión Sites no expuso snapshot nativo, restore aislado, ledger completo ni DDL íntegro. | Obtener procedimiento administrativo para copia/restauración aislada e inventario del destino. |
+| 0 | Auditoría, respaldo, recuperación y paridad | Ensayos locales documentados. No se verificó en herramientas un snapshot restaurable, restore aislado ni ledger/DDL íntegros del destino. | Recibir de soporte el procedimiento y la evidencia del estado real. |
 | 1 | Servidor MCP, identidad, transporte y lecturas iniciales | Integrado; la instalación personal conserva su MCP de solo lectura. | Verificar en el Site actualizado. |
 | 1.1 | Compatibilidad de transporte y límites | Integrada en GitHub. | Suite de CI para cambios futuros. |
 | 2 | Paridad de lecturas, relaciones, finanzas, agenda y bitácora | Integrada en GitHub con las mejoras recientes de dominio/interfaz. | Publicar en el mismo Site y comparar lecturas con la interfaz. |
@@ -24,6 +24,6 @@ La colisión de IDs 0008–0010 está cubierta por un planificador que usa el le
 
 ## Próximo paso
 
-Enviar [la solicitud de soporte](SITES_ADMIN_SUPPORT_REQUEST.md) desde el chat autenticado de [help.openai.com](https://help.openai.com/). El texto está preparado; no se envió desde esta sesión. Tras recibir la respuesta, preparar el plan con el ledger real y un paquete interno exacto. No publicar ni migrar hasta revisar el plan y obtener autorización específica.
+La [solicitud de soporte](SITES_ADMIN_SUPPORT_REQUEST.md) ya se envió desde el chat autenticado de [help.openai.com](https://help.openai.com/); la respuesta está pendiente. Luego se verificará la evidencia, se preparará el plan con el ledger real y se empaquetará el commit en la fuente interna. No publicar ni migrar sin revisar el plan y obtener autorización específica.
 
 El rollback de código puede volver a una versión Sites anterior; no revierte el esquema ni los datos. La revisión final debe comparar los mismos cortes de saldos, movimientos, comisiones, presupuestos, reservas, obligaciones, metas, tareas, relaciones y auditoría.
