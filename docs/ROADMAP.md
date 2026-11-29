@@ -2,7 +2,7 @@
 
 ## Estado confirmado · 29 de noviembre de 2026
 
-GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`. PR #21–#23 están integrados y el CI posterior a la fusión aprobó. El instalador portable de esquema descrito aquí se trabaja en una rama nueva; requiere PR, CI y revisión antes de integrarse.
+GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`. PR #21–#23 están integrados y el CI posterior a la fusión aprobó. El PR #25 contiene el instalador portable; su CI está en curso y requiere revisión antes de integrarse.
 
 La instalación personal no se modifica en esta rama. El primer uso productivo del instalador requerirá autorización específica del propietario después de revisión.
 

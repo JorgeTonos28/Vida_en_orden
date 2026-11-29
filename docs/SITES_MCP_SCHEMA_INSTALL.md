@@ -2,7 +2,7 @@
 
 ## Alcance y versión
 
-Desde GitHub `main` `67f19af49267011a284002ba1c56b6ecf763ff99`, el código de esta rama añade el instalador portable en `/admin/mcp-schema`. Debe quedar revisado e integrado antes de usarse. El instalador prepara únicamente las estructuras MCP y las seis columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
+Desde GitHub `main` `67f19af49267011a284002ba1c56b6ecf763ff99`, el PR #25 añade el instalador portable en `/admin/mcp-schema`. El CI está en curso y debe revisarse e integrarse antes de usarse. El instalador prepara únicamente las estructuras MCP y las seis columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
 
 El manifiesto se genera desde las migraciones oficiales MCP `0008`–`0014` mediante `npm run generate:mcp-schema-manifest`. Su verificación reproducible es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
 

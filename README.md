@@ -4,11 +4,11 @@ Aplicación web para organizar tareas, subtareas, áreas, proyectos, eventos, bi
 
 Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**. El transporte MCP se sirve desde `/mcp`. La aplicación conserva sus propias rutas de interfaz y negocio; **MCP no reutiliza `/api/action` para saltarse sus controles**.
 
-> **Estado de referencia: 29 de noviembre de 2026.** GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99` e integra PR #21–#23 con CI aprobado. Este cambio prepara un instalador de esquema MCP portable en un PR nuevo; todavía no está integrado ni desplegado. No modifica Sites ni ninguna D1 real.
+> **Estado de referencia: 29 de noviembre de 2026.** GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99` e integra PR #21–#23 con CI aprobado. El PR #25 propone un instalador de esquema MCP portable; su CI está en curso y requiere revisión antes de integrarse. No se ha desplegado y no modifica Sites ni ninguna D1 real.
 
 ## Estado del proyecto
 
-**Código oficial integrado:** [`67f19af49267011a284002ba1c56b6ecf763ff99`](https://github.com/JorgeTonos28/Vida_en_orden/commit/67f19af49267011a284002ba1c56b6ecf763ff99). El instalador portable se revisará y probará en este PR separado; no se fusiona automáticamente.
+**Código oficial integrado:** [`67f19af49267011a284002ba1c56b6ecf763ff99`](https://github.com/JorgeTonos28/Vida_en_orden/commit/67f19af49267011a284002ba1c56b6ecf763ff99). El PR #25 contiene el instalador portable candidato; aún no está integrado.
 
 | Componente | Estado comprobado |
 | --- | --- |
@@ -16,10 +16,10 @@ Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**
 | Propuestas y aprobaciones | **13 herramientas adicionales** de propuestas, seguimiento, aprobación y recibos, disponibles únicamente cuando el entorno y sus controles las exponen. |
 | Catálogo de negocio | **45 tipos de operación** (tareas, planificación, eventos, finanzas y relaciones), con cobertura automatizada sintética. |
 | Motor de ejecución | Diff, revisión/huella, WebAuthn, caducidad, concurrencia, idempotencia, auditoría y comprobaciones atómicas, **probados en SQLite/D1 locales**. |
-| Pruebas del commit de referencia | CI aprobado en PR #21–#23. El CI del PR del instalador aún está pendiente. |
+| Pruebas del commit de referencia | CI aprobado en PR #21–#23. El CI de PR #25 está en curso. |
 | Migraciones | `drizzle/0000`–`0014`. Instalación nueva: cadena oficial completa. Instalación existente: instalador aditivo del Worker, que inspecciona D1 y no lee ni cambia el ledger histórico. |
 | Ejecución MCP alojada | **Pendiente** de habilitación específica y de firmas humanas reales para operaciones alojadas. |
-| Instalación MCP en Sites existentes | El nuevo procedimiento queda sujeto a revisión y CI de este PR; el ensayo sintético usa el binding D1 del Worker y conserva filas de negocio. |
+| Instalación MCP en Sites existentes | PR #25 está sujeto a revisión y CI; el ensayo sintético usa el binding D1 del Worker y conserva filas de negocio. |
 
 El código compartido mantiene **`MCP_BUSINESS_WRITES_ENABLED=false`** y **`QA_EXECUTION_RELEASE_ID=null`**. No basta con publicar un build, cambiar una variable o aprobar en el chat para habilitar escrituras. El permiso temporal `synthetic-qa` está reservado a una QA aislada: **no es un mecanismo de activación para producción**.
 

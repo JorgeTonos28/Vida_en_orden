@@ -1,12 +1,111 @@
-YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éíï­ıN‹Z–‹­¦ëeŠw¬ÔŒŒ9¼ÁÕ‰±¥…‘¼((ŒŒŒ%¹ÍÑ…±…‘½ÈÁ½ÉÑ…‰±”5@Á…É„¡…ÑAPM¥Ñ•Ìƒ
-Ü€ÈÀÈØ´ÄÄ´Èä((´…¹‘¥‘…Ñ¼‘”Õ¹„É…µ„Á…É„AHèÉÕÑ„…‘µ¥¹¥ÍÑÉ…Ñ¥Ù„½İ¹•Èµ½¹±ä€½…‘µ¥¸½µÀµÍ¡•µ…€¥¹ÍÁ•¥½¹„ä‡Å…‘”•°µ…¹¥™¥•ÍÑ¼™¥©¼‘•Í‘”•°‰¥¹‘¥¹œÄ°Í¥¸‘•Á•¹‘•È‘•°±•‘•È¹¤É•¥‰¥ÈME0…É‰¥ÑÉ…É¥¼¸(´5…¹¥™¥•ÍÑ¼Ù•ÉÍ¥½¹…‘¼‘•É¥Ù…‘¼‘”µ¥É…¥½¹•Ì€ÀÀÀãŠLÀÀÄĞì½µÁ…É…§Í¸‘”‘•™¥¹¥¥½¹•Ì½½±Õµ¹…Ì°¡Õ•±±„‘•°•ÍÅÕ•µ„ä‘•°µ…¹¥™¥•ÍÑ¼°MI½½É¥•¸äÉ•¥¹Ñ•¹Ñ¼¥‘•µÁ½Ñ•¹Ñ”¸(´0Á½È±½Ñ”Ä°Ù•É¥™¥…§Í¸Á½ÍÑ•É¥½Èäµ…É„½…Õ‘¥Ñ½Ëµ„5@ì¹¼Ñ½„É•¥ÍÑÉ½Ì‘”¹•½¥¼°¡¥ÍÑ½É¥…°‘”µ¥É…¥½¹•Ì¹¤½µÁÕ•ÉÑ…Ì‘”•©•Õ§Í¸¸(´M¥•Ñ”É•É•Í¥½¹•Ì‘•°¥¹ÍÑ…±…‘½ÈÕ‰É•¸•ÍÅÕ•µ„•á¥ÍÑ•¹Ñ”°ÁÉ•Í•ÉÙ…§Í¸‘”‘…Ñ½Ì½…±Õ±½Ì°É•Á•Ñ¥§Í¸°Á…É¥…±¥‘…°™…±±½Ì½É•¥¹Ñ•¹Ñ¼°½¹™±¥Ñ½Ì‘”É•ÍÑÉ¥¥½¹•ÌäÍ•ÕÉ¥‘…!QQ@¸$‘•°AH”¥¹ÍÑ…±…§Í¸ÁÉ½‘ÕÑ¥Ù„‡é¸¹¼•ÍÓ…¸Ù•É¥™¥…‘½Ì¸((´AH€ŒÈÌÁÉ•Á…É„…ÕÑ½É¥é…§Í¸‘”•©•Õ§Í¸ÁÉ½‘ÕÑ¥Ù„±¥…‘„„±„…ÁÉ½‰…§Í¸]•‰ÕÑ¡¸‘”±„ÁÉ½ÁÕ•ÍÑ„•á…Ñ„¸1½Ì…Ñ•ÌÍ¥Õ•¸‘•Í…Ñ¥Ù…‘½Ìì¹¼¡…äµ¥É…¥½¹•Ì¹¤•ÍÉ¥ÑÕÉ…ÌÁÉ½‘ÕÑ¥Ù…Ì¸((Œ!¥ÍÑ½É¥…°‘”…µ‰¥½Ì((ŒŒ!¥ÍÑ½É¥…°‘”…•¹‘„Á½È™•¡„±½…°ƒ
-Ü€ÈÀÈØ´ÄÄ´Èä((´°¡¥ÍÑ½É¥…°‘”Ñ…É•…Ì½¹Ù¥•ÉÑ”Ñ¥µ•ÍÑ…µÁÌUQ…°“µ„…±•¹‘…É¥¼‘”µ•É¥„½M…¹Ñ½}½µ¥¹¼…°™¥±ÑÉ…Èä‘•Ù½±Ù•È…Ñ¥Ù¥‘…‘•Ì°¥¹±Õ¥‘¼•°ÉÕ”‘”µ•‘¥…¹½¡”UQ¸(´1„$‘•°AH€ŒÈÄÁ…ÏÌì±„•©•Õ§Í¸‘•°µ•É”‘•Ñ•ÓÌ±„‘¥ÍÉ•Á…¹¥„•¸Õ¹„ÁÉÕ•‰„5@‘”…•¹‘„¸ÍÑ”…µ‰¥¼…É•„Õ¹„É•É•Í§Í¸Í¥¹Ó¥Ñ¥„‘”•Í„™É½¹Ñ•É„ä½ÉÉ¥”•°™¥±ÑÉ¼¸(´9¼Í”…É•…¸µ¥É…¥½¹•Ì¹¤Í”¡…‰¥±¥Ñ…¸•ÍÉ¥ÑÕÉ…Ì‘”¹•½¥¼¸°$½µÁ±•Ñ¼‘”AH€ŒÈÈ‘•‰”Á…Í…È…¹Ñ•Ì‘”¥¹Ñ•É…È¸((ŒŒA…É¥‘…‘•°M¥Ñ”ä±•ÑÕÉ…Ì5@ƒ
-Ü€ÈÀÈØ´ÄÄ´Èà((´%¹Ñ•É…‘…Ì±…Ì™Õ¹¥½¹•ÌÉ•¥•¹Ñ•Ì‘”Ñ…É•…Ì°™¥¹…¹é…Ì°½‰±¥…¥½¹•Ì°…±•¹‘…É¥¼°ÑÉ…¹Í™•É•¹¥…Ì”¥¹Ñ•É™…•Ì·ÍÙ¥±•Ì©Õ¹Ñ¼½¸ÍÕÌÍ•ÉÙ¥¥½Ì‘”‘½µ¥¹¥¼ìU$ä5@½µÁ…ÉÑ•¸É•±…Ì™¥¹…¹¥•É…Ìä‘”™•¡…Ì¸(´áÑ•¹‘¥‘…Ì±…Ì€ÌÄ±•ÑÕÉ…ÌÁ…É„½‰±¥…¥½¹•Ì™¥©…Ì½Ù…É¥…‰±•Ìä‘•Ñ•¹¥‘…Ì°Á…½Ì°ÁÉ•ÍÕÁÕ•ÍÑ¼”¥¹É•Í½Ì½µÁ…É…‰±•Ì°©•É…ÉÅ×µ„½…•¹‘„°ÑÉ…¹Í™•É•¹¥…Ìä‰¥Ó…½É„Á½È‘½µ¥¹¥¼¸M¥¸¡•ÉÉ…µ¥•¹Ñ„¹Õ•Ù„Á…É„…µ‰¥½ÌÍ½±¼Ù¥ÍÕ…±•Ì¸(´Å…‘¥‘…Ì™¥¹…¹”¹½‰±¥…Ñ¥½¸¹ÍÑ½Á€ä™¥¹…¹”¹½‰±¥…Ñ¥½¸¹É•…Ñ¥Ù…Ñ•€ì‘•¥Í¥½¹•Ì‘”™…±Ñ…¹Ñ”Ù…É¥…‰±”ä™¥¹…±¥é…§Í¸‘”Ñ…É•„µ…‘É”ÅÕ•‘…¸•áÁ³µ¥Ñ…Ì¸1…Ì•ÍÉ¥ÑÕÉ…Ì‘”¹•½¥¼Í¥Õ•¸‘•Í¡…‰¥±¥Ñ…‘…Ì¸(´Å…‘¥‘„µ¥É…§Í¸…‘¥Ñ¥Ù„€ÀÀÄÌäÁ±…¹¥™¥…‘½ÈÍ•¼Á…É„µ…Á•…Èµ¥É…¥½¹•Ì‘”¥Ñ!Õˆ‘•ÍÁ×¥Ì‘”Õ¸±•‘•È¹…Ñ¥Ù¼Ù•É¥™¥…‘¼ìÍ¥¸É••ÍÉ¥‰¥È€ÀÀÀãŠLÀÀÄÈ¹¤•‘¥Ñ…È±•‘•È¸°•¹Í…å¼Í¥¹Ó¥Ñ¥¼É•ÁÉ½‘Õ”±„½±¥Í§Í¸M¥Ñ”½¥Ñ!Õˆ€ÀÀÄÀäÉ½±±‰…¬½É•¥¹Ñ•¹Ñ¼¸(´1„É•Ù¥Í§Í¸¥¹‘•Á•¹‘¥•¹Ñ”‘•°AH€ŒÈÄ‘•Ñ•ÓÌÅÕ”É•…Ñ¥Ù…È‘•Í…ÉÑ…‰„±½Ì…µÁ½Ì•‘¥Ñ…‘½ÌäÁ½“µ„¥¹½É…ÈÕ¹„™•¡„…¹Ñ”Õ¸Ù•¹¥µ¥•¹Ñ¼Á•¹‘¥•¹Ñ”¸1„½ÉÉ•§Í¸É•ÕÑ¥±¥é„±…Ìµ¥Íµ…ÌÉ•±…Ì‘”…ÑÕ…±¥é…§Í¸‘”‘½µ¥¹¥¼‘•¹ÑÉ¼‘”±„ÑÉ…¹Í…§Í¸ìÕ¹„™•¡„¥¹½µÁ…Ñ¥‰±”…¡½É„Í”É•¡…é„±…É…µ•¹Ñ”Í¥¸µ½‘¥™¥…ÈÉ•¥ÍÑÉ½Ì¸(´°½¹ÑÉ…Ñ¼‘”É•…Ñ¥Ù…§Í¸…¡½É„…‘µ¥Ñ”±½Ì…µÁ½Ì•‘¥Ñ…‰±•Ì‘”½‰±¥…§Í¸ä±…ÌÁÉ½ÁÕ•ÍÑ…Ì½¹Í•ÉÙ…¸±½ÌÙ…±½É•Ì…ÁÉ½‰…‘½Ìì•°Ù•¹¥µ¥•¹Ñ¼Í¥Õ”Í¥•¹‘¼½‰±¥…Ñ½É¥¼¸½ÌÉ•É•Í¥½¹•ÌÕ‰É•¸Á•ÉÍ¥ÍÑ•¹¥„½µÁ±•Ñ„ä½¹™±¥Ñ¼‘”™•¡„Í¥¸•™•Ñ½Ì¸(´°¥•ÉÉ”‘•°€Èà‘”¹½Ù¥•µ‰É”°•°AH€ŒÈÄÍ•×µ„Á•¹‘¥•¹Ñ”‘”É•Ù¥Í§Í¸¸9¼Í”ÁÕ‰±¥Ì¹¤µ¥ËÌ±„‰…Í”ÁÉ½‘ÕÑ¥Ù„ì±•‘•ÈäÉ•ÍÁ…±‘¼Ä¹…Ñ¥Ù½Ì‘”M¥Ñ•ÌÍ•×µ…¸Á•¹‘¥•¹Ñ•Ì¸Y•È‘½Ì½M%Q}5A}%9QIQ%=8¹µ‘€¸(´Y•É¥™¥…§Í¸™½…°±½…°è€ÄØ¼ÄØÁÉÕ•‰…Ì™¥¹…¹¥•É…Ì5@ìQåÁ•MÉ¥ÁĞ…ÁÉ½‰…‘¼ì±¥¹ĞÍ¥¸•ÉÉ½É•Ì€¡Õ…ÑÉ¼…Ù¥Í½Ì‘”½µÁ½¹•¹Ñ•Ì¡•É•‘…‘½Ì¤ä…Õ‘¥Ñ½Ëµ„Ãé‰±¥„Í¥¸¡…±±…é½Ì¸°$™¥¹…°‘”•ÍÑ„É•Ù¥Í§Í¸Í”•©•ÕÑ„•¸•°AH¸(((ŒŒI•Ù¥Í§Í¸‘”…ÕÑ½É¥é…§Í¸½‰±¥…Ñ½É¥„•¸•°µ½Ñ½Èƒ
-Ü€ÈÀÈØ´ÄÄ´ÈÔ((´½µµ¥Ğ•á¥”…ÕÑ½É¥é…‘½ÈäÙ…±¥‘„ÍÔÉ•ÍÕ±Ñ…‘¼½µÁ±•Ñ¼½Ù¥•¹Ñ”°É•±•…Í”ä¡Õ•±±„…¹Ñ•Ì‘”Ñ½‘„•©•Õ§Í¸¹Õ•Ù„ì…ÕÍ•¹¥„°•á•Á§Í¸¼‘…Ñ½Ì¥¹Û…±¥‘½Ì‘•¹¥•…¸İÉ¥Ñ•Í}‘¥Í…‰±•Í¥¸•™•Ñ½Ì¸°±½Ñ”ME0¹¼…•ÁÑ„Õ¸‘•…‘±¥¹”¹Õ±¼ä…Õ‘¥Ñ„±„…ÕÑ½É¥é…§Í¸…ÓÍµ¥…µ•¹Ñ”¸(´I•É•Í¥½¹•Ì‘¥É•Ñ…Ìä5@°½µÁ…É…§Í¸‘”Ñ½‘…Ì±…ÌÑ…‰±…Ì…¹Ñ”‘•¹•…§Í¸°Á•Éµ¥Í¼™¥Éµ…‘¼·…Ì…ÁÉ½‰…§Í¸¥¹‘•Á•¹‘¥•¹Ñ”°Ñ…É•„½…ÍÑ¼™¥Ñ¥¥½ÌäÉ•ÕÁ•É…§Í¸¥‘•µÁ½Ñ•¹Ñ”‘”É•¥‰½ÌÑÉ…Ì¥•ÉÉ”¸¥áÑÕÉ•Ì±•ŸµÑ¥µ½ÌÕÍ…¸±„Á½³µÑ¥„É¥ÁÑ½Ë…™¥„É•…°äÉ•±½¨Ù¥•¹Ñ”ì¹¼¡…ä‰åÁ…ÍÌ‘”Ñ•ÍÑÌ¸(´5…¥¸ÀÄØÈÜÈÀ¥¹½ÉÁ½É„€ŒÄÜì…‘•¹„Á•¹‘¥•¹Ñ”€ŒÄàƒŠH€ŒÄä°½¸¹Õ•Ù„É•Ù¥Í§Í¸½$É•ÅÕ•É¥‘½Ì¸AÉ½•‘¥µ¥•¹Ñ¼·µ¹¥µ¼‘”E…±½©…‘„‘½Õµ•¹Ñ…‘¼Í¥¸¡…‰¥±¥Ñ…È¥•ÉÉ•Ì°É•…ÈM¥Ñ•Ì°¥¹ÍÑ…±…ÈÁ•Éµ¥Í½Ì¹¤‘•ÍÁ±•…È¸ÑÕ…±¥é…§Í¸Á•ÉÍ½¹…°µ…¹Ñ¥•¹”ÍÔ…Ñ”…‘µ¥¹¥ÍÑÉ…Ñ¥Ù¼‘”É•ÍÁ…±‘¼½±•‘•È¸((ŒŒ¹Í…å¼¹…Ñ¥Ù¼±½…°‘”…ÑÕ…±¥é…§Í¸äÉ•ÕÁ•É…§Í¸ƒ
-Ü€ÈÀÈØ´ÄÄ´ÈÔ((´9Õ•Ù¼Ù•É¥™äéÕÁÉ…‘”•¸$½9QLè•áÁ½ÉĞ½É•ÍÑ½É”½¸]É…¹±•È1=0•¸‘½ÌÄ™¥Ñ¥¥…Ì°±•‘•È€ãŠHÄÌ½¸Í½±¼¥¹¼Á•¹‘¥•¹Ñ•ÌäÉ•Á•Ñ¥§Í¸Í¥¸…µ‰¥½Ì°Ñ½‘…Ì±…Ì™¥±…Ì½Ù¥ÍÑ…ÌÁÉ•Í•ÉÙ…‘…Ì°€ĞàÑ…‰±…Ì¼ÔĞÑÉ¥•ÉÌ¿µ¹‘¥”ÀÀÄÈ¸%¹±Õå”¡¥ÍÑ½É¥„‘”€È¸ÄÀÀµ½Ù¥µ¥•¹Ñ½Ìä€Ô¸ÀÀÀ•Ù•¹Ñ½Ì‘”…Õ‘¥Ñ½Ëµ„ìÍ¥¸ÁÕÉ„Á…É„Í½ÉÑ•…È³µµ¥Ñ•Ì¸(´Ä™½É•¥¹}­•å}¡•¬ä½µÁÉ½‰…§Í¸ME1¥Ñ”‘•°ME0•áÁ½ÉÑ…‘¼ì‘½Õµ•¹Ñ…‘„‘•¹•…§Í¸¹…Ñ¥Ù„‘”¥¹Ñ•É¥Ñå}¡•¬¸9¼Í”•ÉÑ¥™¥…¸¥¹Ñ•É¥‘…›µÍ¥„¹¤‰…­ÕÀ½±•‘•È‘”M¥Ñ•Ì¸(´I•É•Í§Í¸¹…Ñ¥Ù„‘”™…±±¼ÑÉ…ÌIQ%9`‘”€ÀÀÄÈ•¸Õ¸™¥áÑÕÉ”Ñ•µÁ½É…°èÉ•Ù¥•ÉÑ”0½±•‘•È°ÁÉ•Í•ÉÙ„™¥±…Ì½Ù¥ÍÑ…ÌäÁ•Éµ¥Ñ”É•¥¹Ñ•¹Ñ…ÈÍ½±¼±„Á•¹‘¥•¹Ñ”¸5¥É…¥½¹•Ì½µÁ…ÉÑ¥‘…Ì¥¹Ñ…Ñ…Ì¸I•½¹ÍÕ±Ñ„¹…Ñ¥Ù„‘”E½¹™¥Éµ„½İ¹•È•á±ÕÍ¥Ù¼°Ù•ÉÍ§Í¸€Ää€ÄàÑ…‰±…Ì‘”¹•½¥¼Ù…µ…Ì¸(´IÕ¹‰½½¬‘”™…Í”È°É½±±‰…¬½¹Í•ÉÙ…‘½ÈäÍ½±¥¥ÑÕ…‘µ¥¹¥ÍÑÉ…Ñ¥Ù„‘”Í½Á½ÉÑ”ÁÉ•Á…É…‘½Ì¸M¥¸ME0¹Õ•Ù¼°‘•ÍÁ±¥•Õ”°…µ‰¥¼‘”¥¹ÍÑ…±…§Í¸°•¹Ûµ¼„Í½Á½ÉÑ”¼…Ñ¥Ù…§Í¸¸ÑÕ…±¥é…§Í¸ÁÉ½‘ÕÑ¥Ù„Á•¹‘¥•¹Ñ”‘”É•ÍÁ…±‘¼É•ÕÁ•É…‰±”½±•‘•È½•¹Í…å¼Í½Á½ÉÑ…‘½Ìä…ÕÑ½É¥é…§Í¸¸((ŒŒ½¹ÑÉ½°EÁÉ•Á…É…‘¼°Í¥¸…Ñ¥Ù…§Í¸ƒ
-Ü€ÈÀÈØ´ÄÄ´ÈÔ((´A•Éµ¥Í¼…‘µ¥¹¥ÍÑÉ…Ñ¥Ù¼]•‰ÕÑ¡¸Ñ•µÁ½É…°±¥…‘¼„M¥Ñ”°½É¥•¸°¥¹ÍÑ…±…§Í¸°ÁÉ½Á¥•Ñ…É¥¼°É•±•…Í”ä…Ó…±½¼¸•É•µ½¹¥„¡Õµ…¹„Í•Á…É…‘„ÅÕ”Í½±¼‘•ÙÕ•±Ù”•°…ÉÑ•™…Ñ¼ì¹¼¥¹ÍÑ…±„Á•Éµ¥Í½Ì¹¤…‰É”¹•½¥¼¸¥•ÉÉ•ÌÃé‰±¥½Ì™…±Í”½¹Õ±°ÁÉ•Í•ÉÙ…‘½Ì°Ù•¹¥µ¥•¹Ñ¼ME0ä¡Õ•±±„‘”…ÕÑ½É¥é…§Í¸…Õ‘¥Ñ…‘½Ì…ÓÍµ¥…µ•¹Ñ”¸(´€ĞÌ½Á•É…¥½¹•Ìä€ÔÔ•©•Õ¥½¹•ÌÁ½Èµ½Ñ½ÈME1¥Ñ”½Ä½¸‘…Ñ½Ìä™¥Éµ…ÌÍ¥¹Ó¥Ñ¥½Ì°½µÁÉ½‰…§Í¸‘•°‘•±Ñ„½µÁ±•Ñ¼°±•ÑÕÉ„Á½ÍÑ•É¥½È”¥‘•µÁ½Ñ•¹¥„¸½ÉÉ•¥‘„•¹Ñ¥Ñå%‘”Ñ…Í¬¹‘ÕÁ±¥…Ñ”Á…É„É•™•É•¹¥…Ì„ÍÔ½Á¥„¸I•É•Í§Í¸‘”³µµ¥Ñ”‘”€È5¥Í¥¸ÑÉÕ¹…È‘…Ñ½Ì¸(´€ÄàÈÁÉÕ•‰…Ì±½…±•Ì…ÁÉ½‰…‘…ÌìÍ¥¸¹Õ•Ù…Ìµ¥É…¥½¹•Ì¹¤‘•ÍÁ±¥•Õ”¸»…±¥Í¥Ì‘”É¥•Í½Ì°µ…ÑÉ¥èÁ½È½Á•É…§Í¸ä½¹Ñ¥¹Õ¥‘……ÑÕ…±¥é…‘½Ì¸Ñ¥Ù…§Í¸°™¥Éµ„¡Õµ…¹„ÁÉ½Á¥„ä•©•Õ§Í¸…±½©…‘„Í¥Õ•¸‰±½ÅÕ•…‘…ÌÁ½ÈÉ•Ù¥Í§Í¸½…ÕÑ½É¥é…§Í¸¥¹‘•Á•¹‘¥•¹Ñ•Ì¸((ŒŒ¥…»ÍÍÑ¥¼Ñ¥Á…‘¼‘”É•™•É•¹¥…Ìƒ
-Ü€ÈÀÈØ´ÄÄ´ÈÔ((´1½ÌÍ•ÉÙ¥¥½Ì‘”‘½µ¥¹¥¼¥‘•¹Ñ¥™¥…¸É•™•É•¹¥…Ì…ÕÍ•¹Ñ•Ì½¹¼‘¥ÍÁ½¹¥‰±•Ìµ•‘¥…¹Ñ”½µ…¥¹I•™•É•¹•ÉÉ½È°½¹Í•ÉÙ…¹‘¼µ•¹Í…©•ÌU$¸AÉ½ÁÕ•ÍÑ…Ì‘•ÙÕ•±Ù•¸É•™•É•¹•}¹½Ñ}™½Õ¹¼ĞÀĞÕ¹¥™½Éµ”Í¥¸É•Ù•±…È•á¥ÍÑ•¹¥„…©•¹„¸9¼Í”É•±…Í¥™¥…¸•ÉÉ½É•Ì‘”¥¹™É…•ÍÑÉÕÑÕÉ„Á½ÈÑ•áÑ¼¸(´QÉ•ÌÉ•É•Í¥½¹•Ì¹Õ•Ù…ÌèÉ•Ù¥Í§Í¸ÑÉ…Ì…ÁÉ½‰…§Í¸É¥ÁÑ½Ë…™¥„½¹Í•ÉÙ…¹‘¼¡•…½¡Õ•±±„½•Ù¥‘•¹¥„½…ÕÑ½É¥é…§Í¸°É•™•É•¹¥…Ì•¹ÑÉ”·Í‘Õ±½Ìä•ÉÉ½É•Ì‘•Í½¹½¥‘½Ì¸ÄØäÁÉÕ•‰…Ì±½…±•Ìì]½É­•È•á¥”•°•ÉÉ½ÈÑ¥Á…‘¼ä½¹Í•ÉÙ„AAI=Y¸(´M¥¸ME0¹Õ•Ù¼°…µ‰¥½Ì½¹Ñ…‰±•Ì°¡…‰¥±¥Ñ…§Í¸¹¤‘•ÍÁ±¥•Õ”¸M•Õ¥µ¥•¹Ñ¼‘”•¹ÑÉ•…Ìä‰±½ÅÕ•½Ìè‘½Ì½1%YIe}I%9ML¹µ¸((ŒŒ%ÍÍÕ”€ŒÄÔèE¹Õ•Ù„ÁÉ¥Ù…‘„¡…ÍÑ„€ÀÀÄÈƒ
-Ü€ÈÀÈØ´ÄÄ´ÈÔ((´Y…±¥‘…‘¼µ…¥¸ÄäÌÔØÈ½$ä±½¸¹Õ•Ù¼èÄØØÁÉÕ•‰…Ì½ÍÕ¥Ñ”½µÁ±•Ñ„…ÁÉ½‰…‘…Ì¸AÉ½å•§Í¸™É•Í¡%¹ÍÑ…±±…Ñ¥½¹=¹±ä…Õ‘¥Ñ…‘„°ÄÌME0¼ĞàÑ…‰±…Ì¼ÔĞÑÉ¥•ÉÌ¿µ¹‘¥”ÀÀÄÈ°Í¥¸½Á¥…È‘…Ñ½Ì¹¤½¹™¥ÕÉ…§Í¸‘—n·öÚ$z{-®éÜj×ocumentado de Sites y bloquea publicaciÃ³n. Se conserva SQL/triggers y se prepara consulta administrativa; no se afirma un rechazo del backend no observado.
+## No publicado
+
+### Instalador portable MCP para ChatGPT Sites Â· 2026-11-29
+
+- PR #25 abierto; CI en curso. Ruta administrativa owner-only `/admin/mcp-schema` inspecciona y aÃ±ade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.
+- Manifiesto versionado derivado de migraciones 0008â€“0014; comparaciÃ³n de definiciones/columnas, huella del esquema y del manifiesto, CSRF/origen y reintento idempotente.
+- DDL por lote D1, verificaciÃ³n posterior y marca/auditorÃ­a MCP; no toca registros de negocio, historial de migraciones ni compuertas de ejecuciÃ³n.
+- Siete regresiones focalizadas del instalador y 199 pruebas MCP pasan localmente, junto con la suite requerida. El CI de PR #25 estÃ¡ en curso; no hay instalaciÃ³n productiva verificada.
+
+- PR #23 prepara autorizaciÃ³n de ejecuciÃ³n productiva ligada a la aprobaciÃ³n WebAuthn de la propuesta exacta. Los gates siguen desactivados; no hay migraciones ni escrituras productivas.
+
+# Historial de cambios
+
+## Historial de agenda por fecha local Â· 2026-11-29
+
+- El historial de tareas convierte timestamps UTC al dÃ­a calendario de America/Santo_Domingo al filtrar y devolver actividades, incluido el cruce de medianoche UTC.
+- La CI del PR #21 pasÃ³; la ejecuciÃ³n del merge detectÃ³ la discrepancia en una prueba MCP de agenda. Este cambio agrega una regresiÃ³n sintÃ©tica de esa frontera y corrige el filtro.
+- No se agregan migraciones ni se habilitan escrituras de negocio. El CI completo de PR #22 debe pasar antes de integrar.
+
+## Paridad del Site y lecturas MCP Â· 2026-11-28
+
+- Integradas las funciones recientes de tareas, finanzas, obligaciones, calendario, transferencias e interfaces mÃ³viles junto con sus servicios de dominio; UI y MCP comparten reglas financieras y de fechas.
+- Extendidas las 31 lecturas para obligaciones fijas/variables y detenidas, pagos, presupuesto e ingresos comparables, jerarquÃ­a/agenda, transferencias y bitÃ¡cora por dominio. Sin herramienta nueva para cambios solo visuales.
+- AÃ±adidas `finance.obligation.stop` y `finance.obligation.reactivate`; decisiones de faltante variable y finalizaciÃ³n de tarea madre quedan explÃ­citas. Las escrituras de negocio siguen deshabilitadas.
+- AÃ±adida migraciÃ³n aditiva 0013 y planificador seco para mapear migraciones de GitHub despuÃ©s de un ledger nativo verificado; sin reescribir 0008â€“0012 ni editar ledger. El ensayo sintÃ©tico reproduce la colisiÃ³n Site/GitHub 0010 y rollback/reintento.
+- La revisiÃ³n independiente del PR #21 detectÃ³ que reactivar descartaba los campos editados y podÃ­a ignorar una fecha ante un vencimiento pendiente. La correcciÃ³n reutiliza las mismas reglas de actualizaciÃ³n de dominio dentro de la transacciÃ³n; una fecha incompatible ahora se rechaza claramente sin modificar registros.
+- El contrato de reactivaciÃ³n ahora admite los campos editables de obligaciÃ³n y las propuestas conservan los valores aprobados; el vencimiento sigue siendo obligatorio. Dos regresiones cubren persistencia completa y conflicto de fecha sin efectos.
+- Al cierre del 28 de noviembre, el PR #21 seguÃ­a pendiente de revisiÃ³n. No se publicÃ³ ni migrÃ³ la base productiva; ledger y respaldo D1 nativos de Sites seguÃ­an pendientes. Ver `docs/SITE_MCP_INTEGRATION.md`.
+- VerificaciÃ³n focal local: 16/16 pruebas financieras MCP; TypeScript aprobado; lint sin errores (cuatro avisos de componentes heredados) y auditorÃ­a pÃºblica sin hallazgos. El CI final de esta revisiÃ³n se ejecuta en el PR.
+
+
+## RevisiÃ³n de autorizaciÃ³n obligatoria en el motor Â· 2026-11-25
+
+- commit exige autorizador y valida su resultado completo/vigente, release y huella antes de toda ejecuciÃ³n nueva; ausencia, excepciÃ³n o datos invÃ¡lidos deniegan writes_disabled sin efectos. El lote SQL no acepta un deadline nulo y audita la autorizaciÃ³n atÃ³micamente.
+- Regresiones directas y MCP, comparaciÃ³n de todas las tablas ante denegaciÃ³n, permiso firmado mÃ¡s aprobaciÃ³n independiente, tarea/gasto ficticios y recuperaciÃ³n idempotente de recibos tras cierre. Fixtures legÃ­timos usan la polÃ­tica criptogrÃ¡fica real y reloj vigente; no hay bypass de tests.
+- Main0162720 incorpora #17; cadena pendiente #18 â†’ #19, con nueva revisiÃ³n/CI requeridos. Procedimiento mÃ­nimo de QA alojada documentado sin habilitar cierres, crear Sites, instalar permisos ni desplegar. ActualizaciÃ³n personal mantiene su gate administrativo de respaldo/ledger.
+
+## Ensayo nativo local de actualizaciÃ³n y recuperaciÃ³n Â· 2026-11-25
+
+- Nuevo verify:upgrade en CI/AGENTS: export/restore con Wrangler LOCAL en dos D1 ficticias, ledger 8â†’13 con solo cinco pendientes y repeticiÃ³n sin cambios, todas las filas/vistas preservadas, 48 tablas/54 triggers/Ã­ndice0012. Incluye historia de 2.100 movimientos y 5.000 eventos de auditorÃ­a; sin purga para sortear lÃ­mites.
+- D1 foreign_key_check y comprobaciÃ³n SQLite del SQL exportado; documentada denegaciÃ³n nativa de integrity_check. No se certifican integridad fÃ­sica ni backup/ledger de Sites.
+- RegresiÃ³n nativa de fallo tras CREATE INDEX de 0012 en un fixture temporal: revierte DDL/ledger, preserva filas/vistas y permite reintentar solo la pendiente. Migraciones compartidas intactas. Reconsulta nativa de QA confirma owner exclusivo, versiÃ³n 1 y 18 tablas de negocio vacÃ­as.
+- Runbook de fase2, rollback conservador y solicitud administrativa de soporte preparados. Sin SQL nuevo, despliegue, cambio de instalaciÃ³n, envÃ­o a soporte o activaciÃ³n. ActualizaciÃ³n productiva pendiente de respaldo recuperable/ledger/ensayo soportados y autorizaciÃ³n.
+
+## Control QA preparado, sin activaciÃ³n Â· 2026-11-25
+
+- Permiso administrativo WebAuthn temporal ligado a Site, origen, instalaciÃ³n, propietario, release y catÃ¡logo. Ceremonia humana separada que solo devuelve el artefacto; no instala permisos ni abre negocio. Cierres pÃºblicos false/null preservados, vencimiento SQL y huella de autorizaciÃ³n auditados atÃ³micamente.
+- 43 operaciones y 55 ejecuciones por motor SQLite/D1 con datos y firmas sintÃ©ticos, comprobaciÃ³n del delta completo, lectura posterior e idempotencia. Corregida entityId de task.duplicate para referencias a su copia. RegresiÃ³n de lÃ­mite de 2 MiB sin truncar datos.
+- 182 pruebas locales aprobadas; sin nuevas migraciones ni despliegue. AnÃ¡lisis de riesgos, matriz por operaciÃ³n y continuidad actualizados. ActivaciÃ³n, firma humana propia y ejecuciÃ³n alojada siguen bloqueadas por revisiÃ³n/autorizaciÃ³n independientes.
+
+## DiagnÃ³stico tipado de referencias Â· 2026-11-25
+
+- Los servicios de dominio identifican referencias ausentes/no disponibles mediante DomainReferenceError, conservando mensajes UI. Propuestas devuelven reference_not_found/404 uniforme sin revelar existencia ajena. No se reclasifican errores de infraestructura por texto.
+- Tres regresiones nuevas: revisiÃ³n tras aprobaciÃ³n criptogrÃ¡fica conservando head/huella/evidencia/autorizaciÃ³n, referencias entre mÃ³dulos y errores desconocidos.169 pruebas locales; Worker exige el error tipado y conserva APPROVED.
+- Sin SQL nuevo, cambios contables, habilitaciÃ³n ni despliegue. Seguimiento de entregas y bloqueos: docs/DELIVERY_READINESS.md.
+
+## Issue #15: QA nueva privada hasta 0012 Â· 2026-11-25
+
+- Validado main d193562/CI y clon nuevo:166 pruebas/suite completa aprobadas. ProyecciÃ³n freshInstallationOnly auditada,13 SQL/48 tablas/54 triggers/Ã­ndice0012, sin copiar datos ni configuraciÃ³n de otras instalaciones.
+- Propietario autorizÃ³ crear/publicar/configurar Ãºnicamente QA nueva. VersiÃ³n1/entorno 1 owner-only, plugin nuevo/44 herramientas/31 lecturas, health y preparaciÃ³n/revisiÃ³n/cancelaciÃ³n/idempotencia aprobados alojados. Cero negocio/staging/ejecuciones; commit writes_disabled. Sin credencial WebAuthn transferida ni firma nueva.
+- Worker local ampliado con regresiones de revisiÃ³n fallida/conservaciÃ³n de aprobaciÃ³n, cancelaciÃ³n obsoleta, reload HTTP e idempotencia original. GuÃ­as/aceptaciÃ³n/continuidad corregidas, sin cambios funcionales de aplicaciÃ³n ni SQL; aclarada etiqueta horaria documental del informe anterior sin cambiar registros.
+- Pendientes: recarga/reconexiÃ³n visual, cuotas/carga, diagnÃ³stico de referencia inexistente genÃ©rico y canal humano propio antes de activaciÃ³n futura. Issue #13 sigue abierta; no se modificaron instalaciones existentes ni se habilitÃ³ negocio MCP. Ver docs/ISSUE15_QA_ACCEPTANCE_REPORT.md.
+
+## Issue #13: recuperaciÃ³n y ensayo aislado de0012 Â· 2026-11-24
+
+- Main767f71f contiene #4â€“#12 con aprobaciÃ³n/CI.31 lecturas del desarrollo verificadas otra vez, identidad exclusiva y ejecuciÃ³n MCP denegada; no se modificÃ³ ningÃºn Site ni la instalaciÃ³n personal.
+- Copia lÃ³gica propia de48 tablas/18filas cifrada fuera de Git, dos pasadas iguales/descifrado verificado. RestauraciÃ³n local con54 triggers, identidad/evidencia/firma archivada conservadas;0012 crea Ã­ndice sin cambiar filas. No sustituye snapshot nativo/ledger/copia separada ni prueba cuotas del host.
+- ArnÃ©s solo SQLite en memoria, cuatro regresiones ficticias y test:recovery obligatorio en CI/AGENTS.166 pruebas, suite completa aprobada; documentaciÃ³n de aceptaciÃ³n, continuidad y rollback actualizada.
+- ActualizaciÃ³n de desarrollo bloqueada por respaldo nativo/ledger y pendiente de autorizaciÃ³n administrativa. Negocio MCP cerrado y exposiciÃ³n histÃ³rica sin resolver. Detalles y resultados: docs/ISSUE13_ACCEPTANCE_REPORT.md.
+
+## AuditorÃ­a PR #12: revisiÃ³n atÃ³mica y crecimiento de auditorÃ­a Â· 2026-11-24
+
+- revise prepara sin revocar la vigente; publica nueva revisiÃ³n, invalidaciÃ³n, autorizaciÃ³n/desafÃ­os, auditorÃ­a y head en un batch CAS. Fallos de preparaciÃ³n/publicaciÃ³n conservan la anterior; carreras no sobrescriben commit/cancel/approve/otra revisiÃ³n. Evidencia histÃ³rica preservada; limpieza fallida conserva lease sin ocultar Ã©xito/error.
+- audit_log histÃ³rico deja de contarse/copiarse al snapshot. Solo un marcador de contexto por owner, con Ã­ndice cubriente nuevo 0012; eventos nuevos siguen firmados/append-only. No se borra historial ni se recorta estado financiero. Las otras 17 tablas mantienen lÃ­mite fuente 2.000; escalabilidad completa sigue pendiente.
+- 16 regresiones nuevas y D1/workerd ampliado; 162 pruebas locales aprobadas. ORM/snapshot/journal actualizados sin editar SQL 0000â€“0011. Health aclara el alcance del presupuesto; lecturas MCP originales y ejecuciÃ³n deshabilitada se conservan.
+- CorrecciÃ³n propuesta en la misma rama/PR, sin despliegue ni merge. Conformidad de auditorÃ­a pendiente. Ver PR12_AUDIT_FOLLOWUP para migraciÃ³n, rollback, pruebas y lÃ­mites; no se declara paridad lista para producciÃ³n.
+
+## Firma humana real verificada Â· 2026-11-24
+
+- El propietario firmÃ³ personalmente una propuesta ficticia vigente mediante su autenticador. MCP mostrÃ³ APPROVED para la misma revisiÃ³n/huella; D1 conserva aprobaciÃ³n/evidencia WebAuthn ligadas a owner, clave fijada, origen y desafÃ­o. Nonce consumido y firma dentro del TTL.
+- Commit de la propuesta aprobada devolviÃ³ writes_disabled. VerificaciÃ³n posterior: cero tarea/workspace/ejecuciones, revisiÃ³n de negocio 0 y referencias vacÃ­as. La primera propuesta habÃ­a expirado sin firma; no se extendiÃ³ ni reutilizÃ³ su TTL.
+- UAT de aprobaciÃ³n y compuerta actualizados como aprobados. Solo documentaciÃ³n/trazabilidad; no se modifica cÃ³digo, SQL, polÃ­tica global ni habilita negocio. Evidencia/identificadores permanecen privados. RevisiÃ³n/integraciÃ³n, habilitaciÃ³n posterior y aceptaciÃ³n de ejecuciÃ³n futura siguen pendientes; fase 7 no se declara completa.
+
+## Registro humano y conexiÃ³n del MCP de desarrollo Â· 2026-11-24
+
+- El propietario completÃ³ el registro del autenticador tras la correcciÃ³n 5359d43. Se comprobÃ³ nonce consumido/propietario y metadata_version=1. Solo su clave pÃºblica se fijÃ³ en una variable secreta del Site de desarrollo; redespliegue satisfactorio de la misma versiÃ³n 2 con entorno 2, sin cÃ³digo/SQL nuevos.
+- Plugin autenticado conectado:44 herramientas; perfil coincide con el registro, salud confirma esquema/metadatos y 54 triggers. Las 31 lecturas retornan22 respuestas vÃ¡lidas y 9 not_found esperados, sin fallos ni entidades creadas. Reporte vacÃ­o consistente, texto no confiable sin aprobaciÃ³n/efectos y preparaciÃ³n idempotente verificados.
+- La primera propuesta ficticia caducÃ³ sin firma; requiere un enlace vigente y firma personal. Registrar una credencial no aprueba propuestas. Negocio MCP permanece deshabilitado; no se cambian instalaciones personales ni se publica la credencial/ownerId. Ver DEVELOPMENT_PROGRESS y USER_ACCEPTANCE_TESTS.
+
+## Registro inicial del autenticador Â· 2026-11-24
+
+- El candidato de esquema del PR #12 se publicÃ³ en un Site privado nuevo: deployment satisfactorio, MCP provisionado y 48 tablas observadas. No se modificÃ³ una instalaciÃ³n personal.
+- El propietario reportÃ³ Â«Falta migrar la base MCPÂ» al registrar su autenticador antes de preparar una propuesta. Se reprodujo el 503 sobre la proyecciÃ³n nueva y se aÃ±adiÃ³ una regresiÃ³n HTTP antes de corregirlo.
+- El POST de registro autenticado/CSRF vÃ¡lido usa ahora la misma comprobaciÃ³n de esquema y bootstrap atÃ³mico que prepare. GET, solicitudes denegadas y lecturas no inicializan. Esquema incompleto, versiÃ³n futura y fallo de batch se deniegan sin efectos. El candidato no fija confianza ni habilita negocio.
+- Ambas integraciones Worker prueban el orden real de instalaciÃ³n: registrar primero, preparar despuÃ©s. CÃ³digo 5359d43: 146 aprobadas, TypeScript/lint/schema/build, auditorÃ­as sin hallazgos, D1 independiente y ambos Workers con 27 QA cada uno; CI y clon GitHub aprobados. Publicado en versiÃ³n 2 del mismo Site privado, sin cambios de SQL. Reintento humano pendiente; no se deduce aceptaciÃ³n del deployment.
+
+## Compatibilidad Sites: proyecciÃ³n y bootstrap Â· 2026-11-24
+
+- Se conserva el SQL original 0000â€“0010 y se aÃ±ade 0011, una columna de versiÃ³n de metadatos. La exportaciÃ³n de un commit limpio genera un candidato Sites de solo esquema con hashes y sin Git/identidad ajenos; 0000â€“0007 permanecen idÃ©nticos.
+- La primera preparaciÃ³n autenticada inicializa metadatos en batch atÃ³mico, conserva negocio/revisiÃ³n/recibos y registra una Ãºnica transiciÃ³n. Lecturas/salud no inicializan; payloads anteriores y metadatos futuros fallan cerrados.
+- Las guardas de aprobaciÃ³n/commit verifican la versiÃ³n. No se habilita negocio ni existe bootstrap SQL elegible por el modelo.
+- 143 pruebas, schema/build/D1 y dos integraciones Worker (cadena completa y proyecciÃ³n Sites) aprobados en a05433d; 27 comprobaciones API/UI en cada modo. Ese candidato se publicÃ³ despuÃ©s; la aceptaciÃ³n humana continÃºa pendiente y revelÃ³ la regresiÃ³n de registro descrita arriba.
+
+## CorrecciÃ³n de dependencias y gate de publicaciÃ³n Â· 2026-11-24
+
+- Se resuelven 33 entradas de auditorÃ­a (dos crÃ­ticas) del lockfile basal: React/RSC, Next, Vinext/Vite, Cloudflare y transitivas compatibles. AuditorÃ­a actual: cero vulnerabilidades, sin force ni degradaciÃ³n de Drizzle. Ver DEPENDENCY_SECURITY.md.
+- MigraciÃ³n real a Zod 4 con records explÃ­citos y dispatcher tipado; conformance compara cÃ³digos/campos de validaciÃ³n. CI incorpora audit:dependencies.
+- verify:hosting identifica 21 instrucciones de metadatos fuera del flujo de migraciÃ³n de esquema documentado de Sites y bloquea publicaciÃ³n. Se conserva SQL/triggers y se prepara consulta administrativa; no se afirma un rechazo del backend no observado.
 - 138 pruebas locales aprobadas, instalaciÃ³n/build/ORM/D1/Worker y 27 comprobaciones API/UI aprobados. No se modifica ninguna instalaciÃ³n personal ni se habilita ejecuciÃ³n de negocio.
 
 ## Fase 7: integraciÃ³n reproducible y cierre tÃ©cnico Â· 2026-11-24
