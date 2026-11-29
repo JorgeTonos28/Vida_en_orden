@@ -1,6 +1,16 @@
 # Estado actual reproducible
 
-## Corte de integración · 28 noviembre 2026
+## Estado de integración · 29 noviembre 2026
+
+GitHub confirma `main` en `d0166846db9dcbb1805c09d04832426faf3a4601`; PR #21 quedó fusionado. El CI del HEAD de PR #21 (`8656a69e3932b5fef7f1976367d12efd8cb6d82b`) pasó. El CI de la ejecución posterior al merge encontró un fallo en una prueba MCP de agenda: un timestamp UTC que caía en el día siguiente se clasificaba por fecha UTC y quedaba fuera del día `America/Santo_Domingo`. PR #22 propone el ajuste y una regresión focalizada. No se publicó el Site personal ni se modificó su D1.
+
+PR #21 integró la interfaz y los servicios recientes del Site, lecturas MCP compatibles, cálculos financieros compartidos y las operaciones para detener/reactivar obligaciones. El catálogo queda en 45 operaciones. Los flujos de propuestas mantienen autorización autenticada, ejecución atómica, idempotencia y auditoría; `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null` siguen cerrados por defecto.
+
+Los archivos de migración local de Sites `0008`–`0010` están conservados byte por byte como fixtures del planificador. La secuencia GitHub conserva sus SQL históricos y agrega `0013_sites_domain_parity.sql`; el planificador asigna aliases nuevos después del ledger y no ejecuta SQL ni modifica el ledger. El ensayo 11→17 es sintético. No se pudo inspeccionar el ledger/DDL completo de una D1 administrada ni obtener una copia nativa/restaurable desde las herramientas disponibles.
+
+La capacidad administrativa disponible permite inspeccionar versiones, binding y páginas de filas de las tablas de aplicación. No ofrece un snapshot nativo de D1, ledger/DDL completos ni una restauración aislada. Una captura lógica privada puede cotejar las filas, pero no reemplaza esas capacidades.
+
+La actualización y publicación de cualquier instalación existente siguen pendientes de un procedimiento soportado, el inventario real del ledger y una autorización productiva específica. El código MCP y las pruebas locales no demuestran ejecución alojada ni habilitan escrituras reales.
 
 GitHub API confirma `main` en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`; la integración está abierta en el PR #21, rama `integration/site-mcp-parity-20261128`. Esta revisión atiende dos hallazgos independientes sobre reactivación. No se publicó en Sites ni se copiaron datos productivos.
 

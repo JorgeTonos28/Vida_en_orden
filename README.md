@@ -4,20 +4,20 @@ Aplicación web para organizar tareas, subtareas, áreas, proyectos, eventos, bi
 
 Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**. El transporte MCP se sirve desde `/mcp`. La aplicación conserva sus propias rutas de interfaz y negocio; **MCP no reutiliza `/api/action` para saltarse sus controles**.
 
-> **Estado de referencia: 25 de noviembre de 2026.** El código de las fases 3–7 está **integrado y probado localmente**, pero **no significa que las escrituras MCP estén habilitadas en alguna instalación real**. Cada Site conserva versiones, permisos, datos y configuración independientes.
+> **Estado de referencia: 29 de noviembre de 2026.** PR #21 está integrado en `main` (`d0166846db9dcbb1805c09d04832426faf3a4601`). Su CI de PR pasó. La ejecución del merge en `main` detectó una regresión de fecha local en la agenda; PR #22 contiene una corrección y una prueba sintética focalizada. Esta integración de código no publicó un Site ni migró una D1.
 
 ## Estado del proyecto
 
-**Código oficial integrado:** [`502cbf3ba20d`](https://github.com/JorgeTonos28/Vida_en_orden/commit/502cbf3ba20dbc07d1baf4b0555199e780e02714) — [CI posterior aprobado](https://github.com/JorgeTonos28/Vida_en_orden/actions/runs/45687493796).
+**Código oficial integrado:** [`d0166846db9dcbb1805c09d04832426faf3a4601`](https://github.com/JorgeTonos28/Vida_en_orden/commit/d0166846db9dcbb1805c09d04832426faf3a4601). [CI del PR #21 aprobado](https://github.com/JorgeTonos28/Vida_en_orden/actions/runs/46201949843); el CI posterior al merge detectó un fallo de agenda, cuyo arreglo está en PR #22.
 
 | Componente | Estado comprobado |
 | --- | --- |
 | Lecturas MCP | **31 herramientas** de lectura, con autorización, ámbitos privados/compartidos, filtros y paginación. |
 | Propuestas y aprobaciones | **13 herramientas adicionales** de propuestas, seguimiento, aprobación y recibos, disponibles únicamente cuando el entorno y sus controles las exponen. |
-| Catálogo de negocio | **43 tipos de operación** (tareas, planificación, eventos, finanzas y relaciones), cubiertos por pruebas con datos sintéticos. |
+| Catálogo de negocio | **45 tipos de operación** (tareas, planificación, eventos, finanzas y relaciones), con cobertura automatizada sintética. |
 | Motor de ejecución | Diff, revisión/huella, WebAuthn, caducidad, concurrencia, idempotencia, auditoría y comprobaciones atómicas, **probados en SQLite/D1 locales**. |
-| Pruebas del commit de referencia | **199 pruebas aprobadas**, sin omitidas; escenarios de las 43 operaciones y 55 ejecuciones por motor SQLite/D1. |
-| Migraciones | `drizzle/0000`–`0012` (13 archivos SQL). La actualización incremental de fase 2 fue ensayada con respaldo/restauración **locales** y fallo/reintento. |
+| Pruebas del commit de referencia | CI del PR #21 aprobado; el CI del merge detectó 1 fallo en 188 pruebas MCP en la regresión de agenda. PR #22 añade la corrección y una prueba de frontera; su CI debe confirmarse. |
+| Migraciones | `drizzle/0000`–`0013` (14 archivos SQL). La actualización incremental de fase 2 fue ensayada con respaldo/restauración **locales** y fallo/reintento. |
 | Ejecución MCP alojada | **Pendiente** de habilitación específica y de firmas humanas reales para operaciones alojadas. |
 | Actualización de instalaciones existentes | **Pendiente** de confirmar el procedimiento administrativo de backup, ledger y migración incremental soportado por ChatGPT Sites. |
 
