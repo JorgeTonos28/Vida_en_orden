@@ -15,6 +15,8 @@ Vida en Orden es una aplicación de tareas, planificación, áreas, proyectos, f
 
 El MCP transferido es de solo lectura. No habilites escrituras de negocio, propuestas, aprobaciones ni restauraciones MCP como parte de una tarea ordinaria. La interfaz conserva `/api/action` por compatibilidad, pero el endpoint `/mcp` no debe invocarlo.
 
+El instalador de esquema MCP es una excepción estrecha para infraestructura: instalación nueva usa las migraciones oficiales; una instalación existente compatible puede usar `/admin/mcp-schema` tras autenticación de propietario, inspección de compatibilidad y confirmación explícita. El endpoint compara las columnas/restricciones y definiciones de objetos con el manifiesto versionado, y vincula el POST a las huellas del manifiesto y esquema inspeccionado, además de verificar origen HTTPS y CSRF. Solo ejecuta DDL fijo faltante y escrituras fijas en metadatos MCP; nunca recibe SQL, no se expone como herramienta MCP, no toca datos de negocio ni modifica `d1_migrations`. No se ejecuta automáticamente al cargar el Site ni durante lecturas. Instalar esquema no inicializa por sí sola las credenciales WebAuthn, no habilita herramientas de propuestas y no habilita escrituras de negocio.
+
 No publiques ni introduzcas:
 
 - datos de producción o fixtures copiados de una instalación real;
@@ -79,14 +81,15 @@ Añade pruebas proporcionales para:
 - compatibilidad de herramientas existentes;
 - regresiones de la interfaz;
 - detección de secretos y ausencia de efectos secundarios.
+- instalador MCP: D1 local mediante Worker binding, esquema parcial/compatible, idempotencia, conflicto de estructura, rollback/reintento y owner/origin/CSRF.
 
 No declares aprobada una comprobación que no pudiste ejecutar. El script `scripts/qa-v2.mjs` modifica su entorno de prueba: nunca lo apuntes a producción.
 
 `npm run verify:independent` debe ejecutarse después del build. Crea una base D1 local temporal, aplica todas las migraciones SQL contiguas desde `drizzle/0000` en orden y la elimina al terminar; no acepta ni necesita credenciales productivas.
 
-`npm run verify:upgrade` no admite argumentos ni destinos: crea dos D1 locales temporales con datos ficticios, exporta/restaura mediante Wrangler nativo y conserva su ledger al aplicar solo las migraciones pendientes de fase 2. Nunca usa un Site, credenciales remotas o bases existentes. Borra sus dumps ficticios al finalizar. Su éxito no certifica un respaldo/ledger ni una actualización del servicio administrado de Sites; ver PHASE2_UPGRADE_REHEARSAL y SITES_ADMIN_SUPPORT_REQUEST.
+`npm run verify:upgrade` no admite argumentos ni destinos: crea dos D1 locales temporales con datos ficticios, exporta/restaura mediante Wrangler nativo y ensaya el planificador histórico de migraciones aliasadas (hasta `0018`). Nunca usa un Site, credenciales remotas o bases existentes. Borra sus dumps ficticios al finalizar. Este planificador histórico no es requisito del instalador portable MCP; ver `SITES_MCP_SCHEMA_INSTALL.md` y `PHASE2_UPGRADE_REHEARSAL.md`.
 
-`verify:schema` ejecuta Drizzle en una copia temporal y exige cero migraciones nuevas: detecta divergencia ORM/snapshot sin aplicar SQL. `verify:worker`, después del build, arranca el Worker compilado sobre HTTPS loopback y D1 temporal, prueba las 31 lecturas, aprobación criptográfica sintética, denegaciones y QA de la interfaz. Nunca usa un Site, D1 remota ni credencial real. `qa-v2.mjs` rechaza destinos que no sean loopback y redirecciones; conserva esa restricción.
+`verify:schema` ejecuta Drizzle en una copia temporal y exige cero migraciones nuevas; además comprueba que el manifiesto del instalador sigue derivando de las migraciones. `verify:worker`, después del build, arranca el Worker compilado sobre HTTPS loopback y D1 temporal, prueba las 31 lecturas, aprobación criptográfica sintética, denegaciones y QA de la interfaz. `verify:sites` usa una proyección sintética de la fase 2, siembra solo datos de prueba, ejecuta el diagnóstico/DDL/reintento por la ruta HTTP del Worker con binding D1 y compara lecturas financieras antes/después. Nunca usa un Site, D1 remota ni credencial real. `qa-v2.mjs` rechaza destinos que no sean loopback y redirecciones; conserva esa restricción.
 
 `npm run audit:public` inspecciona la fuente versionada, sin imprimir valores detectados. Su modo `-- --history` inspecciona todos los objetos locales, también los inalcanzables; no demuestra por sí solo la retirada de refs o cachés del servidor. Mientras el saneamiento remoto esté pendiente, CI verde no equivale a historial limpio. El mandato del responsable del 24 de noviembre de 2026 autoriza implementar secuencialmente las fases 3–7 en ramas dependientes. El riesgo histórico no bloquea ese desarrollo y no se continúa la sustitución del repositorio. Las escrituras reales MCP siguen deshabilitadas hasta demostrar aprobación humana en la plataforma.
 

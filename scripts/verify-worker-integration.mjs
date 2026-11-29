@@ -10,6 +10,7 @@ import { getPlatformProxy, unstable_dev, unstable_splitSqlQuery } from "wrangler
 import { credential } from "../tests/helpers/webauthn.ts";
 import { MCP_TOOL_DEFINITIONS } from "../lib/mcp/server.ts";
 import { MCP_PROTOCOL_VERSION } from "../lib/mcp/protocol.ts";
+import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
 import { sitesMigrationProjection } from "./sites-migration-projection.mjs";
 const root=resolve(dirname(fileURLToPath(import.meta.url)),".."),build=join(root,"dist/server/wrangler.json");
 const sitesMode=process.argv.slice(2).includes("--sites");
@@ -36,17 +37,43 @@ async function tool(name,args={}){
 const missingArgs={get_task:{task_id:"synthetic-missing"},list_task_relations:{task_id:"synthetic-missing"},get_area:{area_id:"synthetic-missing"},get_project:{project_id:"synthetic-missing"},get_calendar_event:{event_id:"synthetic-missing"},get_account:{account_id:"synthetic-missing"},get_transaction:{transaction_id:"synthetic-missing"},get_obligation:{obligation_id:"synthetic-missing"},get_goal:{goal_id:"synthetic-missing"},search_all:{query:"synthetic"}};
 try{
  const built=JSON.parse(readFileSync(build,"utf8"));
- writeFileSync(config,JSON.stringify({name:"veo-isolated-worker-check",main:resolve(root,"dist/server",built.main),no_bundle:true,rules:built.rules,compatibility_date:built.compatibility_date,compatibility_flags:built.compatibility_flags,assets:{directory:resolve(root,"dist/server",built.assets.directory)},vars:{MCP_OWNER_USER_ID:actor.userId,MCP_OWNER_EMAIL:actor.email,MCP_PROPOSALS_ENABLED:"true",MCP_EXTENDED_READS_ENABLED:"true",MCP_APPROVAL_ORIGIN:base,MCP_APPROVAL_CREDENTIALS:JSON.stringify([key.pin])},d1_databases:[{binding:"DB",database_name:"synthetic-worker-db",database_id:"00000000-0000-4000-8000-000000000000"}],dev:{ip:"127.0.0.1",local_protocol:"https"}}));
+ writeFileSync(config,JSON.stringify({name:"veo-isolated-worker-check",main:resolve(root,"dist/server",built.main),no_bundle:true,rules:built.rules,compatibility_date:built.compatibility_date,compatibility_flags:built.compatibility_flags,assets:{directory:resolve(root,"dist/server",built.assets.directory)},vars:{MCP_OWNER_USER_ID:actor.userId,MCP_OWNER_EMAIL:actor.email,MCP_PROPOSALS_ENABLED:"true",MCP_EXTENDED_READS_ENABLED:"true",MCP_APPROVAL_ORIGIN:base,MCP_SCHEMA_INSTALL_ORIGIN:base,MCP_APPROVAL_CREDENTIALS:JSON.stringify([key.pin])},d1_databases:[{binding:"DB",database_name:"synthetic-worker-db",database_id:"00000000-0000-4000-8000-000000000000"}],dev:{ip:"127.0.0.1",local_protocol:"https"}}));
  proxy=await getPlatformProxy({configPath:config,envFiles:[],persist:{path:join(persist,"v3")},remoteBindings:false});
- const files=sitesMode?sitesMigrationProjection(join(root,"drizzle")):readdirSync(join(root,"drizzle")).filter(file=>/^\d{4}.*\.sql$/.test(file)).sort().map(file=>({file,sql:readFileSync(join(root,"drizzle",file),"utf8")}));for(const file of files)await proxy.env.DB.batch(unstable_splitSqlQuery(file.sql).map(sql=>proxy.env.DB.prepare(sql)));
+ const files=sitesMode
+  ? [...sitesMigrationProjection(join(root,"drizzle")).filter(item=>Number(item.file.slice(0,4))<=7),...readdirSync(join(root,"tests/fixtures/sites-phase2-migrations")).sort().map(file=>({file,sql:readFileSync(join(root,"tests/fixtures/sites-phase2-migrations",file),"utf8")}))]
+  : readdirSync(join(root,"drizzle")).filter(file=>/^\d{4}.*\.sql$/.test(file)).sort().map(file=>({file,sql:readFileSync(join(root,"drizzle",file),"utf8")}));
+ for(const file of files)await proxy.env.DB.batch(unstable_splitSqlQuery(file.sql).map(sql=>proxy.env.DB.prepare(sql)));
+ if(sitesMode){
+  const createdAt="2026-11-24T12:00:00.000Z";
+  await proxy.env.DB.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").bind("synthetic-worker-account",actor.userId,"Synthetic worker account","bank",10000,"2026-11-01",createdAt,createdAt).run();
+  await proxy.env.DB.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)").bind("synthetic-worker-category",actor.userId,"Synthetic worker category","expense",createdAt,createdAt).run();
+  await proxy.env.DB.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").bind("synthetic-worker-budget",actor.userId,"2026-11","synthetic-worker-category",5000,createdAt,createdAt).run();
+  await proxy.env.DB.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind("synthetic-worker-transaction",actor.userId,"expense","synthetic-worker-account",1000,"2026-11-24","confirmed","synthetic-worker-category","Synthetic expense",createdAt,createdAt).run();
+  await proxy.env.DB.prepare("INSERT INTO home_tasks(id,user_id,title,created_at,updated_at) VALUES(?,?,?,?,?)").bind("synthetic-worker-task",actor.userId,"Synthetic preserved task",createdAt,createdAt).run();
+ }
  await proxy.dispose();proxy=undefined;
  worker=await unstable_dev(resolve(root,"dist/server",built.main),{config,envFiles:[],moduleRoot:join(root,"dist/server"),local:true,ip:"127.0.0.1",port,inspectorPort:0,localProtocol:"https",bundle:false,persistTo:persist,logLevel:"error",experimental:{forceLocal:true,watch:false,disableDevRegistry:true,disableExperimentalWarning:true,enableContainers:false,showInteractiveDevSession:false}});
  const capabilities=await tool("get_capabilities");assert.equal(capabilities.businessWritesEnabled,false);assert.equal(capabilities.tools.length,44);
  let successful=0,notFound=0;for(const definition of MCP_TOOL_DEFINITIONS){assert.equal(definition.annotations.readOnlyHint,true);const result=await tool(definition.name,missingArgs[definition.name]||{});if(result.error){assert.equal(result.error,"not_found",definition.name);notFound++;}else successful++;}assert.equal(successful+notFound,31);
- const references=await tool("validate_references");assert.equal(references.valid,true);assert.ok(Object.values(references.checked).every(value=>value===0));
+ const references=await tool("validate_references");assert.equal(references.valid,true);if(!sitesMode)assert.ok(Object.values(references.checked).every(value=>value===0));
+ const siteBaseline=sitesMode?{references,account:await tool("get_account",{account_id:"synthetic-worker-account",as_of:"2026-11-24"}),budget:await tool("get_budget",{month:"2026-11",limit:20})}:null;
  const home=await tool("get_configuration",{section:"home"});assert.equal(home.home,null);
- const preSetupHealth=await tool("get_change_plan_health");assert.equal(preSetupHealth.metadataReady,false);
- console.log(`PASS · 31 read tools through the built Worker (${successful} valid, ${notFound} expected not_found); no business rows.`);
+ const preSetupHealth=await tool("get_change_plan_health");if(sitesMode)assert.equal(preSetupHealth.error,"migration_required");else assert.equal(preSetupHealth.metadataReady,false);
+ console.log(`PASS · 31 read tools through the built Worker (${successful} valid, ${notFound} expected not_found); ${sitesMode ? "synthetic Site data seeded for preservation checks" : "no business rows"}.`);
+ if(sitesMode){
+  const beforeInstall=await request("/api/admin/mcp-schema");assert.equal(beforeInstall.status,200,beforeInstall.text);assert.equal(beforeInstall.json.compatible,true);assert.equal(beforeInstall.json.ready,false);assert.ok(beforeInstall.json.objectsToAdd.length>100);
+  const csrfCookie=beforeInstall.headers["set-cookie"][0].split(";")[0],adminHeaders={origin:base,cookie:csrfCookie,"x-veo-schema-csrf":beforeInstall.json.csrfToken};
+  assert.equal((await request("/api/admin/mcp-schema",{action:"install",manifestVersion:MCP_SCHEMA_MANIFEST.version,manifestDigest:MCP_SCHEMA_MANIFEST.digest,sql:"DROP TABLE home_tasks"},adminHeaders)).status,400);
+  const install=await request("/api/admin/mcp-schema",{action:"install",manifestVersion:MCP_SCHEMA_MANIFEST.version,manifestDigest:MCP_SCHEMA_MANIFEST.digest,schemaDigest:beforeInstall.json.schemaDigest},adminHeaders);assert.equal(install.status,200,install.text);assert.equal(install.json.ready,true);assert.equal(install.json.status,"installed");
+  const repeat=await request("/api/admin/mcp-schema",{action:"install",manifestVersion:MCP_SCHEMA_MANIFEST.version,manifestDigest:MCP_SCHEMA_MANIFEST.digest,schemaDigest:install.json.schemaDigest},adminHeaders);assert.equal(repeat.status,200,repeat.text);assert.equal(repeat.json.status,"already_ready");
+  const account=await tool("get_account",{account_id:"synthetic-worker-account",as_of:"2026-11-24"});assert.equal(account.account.id,"synthetic-worker-account");assert.equal(account.account.balanceMinor,9000);
+  const budget=await tool("get_budget",{month:"2026-11",limit:20});assert.equal(budget.summary.budgetRemainingMinor,4000);
+  assert.equal(JSON.stringify(account),JSON.stringify(siteBaseline.account),"Installer changed the synthetic account read.");
+  assert.equal(JSON.stringify(budget),JSON.stringify(siteBaseline.budget),"Installer changed the synthetic budget read.");
+  assert.equal(JSON.stringify(await tool("validate_references")),JSON.stringify(siteBaseline.references),"Installer changed reference validation.");
+  const postInstallHealth=await tool("get_change_plan_health");assert.equal(postInstallHealth.schemaReady,true);assert.equal(postInstallHealth.metadataReady,false,"Schema install must not bootstrap proposal metadata implicitly.");assert.equal(postInstallHealth.businessWritesEnabled,false);
+  console.log("PASS · The Worker installed the fixed MCP DDL through its D1 binding on a synthetic Site phase-2 schema; re-run was idempotent and finance reads remained stable.");
+ }
  // Regression: owner enrollment precedes the first proposal in the actual setup guide.
  const enrollment=await request("/api/mcp/enrollment"),enrollmentHeaders={origin:base,cookie:enrollment.headers["set-cookie"][0].split(";")[0],"x-veo-csrf":enrollment.json.csrfToken};
  assert.equal((await tool("get_change_plan_health")).metadataReady,false,"Enrollment GET must not initialize metadata");
@@ -87,7 +114,7 @@ try{
  assert.equal((await tool("cancel_change_plan",{proposal_id:plan.proposalId,expected_revision:2})).state,"CANCELLED");
  assert.equal((await tool("get_approval_status",{proposal_id:plan.proposalId})).state,"CANCELLED");
  assert.equal((await tool("commit_approved_change_plan",{proposal_id:plan.proposalId,revision:2,digest:revised.digest,idempotency_key:"cancelled-worker-commit"})).error,"writes_disabled");
- const afterPreview=await tool("validate_references");assert.equal(afterPreview.valid,true);assert.ok(Object.values(afterPreview.checked).every(value=>value===0));
+ const afterPreview=await tool("validate_references");assert.equal(afterPreview.valid,true);if(sitesMode)assert.equal(JSON.stringify(afterPreview),JSON.stringify(siteBaseline.references));else assert.ok(Object.values(afterPreview.checked).every(value=>value===0));
  assert.equal((await tool("get_configuration",{section:"home"})).home,null);
  assert.equal((await tool("get_change_plan_health")).staging.total,0);
  console.log("PASS · Worker revision, stale cancellation, request reload, original idempotency, cancellation and zero business effects.");

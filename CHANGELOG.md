@@ -1,5 +1,12 @@
 ## No publicado
 
+### Instalador portable MCP para ChatGPT Sites · 2026-11-29
+
+- PR #25 abierto; CI en curso. Ruta administrativa owner-only `/admin/mcp-schema` inspecciona y añade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.
+- Manifiesto versionado derivado de migraciones 0008–0014; comparación de definiciones/columnas, huella del esquema y del manifiesto, CSRF/origen y reintento idempotente.
+- DDL por lote D1, verificación posterior y marca/auditoría MCP; no toca registros de negocio, historial de migraciones ni compuertas de ejecución.
+- Siete regresiones focalizadas del instalador y 199 pruebas MCP pasan localmente, junto con la suite requerida. El CI de PR #25 está en curso; no hay instalación productiva verificada.
+
 - PR #23 prepara autorización de ejecución productiva ligada a la aprobación WebAuthn de la propuesta exacta. Los gates siguen desactivados; no hay migraciones ni escrituras productivas.
 
 # Historial de cambios

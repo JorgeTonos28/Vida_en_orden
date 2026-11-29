@@ -1,34 +1,27 @@
-# Compatibilidad de publicación en Sites
+# Compatibilidad de migraciones en ChatGPT Sites
 
-El PR #12 resolvió la publicación de una instalación nueva mediante la proyección y el bootstrap descritos en [SITES_METADATA_BOOTSTRAP.md](SITES_METADATA_BOOTSTRAP.md). El candidato inicial a05433d y la corrección 5359d43 se publicaron en el mismo Site privado nuevo. Registro humano completado; clave pública propia configurada en entorno 2, misma versión 2. MCP autenticado/44 herramientas/31 lecturas/health (54 triggers) verificados y 48 tablas observadas. No se modificó una instalación personal. Firma de propuesta verificada: APPROVED con evidencia durable y commit denegado, sin negocio. Aceptación de ejecución futura e integración revisadas siguen pendientes.
+## Estado vigente · 29 de noviembre de 2026
 
-El primer ensayo humano descubrió un error adicional: enrollment se ejecutaba antes de la primera propuesta y confundía la ausencia de la fila de metadatos con una migración faltante. La regresión reproduce exactamente ese 503 sobre la cadena proyectada. La corrección permite el mismo bootstrap atómico desde el POST autenticado y protegido por CSRF de registro; GET, lecturas y solicitudes denegadas siguen sin inicializar. No fija confianza ni habilita negocio. Ver DEVELOPMENT_PROGRESS para el estado probado/publicado de la corrección.
+GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`. El PR #25 prepara el instalador portable descrito en [SITES_MCP_SCHEMA_INSTALL.md](SITES_MCP_SCHEMA_INSTALL.md); su CI está en curso y falta revisión. El mecanismo aún no se ha ejecutado en un Site productivo.
 
-## Límite documentado y diagnóstico original
+La ruta histórica `prepare:sites` sigue siendo `freshInstallationOnly`. Para un Site nuevo se aplican sus migraciones oficiales completas mediante Sites. Para un Site existente compatible, el Worker puede inspeccionar el D1 al que ya está ligado y ejecutar el manifiesto fijo `/admin/mcp-schema`; esta ruta no consulta, falsifica ni actualiza `d1_migrations`.
 
-La skill oficial Sites 1.1.7 remite a `<plugin-root>/skills/sites/references/storage.md`: «Keep migrations schema-only and bounded. Backfills and seed datasets belong outside migrations». Sites aplica migraciones antes de subir el Worker; SQL/snapshots/journal aplicados son inmutables. No se crean tablas ni ledgers desde requests.
+El instalador deriva sus sentencias de esquema de `drizzle/0008`–`0014`, valida objetos y columnas existentes contra variantes conocidas, añade únicamente faltantes en un lote D1 y verifica el resultado. La versión del manifiesto sigue al identificador más alto de migración; toda ampliación debe añadir una migración nueva, nunca reescribir una aplicada. Se detiene ante un esquema no reconocido. Detalles de seguridad, huellas, recuperación y rollback están en la guía del instalador.
 
-| Archivo original conservado | Esquema | Metadatos fuera de esquema |
+## Matriz
+
+| Destino | Método | Requisito de ledger |
 |---|---|---|
-| 0008_mcp_proposal_engine.sql | 26 tablas, índices y 54 triggers | Un INSERT de identidad aleatoria propia |
-| 0009_mcp_credential_candidates.sql | Tabla de desafíos | Ninguno |
-| 0010_mcp_hardening.sql | Tres tablas, índice y métricas | Un UPDATE y 19 DELETE de propuestas/aprobaciones/staging anteriores |
-| 0011_mcp_metadata_bootstrap.sql | Columna metadata_version | Ninguno |
+| Site nuevo con D1 propia vacía | `prepare:sites`, migraciones oficiales completas y binding `DB`. | Sites mantiene y aplica el ledger oficial como parte de la instalación nueva. |
+| Site existente, esquema base compatible y sin infraestructura MCP | Publicar el Worker revisado en el mismo Site y confirmar el manifiesto desde `/admin/mcp-schema`. | No se requiere leer ni modificar el ledger para añadir el esquema MCP descrito. |
+| Site existente con parte del MCP ya instalado | El instalador compara restricciones, SQL y columnas y añade únicamente faltantes compatibles. | No se requiere el ledger; las formas parciales deben estar enumeradas por el manifiesto. |
+| Esquema personalizado o incompatible | El instalador falla cerrado; ampliar compatibilidad en una rama/PR con fixtures. | No se resuelve mediante aliases ni edición manual. |
+| Migración nueva de dominio fuera del manifiesto | Crear migración oficial aditiva versionada, actualizar el modelo/manifiesto y probar antes de publicar. | Usar el flujo de migración oficial de Sites si esa migración no forma parte del instalador compatible. |
 
-Los DELETE no borran negocio. Inicialización/invalidación se trasladan al bootstrap atómico explícito, conservando identidad, revisión de negocio, recibos y evidencia. No se omiten para publicar. La comprobación compartida exige tablas y los 54 triggers antes del bootstrap.
+La colisión histórica `0010_obligation_stops.sql` / `0010_mcp_hardening.sql` queda contenida porque el instalador inspecciona D1 y aplica objetos fijos declarados, en lugar de ejecutar migraciones homónimas por su número. Los archivos originales permanecen intactos. El planificador `scripts/sites-upgrade-migration-plan.mjs` sigue disponible para ensayos locales; no es requisito del instalador ni un migrador remoto.
 
-## Procedimiento vigente
+## Qué prueba la compatibilidad
 
-1. Ejecutar la suite y auditorías en el commit público limpio. Conservar los SQL originales y el marcador del manifiesto.
-2. Generar un árbol nuevo con prepare:sites. La proyección acepta únicamente las 21 instrucciones de metadatos conocidas, conserva DDL/triggers y registra hashes originales/proyectados y SHA de origen. No exporta `.git` ni configuración ajena.
-3. Configurar privadamente el Site propio y ejecutar verify:hosting allí. Debe devolver schema_only_candidate con cero instrucciones fuera de esquema. El gate sobre los originales falla deliberadamente; no relajar el auditor ni quitar triggers.
-4. Construir/empaquetar/publicar el commit privado exacto mediante el helper oficial. Reutilizar el proyecto de desarrollo ya creado; no crear otra instancia para corregir código. Registrar IDs/URL/SHA privado solo en la trazabilidad privada.
-5. Confirmar deployment, inventario y, mediante identidad real, health/catálogo. Probar registro antes de cualquier propuesta y completar UAT-3-HUMAN. Publicación, conexión y aprobación humana son verificaciones distintas.
+`npm run verify:sites` prepara un esquema de Site fase 2 sintético, carga datos ficticios, llama al endpoint compilado del Worker con binding D1, instala y vuelve a instalar el manifiesto, valida referencias y compara saldos/presupuesto. `test:mcp` cubre columnas y definiciones en conflicto, objetos MCP parciales, rollback del lote, fallo/reintento del marcador y controles de identidad, origen y CSRF.
 
-El gate estático no es un validador SQL completo y mantiene backendVerified=false: su salida por sí sola no prueba Sites. La publicación nativa sí se observó para el candidato descrito, pero no certifica todas las actualizaciones ni el autenticador. Las herramientas administrativas disponibles inspeccionan tablas/filas; no ofrecen SQL arbitrario ni autorizan fabricarlo en MCP.
-
-## Instalaciones existentes y soporte
-
-La exportación está marcada freshInstallationOnly. Una instalación experimental que aplicó otra representación de 0008–0010 requiere autorización del propietario e inspección de ledger/hashes/estado antes de actualizar. No repetir SQL ni falsificar el ledger. Seguir UPGRADE_AND_ROLLBACK; las migraciones pueden haberse aplicado aunque una publicación falle después.
-
-El borrador original de consulta administrativa no se envió. Ya no se requiere que el propietario investigue soporte para instalar el Site nuevo. Si una actualización existente presenta un estado ambiguo, preparar una consulta privada con: versión/commit, hashes de migraciones y estado observado; preguntar cómo inspeccionar/reanudar una publicación parcial por el mecanismo admitido. No adjuntar secretos, datos, respaldos ni identidades a GitHub. No afirmar un rechazo del backend al SQL original: no se probó ignorando la regla de esquema.
+La suite confirma el comportamiento local de Worker/D1. No sustituye una autorización para publicar ni demuestra que el nuevo código esté desplegado en un Site administrado. Tras autorizar una actualización real, verificar el mismo proyecto/binding, interfaz, lecturas y datos con el procedimiento de [actualización/rollback](UPGRADE_AND_ROLLBACK.md).

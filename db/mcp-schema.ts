@@ -1,4 +1,4 @@
-// Additive MCP infrastructure. Keep aligned with migrations 0008–0011 and tables.ts.
+// Additive MCP infrastructure. Keep aligned with migrations 0008–0014 and tables.ts.
 import { sqliteTable, text, integer, primaryKey, index, uniqueIndex, check } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
@@ -44,6 +44,18 @@ export const mcp_installation = sqliteTable("mcp_installation", {
   business_revision: integer("business_revision").notNull().default(sql.raw("0")),
   metadata_version: integer("metadata_version").notNull().default(sql.raw("0"))
 }, () => [check("mcp_installation_singleton",sql.raw("id=1"))]);
+
+export const mcp_schema_installation = sqliteTable("mcp_schema_installation", {
+  id: integer("id").notNull().primaryKey(),
+  manifest_version: integer("manifest_version").notNull(),
+  manifest_digest: text("manifest_digest").notNull(),
+  installed_at: integer("installed_at").notNull(),
+  installed_by: text("installed_by").notNull(),
+}, () => [
+  check("mcp_schema_installation_singleton",sql.raw("id=1")),
+  check("mcp_schema_installation_version",sql.raw("manifest_version>0")),
+  check("mcp_schema_installation_digest",sql.raw("length(manifest_digest)=64")),
+]);
 
 export const mcp_plan_audit = sqliteTable("mcp_plan_audit", {
   id: text("id").notNull().primaryKey(),
