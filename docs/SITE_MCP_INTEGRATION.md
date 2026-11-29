@@ -2,9 +2,11 @@
 
 ## Estado operativo · 29 noviembre 2026
 
-PR #21 está fusionado en `main` como `d0166846db9dcbb1805c09d04832426faf3a4601`. Su CI de PR pasó; la ejecución de CI del merge encontró un fallo en el historial de agenda al cruzar UTC con `America/Santo_Domingo`. PR #22 propone el ajuste y una regresión sintética. Esta revisión no ha publicado Sites ni aplicado migraciones.
+GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21, #22 y #23 están fusionados. El código integrado conserva 31 lecturas, 45 operaciones y las tres compuertas de escritura en `false / false / null`. La autorización WebAuthn productiva vence 60 segundos después de `approved_at`; consultar autorización no renueva el plazo.
 
-Las lecturas, servicios de dominio, interfaz y operaciones de propuestas descritos abajo están integrados en GitHub. No se ha demostrado que la instalación personal aloje ese código. El negocio MCP permanece deshabilitado; la ejecución alojada requiere aprobación autenticada y autorización productiva explícita.
+La instalación personal no recibió este código ni cambió durante este trabajo. Las herramientas de Sites permiten inspeccionar versiones/metadatos, binding, permisos, variables y páginas acotadas de filas. Sites usa un repositorio interno `cloudflare_artifact`, separado de GitHub; guardar/desplegar requiere el commit interno y su paquete. El push no publica automáticamente.
+
+No existe en las herramientas disponibles una operación de snapshot/restore D1, lectura completa de ledger/DDL o aplicación incremental de migraciones. El historial de versiones permite volver al código, no revierte D1.
 
 ## Alcance y estado
 
@@ -29,9 +31,9 @@ No se creó una herramienta MCP para cambios puramente visuales.
 
 ## Operaciones de propuesta
 
-El catálogo pasa de 43 a 45 tipos con `finance.obligation.stop` y `finance.obligation.reactivate`. Las adaptaciones existentes exigen decisión explícita al conservar/cerrar faltantes variables y al decidir si completar una última subtarea completa también su madre. Cambiar modalidad no reescribe pagos históricos; un excedente no reduce importes futuros; detener conserva pagos confirmados y reactivar reutiliza vencimientos existentes.
+El catálogo contiene 45 operaciones, incluidas detener y reactivar obligaciones. Las adaptaciones existentes exigen decisión explícita al conservar/cerrar faltantes variables y al decidir si completar una última subtarea completa también su madre. Cambiar modalidad no reescribe pagos históricos; un excedente no reduce importes futuros; detener conserva pagos confirmados y reactivar reutiliza vencimientos existentes.
 
-Toda operación usa el motor de propuestas, autorización autenticada, ejecución atómica, idempotencia y auditoría ya existentes. Las constantes compartidas permanecen `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null`. Este PR prepara código; no habilita escrituras.
+Toda operación usa el motor de propuestas, autorización autenticada, ejecución atómica, idempotencia y auditoría ya existentes. Las tres compuertas compartidas permanecen `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`. El código integrado no habilita escrituras.
 
 ## Divergencia de migraciones
 
@@ -39,17 +41,17 @@ GitHub ya usa `0008_mcp_proposal_engine.sql`, `0009_mcp_credential_candidates.sq
 
 `scripts/sites-upgrade-migration-plan.mjs` solo produce un plan de ensayo: exige un ledger nativo completo, único y contiguo, además del esquema cotejado; asigna nombres nuevos consecutivos después del último ID real y omite únicamente las columnas de obligaciones cuya presencia fue verificada. Nunca aplica SQL ni edita el ledger. En el fixture sintético de Site con 11 migraciones (ocho originales y tres locales), el plan aliasó las seis migraciones GitHub pendientes como 0012–0017. El fallo inyectado en 0017 revirtió tanto el DDL como el registro de esa migración; el reintento conservó las primeras once entradas y los datos.
 
-Este ensayo no determina el ledger productivo: Sites no expuso su ledger/DDL completos ni un respaldo D1 nativo. El esquema visible confirma las tres columnas de obligaciones, pero no basta para inferir qué migraciones se aplicaron. Antes de desplegar hace falta obtener el ledger y DDL por vía administrativa soportada, crear/restaurar un snapshot en D1 aislada y ensayar el artefacto exacto. No se debe ejecutar el plan contra D1 ni falsificar, renumerar o modificar entradas ya aplicadas.
+El ensayo 11→17 no determina el ledger productivo. La sesión no expuso ledger/DDL íntegros ni snapshot D1 nativo con restore aislado. Antes de desplegar hacen falta esos artefactos por procedimiento administrativo soportado y un ensayo del plan real sobre una copia aislada. No ejecutar el plan contra D1 ni falsificar, renumerar o modificar entradas ya aplicadas.
 
 ## Actualización y reversión
 
-La próxima actualización debe conservar el mismo Site, binding D1, propietario, permisos y configuración; aplicar solo migraciones pendientes con el mecanismo soportado por Sites; mantener escrituras de negocio deshabilitadas; y comparar los mismos cortes de saldos, movimientos, reservas, obligaciones, metas, tareas y referencias. El entorno no ofrece hoy evidencia suficiente para certificar ese mecanismo incremental. La reversión ordinaria sería volver al código anterior y dejar intactos los cambios aditivos de esquema; no se revertirían datos ni migraciones automáticamente.
+La publicación requiere transferir `main` al repositorio interno de Sites, producir el paquete asociado al commit interno, revisar el ledger real y aplicar solo pendientes mediante una ruta soportada sobre el mismo binding. El orden entre esquema y Worker aún debe confirmarse. La reversión de código vuelve a una versión Sites anterior; migraciones aditivas y datos permanecen.
 
 El respaldo lógico de registros obtenido previamente se conserva fuera del repositorio. Es útil para cotejar y reconstruir registros, pero no equivale a una copia íntegra/restaurable de D1 con ledger, DDL, triggers, índices y metadatos internos. No se probó restauración sobre la base viva ni en una instancia productiva.
 
 
 ## Verificación
 
-El CI del PR #21 (HEAD `8656a69e3932b5fef7f1976367d12efd8cb6d82b`) pasó. La ejecución del merge `d0166846db9dcbb1805c09d04832426faf3a4601` falló en 1 de 188 pruebas de `test:mcp`; el caso reproducible corresponde a la conversión de timestamps UTC en el historial de agenda. La regresión se reprodujo con datos sintéticos y el ajuste propuesto en PR #22 pasa la prueba focalizada local. El CI completo de PR #22 es el criterio para cerrar esta incidencia.
+Los PR #21–#23 están fusionados en `main` y su CI obligatorio aprobó. El commit `${sha}` es la referencia pública integrada. Esto no acredita un paquete interno de Sites ni una publicación.
 
 El ensayo sintético de migraciones, las pruebas locales y el CI del repositorio no certifican una copia restaurable, el ledger real o la compatibilidad de publicación de un Site administrado. No se aplicaron migraciones ni se activaron escrituras alojadas.

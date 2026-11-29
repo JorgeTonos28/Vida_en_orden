@@ -1,12 +1,10 @@
 # Ensayo de actualización de una D1 heredada de Sites
 
-## Revisión vigente · 28 noviembre 2026
+## Revisión vigente · 29 noviembre 2026
 
-`npm run verify:upgrade` permanece estrictamente local. Además del ensayo de instalación inicial descrito abajo, construye un fixture sintético de Sites con ocho migraciones originales y tres migraciones locales distintas, hasta un ledger nativo de 11 entradas. Planea las seis migraciones GitHub pendientes con IDs nuevos 0012–0017; las migraciones originales no se editan ni se repiten. Las tres columnas de obligación ya presentes se omiten solo tras cotejar `PRAGMA table_info`; las columnas nuevas de staging sí se aplican.
+El commit público integrado es `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21–#23 están fusionados. `npm run verify:upgrade` sigue siendo un ensayo local/sintético. El fixture de divergencia con 11 entradas termina con seis aliases 0012–0017; las migraciones históricas se preservan byte por byte y el script solo prepara un plan. No es el ledger del Site personal ni determina sus migraciones pendientes.
 
-El ensayo inyecta un fallo en la sexta migración aliasada: DDL y ledger se revierten, se preservan filas/vistas, y el reintento con SQL exacto termina con 17 entradas, conservando las primeras 11 byte por byte. Reaplicar no cambia el resultado. También verifica 48 tablas, 54 triggers, el índice de auditoría, relaciones, integridad y cierre de escrituras con datos ficticios. Ejecución final: `status=passed`, `onlyPendingApplied=6`, `failedMigrationRolledBack=true`, `repeatApplyNoChange=true`, `businessPreserved=true`, `viewsPreserved=true`; export ficticio de 2.639.859 bytes con SHA-256 `8cc1dd0bd8b1f6bf15db9db5d1501af44a782579cd1b12a8b92af6388ea0fd1a`. El planificador no aplica SQL ni modifica un ledger suministrado.
-
-Este resultado no acredita el ledger productivo, ni un respaldo nativo/recuperable de Sites, ni compatibilidad del mecanismo de publicación administrado. El Site real no mostró su ledger/DDL completos y no se actualizó. Antes de una ventana productiva se requieren el inventario administrativo, snapshot consistente, restauración aislada y ensayo soportado del artefacto exacto. La aprobación para publicar/migrar sigue siendo separada.
+La instalación personal permanece sin cambios. Las herramientas disponibles no exponen su ledger/DDL completos ni un snapshot D1 restaurable, y no confirman un restore aislado. No se publicó ni migró la instalación.
 
 ## Registro histórico: ensayo de instalación hasta 0012
 
@@ -46,10 +44,10 @@ El límite de preparación persiste: las otras 17 tablas suman como máximo 2.00
 
 ## Actualización real y rollback
 
-- La entrega de código permanece cerrada, sin nuevos SQL en estos PR. Para una fase 2 real las cinco migraciones pendientes son 0008–0012; las representaciones original/proyectada deben cotejarse con el ledger efectivo del destino. No repetir SQL, marcarlo aplicado ni modificar el ledger manualmente.
-- No cambiar Site, binding DB, propietario, origen, credenciales, audiencia ni configuración para actualizar. No ejecutar create_site/remix, migrate:fresh, DROP o import sobre la instalación existente. No usar prepare:sites freshInstallationOnly para sobrescribirla.
-- Primero respaldo nativo consistente del destino y restauración aislada por mecanismo administrativo soportado, inventario de ledger/DDL y autorización específica. Si Sites no lo expone, detener ese despliegue y tramitar [solicitud de soporte](SITES_ADMIN_SUPPORT_REQUEST.md). La QA nueva no demuestra el upgrade del Site anterior.
-- Para publicar una única actualización final, integrar/revisar todos los PR necesarios y ensayar el artefacto exacto antes de la ventana del destino. Mantener propuestas/ejecución deshabilitadas inicialmente y drenar requests de UI/MCP. Ver [runbook general](UPGRADE_AND_ROLLBACK.md).
-- Rollback ordinario: volver al código/versión/configuración cerrados anteriores, conservar tablas/índices aditivos y todos los registros. No revertir automáticamente datos ni esquema. Si se requiere restaurar datos, necesita otra autorización explícita, copia recuperable y reconciliación de cambios posteriores.
+- Obtener por canal administrativo soportado el snapshot íntegro, el ledger real, DDL/triggers/índices y el método para restaurar una copia aislada bajo control del propietario. El respaldo lógico no sustituye estos elementos.
+- La publicación parte de `67f19af49267011a284002ba1c56b6ecf763ff99`, pero Sites usa una fuente interna `cloudflare_artifact` separada del repositorio público. El artefacto debe construirse desde el commit de la rama interna vigente. Esta sesión no tuvo el helper interno para importar y empaquetar el candidato; no hay paquete listo.
+- Con ledger y esquema aislados, ejecutar el planificador en modo plan, revisar cada alias/DDL y ensayar el paquete exacto. No usarlo como aplicador ni editar el ledger.
+- Confirmar con Sites el orden soportado de migraciones y Worker. Conservar mismo Site, binding, propietario, configuración y filas. Mantener `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
+- Rollback ordinario: volver al código anterior desde el historial de versiones; las migraciones aditivas y los datos permanecen. No restaurar D1 automáticamente. Recuperar datos requiere snapshot íntegro verificado, conciliación de operaciones posteriores y autorización independiente.
 
-Documentación primaria del mecanismo local: [Wrangler D1](https://developers.cloudflare.com/d1/wrangler-commands/) y [migraciones D1](https://developers.cloudflare.com/d1/reference/migrations/). Las capacidades de Wrangler no implican permisos ni acceso administrativo a la D1 administrada por Sites.
+La solicitud está preparada en [SITES_ADMIN_SUPPORT_REQUEST.md](SITES_ADMIN_SUPPORT_REQUEST.md), pero no se ha enviado.

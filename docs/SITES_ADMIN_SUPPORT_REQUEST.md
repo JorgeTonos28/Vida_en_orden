@@ -1,34 +1,36 @@
-# Solicitud preparada de capacidad administrativa Sites
+# Solicitud de procedimiento administrativo para Sites
 
-Estado: borrador, **no enviado**. Referencia pública: issue #13 y PHASE2_UPGRADE_REHEARSAL. No incluir datos, firmas, claves, correos, URL/IDs privados o dumps en GitHub. Completar los campos de destino solo en el canal administrativo privado autorizado por su propietario. Esta solicitud no autoriza ejecutar cambios.
+Estado: borrador preparado, **no enviado**. Este archivo es público: no agregar URL o ID del Site, propietario, binding real, filas, saldos, secretos, credenciales ni respaldos. Completar identificadores privados solo en el chat autenticado de soporte. Esta solicitud no autoriza ninguna operación.
 
 ## Texto para soporte
 
-Necesitamos actualizar una instalación existente de Vida en Orden en ChatGPT Sites, preservando su mismo Site, binding D1, origen, identidad/propietario, permisos, configuración y todos los datos. No queremos crear otra instalación ni reiniciar/restaurar la base viva. MCP de negocio debe seguir deshabilitado.
+Necesito actualizar **la misma instalación existente** de Vida en Orden, conservando su Site, binding D1, propietario, permisos, configuración y datos. No autorizo crear otro Site, sustituir el binding, reinicializar o restaurar la base viva, ni habilitar escrituras MCP de negocio.
 
-Código público integrado al corte de esta solicitud: `main d0166846db9dcbb1805c09d04832426faf3a4601`; PR #21 está fusionado. Su CI de PR pasó; el CI del merge reportó un fallo de fecha local en agenda y PR #22 presenta la corrección focalizada. Site de destino, versión, deployment y binding: completar solo en el canal administrativo privado del propietario. Ledger real: pendiente de inspección soportada; no inferirlo desde código o columnas visibles.
+La fuente pública integrada que se propone revisar es `main 67f19af49267011a284002ba1c56b6ecf763ff99` del repositorio oficial. PR #21, #22 y #23 están fusionados. La integración de GitHub no ha publicado el Site. Las tres compuertas de ejecución continúan cerradas: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
 
-Las herramientas Sites disponibles en esta sesión permiten versiones, despliegues, variables, acceso, overview y páginas acotadas de filas. No exponen export/snapshot/restore nativo, ledger y DDL completos ni métricas de CPU/memoria/cuotas. No disponemos de una operación soportada para comprobar estos requisitos; no hemos intentado SQL remoto, alteraciones del ledger ni endpoints alternativos.
+El código incluye dos historiales de migración con números repetidos y SQL distinto:
 
-Solicitamos procedimiento soportado, permisos necesarios y confirmación de:
+- Site: `0008_income_payment_mode.sql`, `0009_expense_payment_mode.sql` y `0010_obligation_stops.sql`.
+- GitHub: `0008_mcp_proposal_engine.sql`, `0009_mcp_credential_candidates.sql`, `0010_mcp_hardening.sql`, y la secuencia posterior hasta `0013_sites_domain_parity.sql`.
 
-1. Snapshot/export consistente de D1 con todas las tablas de negocio y MCP, propuestas, evidencias, recibos, auditoría, ledger de migraciones, triggers, índices y versión del esquema. Especificar punto de consistencia, drenaje de requests/UI, cifrado, acceso, retención y entrega a almacenamiento separado bajo control del propietario.
-2. Restauración de ese respaldo en una D1 aislada de ensayo del mismo propietario, sin tocar ni sustituir la base viva. Cómo cotejar integridad, hashes, identidad, referencias y evidencia; cómo verificar que no se copian accesos a terceros. No enviar datos de la instalación a un repositorio público ni a otra persona.
-3. Inventario administrativo del ledger efectivo con hashes/representación aplicada, DDL de 48 tablas/54 triggers e índice audit_log_seed_context_idx cuando corresponda. Para fase 2, cotejar 0000–0007 byte a byte y aplicar únicamente 0008–0012 proyectadas; para instalaciones experimentales comparar antes de cualquier decisión. No falsificar ni reescribir entradas de migración.
-4. Flujo incremental soportado sobre el mismo Site y D1, orden DDL/Worker, atomicidad/recuperación ante fallo, códigos de error y efecto de un upload fallido. Debe conservar filas, owner, claves/variables propias y permisos; no crear Site ni binding nuevo, repetir DDL o inicializar datos reales.
-5. Cómo conservar/restaurar la versión de código/configuración anterior sin deshacer datos ni migraciones aditivas. Si existiera recuperación de datos excepcional, qué autorización, snapshot y reconciliación requiere. No ejecutarla con esta solicitud.
-6. Límites efectivos del plan administrado: CPU, memoria, queries/batch/subrequests, filas/bytes leídos/escritos, tamaño D1, duración/transacciones, concurrencia y métricas disponibles; cómo observar un ensayo ficticio sin carga sobre instalaciones personales. No deducirlos de límites generales de Cloudflare.
-7. Garantías sobre headers nativos de identidad, origen visible en request.url, binding del proyecto/D1 y drenaje/revocación de Workers antiguos en un cambio administrativo. El futuro permiso QA de 15 minutos y WebAuthn no deben activarse por esta solicitud.
+No se renumerarán ni repetirán migraciones ya aplicadas. `scripts/sites-upgrade-migration-plan.mjs` prepara aliases secuenciales a partir del ledger real y el esquema cotejado; es un planificador y no ejecuta SQL ni modifica el ledger. El ensayo 11→17 utilizó una base sintética y no permite inferir el ledger del Site existente.
 
-Antes de realizar cualquier operación, necesitamos revisar el procedimiento concreto y obtener autorización específica del propietario del destino. Agradecemos identificar qué pasos son automatizables, cuáles exigen su acción autenticada y qué capacidad aún no existe.
+Solicito una instrucción oficial, específica para esta instalación, que confirme:
 
-## Evidencia adjuntable sin secretos
+1. Cómo obtener un snapshot D1 consistente y restaurable con registros, DDL, triggers, índices, ledger y metadatos internos, y cómo restaurarlo en una D1 aislada bajo control del propietario.
+2. Cómo consultar el ledger real y el esquema completo, incluidos hashes o contenido de migraciones, para identificar exactamente qué falta.
+3. Cómo llevar el commit público indicado al repositorio interno de artefactos de Sites y producir el paquete aceptado por la publicación de **esta misma instalación**. La fusión de GitHub no actualiza Sites automáticamente.
+4. Cómo aplicar exclusivamente las migraciones pendientes al binding existente; indicar el orden admitido entre esquema y Worker, comportamiento ante fallo y cómo volver al código anterior sin alterar D1.
+5. Qué paso requiere autenticación/confirmación del propietario y qué protección evita usar `prepare:sites`, que es para instalación nueva.
 
-- Repositorio público, commits/PR y enlaces CI verificados.
-- Informe local PHASE2_UPGRADE_REHEARSAL: dos D1 ficticias, export/restore nativo LOCAL con ledger conservado, 8→13 migraciones, 48 tablas/54 triggers, filas y vistas idénticas, repetición sin efectos. No adjuntar el dump.
-- Informe QA nueva de issue #15: fuente d193562, versión 1/entorno 1 owner-only, lecturas/propuestas sin negocio; no acredita backup o migración del destino.
-- Bloqueo visual exacto: GetCursorPos failed: Access is denied (0x80070005) en helper oficial de Windows; no se cambiaron políticas de seguridad ni se fabricaron sesiones.
+No ejecuten snapshot, restauración, migración, publicación, cambio de permisos/secretos ni habilitación de escrituras con esta solicitud. Primero necesito el procedimiento y el plan exactos para revisarlos y autorizarlos por separado.
 
-## Criterio para retirar el bloqueo
+## Estado comprobado por esta sesión
 
-Procedimiento administrativo documentado y autorizado, respaldo recuperable en almacenamiento separado, restauración aislada verificada, ledger/DDL cotejados y ensayo incremental del artefacto final sin pérdida de datos/identidad. Hasta entonces no recomendar actualización de una instalación con datos reales. Las pruebas humanas propias de QA y de ejecución requieren gates separados; no las sustituye soporte ni CI.
+Las herramientas disponibles permiten consultar versiones/metadatos, binding, permisos, variables y páginas acotadas de tablas de aplicación. También permiten guardar/desplegar una versión privada si se proporciona el commit interno de Sites y su paquete. El origen de publicación es un repositorio interno de artefactos separado de GitHub; push no publica automáticamente.
+
+Esta sesión no expone snapshot/restore nativo de D1, lectura completa del ledger/DDL ni un ejecutor de migraciones incrementales. El respaldo lógico privado permite cotejar o reconstruir algunas filas, pero no contiene ledger, DDL, triggers, índices y metadatos internos suficientes para restaurar D1 íntegramente. No adjuntar ni subir ese respaldo a GitHub.
+
+## Canal y criterio de cierre
+
+Presentar desde el chat autenticado de soporte en [help.openai.com](https://help.openai.com/). La solicitud no se ha enviado desde esta sesión. La integración estará lista para decidir la publicación cuando exista un procedimiento soportado para copia/ensayo aislado, inspección del ledger/esquema, sincronización del artefacto interno y migración incremental sobre el mismo binding.
