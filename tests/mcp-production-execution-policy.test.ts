@@ -8,6 +8,7 @@ import { actionRegistry } from "../lib/mcp/plans/catalog.ts";
 import { testDatabase } from "./helpers/d1.ts";
 import { credential } from "./helpers/webauthn.ts";
 import { runtimeMetadata } from "../lib/mcp/plans/metadata.ts";
+import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
 
 const actor={userId:"synthetic-production-owner",email:"owner@example.test",fullName:null};
 const origin="https://approval.example.test";
@@ -18,7 +19,8 @@ const denied={code:"writes_disabled"};
 async function fixture(){
  const db=testDatabase(),key=credential(actor.userId),verifier=webAuthnVerifier({origin,credentials:[key.pin]});
  const engine=new ProposalEngine(db.database,{actor,registry:actionRegistry,verifier,executionEnabled:false,executionAuthorizationMode:"production",executionReleaseId:releaseId});
- const plan=await engine.prepare([{actionId:"t",kind:"task.create",input:{title:"Synthetic production authorization"}}]);
+ db.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,created_at,updated_at) VALUES(?,?,?,?,?)").run("synthetic-production-delete",HOUSEHOLD_SCOPE,"Synthetic production authorization","2026-11-29","2026-11-29");
+ const plan=await engine.prepare([{actionId:"t",kind:"task.delete",input:{id:"synthetic-production-delete"}}]);
  const request=await engine.requestApproval(plan.proposalId);
  const proof=key.assertion(request.challenge,origin);
  await engine.approve(plan.proposalId,request.challenge,proof);
@@ -78,6 +80,6 @@ test("production authorization rejects invalid signature evidence and the shared
   assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED,false);
   assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID,null);
   await assert.rejects(()=>f.engine.commit(f.plan.proposalId,1,f.plan.digest,"synthetic-production-closed"),denied);
-  assert.equal(f.db.sqlite.prepare("SELECT count(*) n FROM home_tasks").get()?.n,0);
+  assert.equal(f.db.sqlite.prepare("SELECT count(*) n FROM home_tasks WHERE id='synthetic-production-delete'").get()?.n,1);
  }finally{f.db.close();}
 });

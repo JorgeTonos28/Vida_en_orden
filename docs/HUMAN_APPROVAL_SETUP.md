@@ -34,7 +34,13 @@ La configuración y los IDs pertenecen exclusivamente a cada instalación. No su
 
 Todavía **no autorizada por esta entrega**: las escrituras productivas no están habilitadas ni desplegadas. La autorización de producción se mantiene separada de la ruta `synthetic-qa`: un permiso o credencial de QA solo sirve para datos sintéticos y nunca satisface la política productiva.
 
-### Autorización de ejecución productiva preparada
+### Política proporcional al riesgo preparada en PR
+
+La política de autorización proporcional al riesgo y el permiso de cinco días se documentan en [MCP_RISK_BASED_WRITE_AUTHORIZATION.md](MCP_RISK_BASED_WRITE_AUTHORIZATION.md). R1/R2 usan un permiso WebAuthn del propietario con alcance, instalación, origen, release y catálogo limitados; su vencimiento absoluto parte de `authorized_at`, admite revocación y se vuelve a validar por operación y dentro del lote atómico. R3 continúa con WebAuthn por propuesta y la caducidad fija de 60 segundos desde `approved_at`. El contrato de preparación muestra campos declarados como expresos, referencias del Site que se verificaron e inferencias declaradas; el servidor bloquea valores requeridos faltantes.
+
+Esta preparación no cambia las compuertas compartidas ni la configuración de ningún Site. El permiso temporal no puede emitirse mientras la ejecución productiva esté cerrada y no haya release aprobado.
+
+### Autorización productiva R3 por propuesta
 
 La política productiva vuelve a leer y verificar la aprobación WebAuthn exacta antes de ejecutar. Exige coincidencia de propietario, instalación D1, origen HTTPS, release, catálogo, propuesta, revisión y digest; confirma la evidencia y el desafío consumido. El resultado de autorización conserva su vencimiento dentro del guard del lote atómico del motor, con idempotencia y auditoría. La aprobación no es un token reutilizable ni un permiso permanente.
 
@@ -42,12 +48,12 @@ La política productiva vuelve a leer y verificar la aprobación WebAuthn exacta
 
 Antes de una futura habilitación se requiere un cambio de código explícito, revisado y con CI aprobado; configurar fuera del repositorio una credencial WebAuthn fijada para el propietario y el origen exacto del Site; identificar el release exacto revisado; validar el flujo en un entorno aislado; y obtener la autorización administrativa y del propietario para publicar y habilitarlo. Solo entonces podría fijarse un release productivo en código y abrirse el gate en un cambio posterior revisable. No hay activación alojada ni configuración productiva realizada por este PR.
 
-En una futura activación productiva, la autorización para ejecutar comienza en el `approved_at` de la misma fila de aprobación asociada a la evidencia WebAuthn y vence a los 60 segundos. Se exige `now >= approved_at` y `now < approved_at + 60_000`; el vencimiento entregado al motor es el mínimo entre la expiración de la propuesta y `approved_at + 60_000`. Cada comprobación vuelve a verificar la evidencia, pero no renueva ni desplaza ese plazo. El TTL propio de la propuesta (hasta diez minutos) no extiende la ventana posterior a la firma.
+Para R3, la autorización para ejecutar comienza en el `approved_at` de la misma fila de aprobación asociada a la evidencia WebAuthn y vence a los 60 segundos. Se exige `now >= approved_at` y `now < approved_at + 60_000`; el vencimiento entregado al motor es el mínimo entre la expiración de la propuesta y `approved_at + 60_000`. Cada comprobación vuelve a verificar la evidencia, pero no renueva ni desplaza ese plazo. El TTL propio de la propuesta (hasta diez minutos) no extiende la ventana posterior a la firma. R1/R2 usan la política temporal de cinco días y nunca pueden usarla para R3.
 
 Para retirar una credencial, quitarla de la configuración de esa instalación y cancelar propuestas pendientes/aprobadas antes de cualquier activación futura. No registrar claves nuevas a través de MCP. Ante pérdida/compromiso de una credencial, usar el control administrativo del Site y no publicar sus valores.
 
 ## Migración y rollback
 
-0009 solo añade desafíos de registro con propietario, caducidad y consumición. Ninguna migración modifica saldos o entidades productivas. Revertir al código anterior con propuestas deshabilitadas deja tablas aditivas inactivas. No borrar tablas/restaurar D1 como rollback ordinario. El registro y las propuestas contienen datos del propietario y requieren una política de retención de desarrollo; el endurecimiento y recuperación se entregan separadamente.
+La rama de autorización por riesgo agrega `0015_married_butterfly.sql`, que crea únicamente tablas e índices técnicos para desafíos y permisos temporales. No cambia saldos, entidades financieras ni las migraciones históricas ya aplicadas. El instalador portable valida el esquema existente y añade lo que falte mediante su manifiesto fijo; no altera manualmente `d1_migrations`.
 
-0010 invalida propuestas y aprobaciones anteriores sin evidencia durable. Deshabilitar propuestas y drenar requests al aplicar el upgrade; preparar nuevas versiones después. El diff incluye efectos por acción y el impacto financiero calculado, también ligado a la huella. La firma/evidencia permanece después del commit y una clave retirada se deniega antes de una ejecución nueva.
+La primera publicación debe conservar cerrada la ejecución de negocio. Si se revierte el código, las tablas aditivas quedan inactivas; no borrar tablas ni restaurar D1 como rollback ordinario. El diff, el digest, la revisión, la auditoría y las evidencias continúan ligados a cada propuesta. Una clave retirada se deniega para nuevas ejecuciones.

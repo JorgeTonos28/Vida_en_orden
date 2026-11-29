@@ -2,7 +2,7 @@
 
 ## Candidato Site/MCP · 28 noviembre 2026
 
-GitHub `main` en `67f19af49267011a284002ba1c56b6ecf763ff99` integra PR #21–#23 y su CI. El PR #25 añade una ruta administrativa desde el Worker para instalaciones existentes con esquema base compatible; el código, DDL y seguridad se ensayan en D1 local sintética. Su CI está en curso; no se ha publicado en un Site. La ruta evita leer o editar el ledger para las estructuras MCP declaradas, pero falla cerrada ante esquemas incompatibles; no sustituye las migraciones oficiales para una instalación nueva ni migraciones futuras de dominio. Las tres compuertas de ejecución de negocio permanecen cerradas.
+GitHub `main` en `d0691fc529b3b6ce48487080956859a5cfb0432f` integra PR #21–#25 y su CI. El PR #25 añadió la ruta administrativa desde el Worker para instalaciones existentes con esquema base compatible; el código, DDL y seguridad se ensayaron en D1 local sintética. El PR #26 propone autorización R1/R2 temporal y R3 por propuesta, con migración `0015`; aún no se ha publicado en un Site. La ruta del instalador evita leer o editar el ledger para las estructuras MCP declaradas, pero falla cerrada ante esquemas incompatibles; no sustituye las migraciones oficiales para una instalación nueva ni migraciones futuras de dominio. Las tres compuertas de ejecución de negocio permanecen cerradas.
 
 
 Actualizado para la rama de fases 3–7. El estado integrado/deployado se distingue en CURRENT_STATE.md; este documento no registra una instalación personal.

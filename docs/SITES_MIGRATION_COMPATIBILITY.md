@@ -2,11 +2,11 @@
 
 ## Estado vigente · 29 de noviembre de 2026
 
-GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99`. El PR #25 prepara el instalador portable descrito en [SITES_MCP_SCHEMA_INSTALL.md](SITES_MCP_SCHEMA_INSTALL.md); su CI está en curso y falta revisión. El mecanismo aún no se ha ejecutado en un Site productivo.
+GitHub `main` está en `d0691fc529b3b6ce48487080956859a5cfb0432f`, con el PR #25 integrado. El PR #26 propone agregar la migración `0015` de autorización temporal. Este mecanismo no se ha ejecutado en un Site productivo como parte de ese PR.
 
 La ruta histórica `prepare:sites` sigue siendo `freshInstallationOnly`. Para un Site nuevo se aplican sus migraciones oficiales completas mediante Sites. Para un Site existente compatible, el Worker puede inspeccionar el D1 al que ya está ligado y ejecutar el manifiesto fijo `/admin/mcp-schema`; esta ruta no consulta, falsifica ni actualiza `d1_migrations`.
 
-El instalador deriva sus sentencias de esquema de `drizzle/0008`–`0014`, valida objetos y columnas existentes contra variantes conocidas, añade únicamente faltantes en un lote D1 y verifica el resultado. La versión del manifiesto sigue al identificador más alto de migración; toda ampliación debe añadir una migración nueva, nunca reescribir una aplicada. Se detiene ante un esquema no reconocido. Detalles de seguridad, huellas, recuperación y rollback están en la guía del instalador.
+El instalador deriva sus sentencias de esquema de las migraciones versionadas, valida objetos y columnas existentes contra variantes conocidas, añade únicamente faltantes en un lote D1 y verifica el resultado. `main` llega a `0014`; este PR agrega `0015` aditivamente. La versión del manifiesto sigue al identificador más alto de migración; toda ampliación debe añadir una migración nueva, nunca reescribir una aplicada. Se detiene ante un esquema no reconocido. Detalles de seguridad, huellas, recuperación y rollback están en la guía del instalador.
 
 ## Matriz
 

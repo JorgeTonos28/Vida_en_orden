@@ -72,7 +72,7 @@ try {
     const legacyPlan = planSitesUpgrade({ directory: join(root, 'drizzle'), lineage: 'sites-phase2', ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })), columns: { finance_obligations: obligationColumns } });
     assert.equal(legacyPlan.status, 'dry_run_only');
     assert.equal(legacyPlan.startsAt, 12);
-    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18]);
+    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18,19]);
     assert.equal(legacyPlan.ledgerUnchanged, true);
     assert.equal(legacyPlan.appliesSql, false);
     assert.equal(legacyPlan.modifiesLedger, false);
@@ -149,8 +149,20 @@ try {
     upgraded = live.env.DB;
     afterLedger = await ledger(upgraded);
     assert.equal(afterLedger.length, 18);
+    const authorizationMigration = legacyPlan.migrations[7];
+    assert.ok(authorizationMigration.file.startsWith('0019_'), 'Expected the aliased temporary-authorization migration');
+    await live.dispose();
+    live = undefined;
+    writeFileSync(join(restored.migrationDir, authorizationMigration.file), authorizationMigration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, 19);
     const finalUserTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.filter(r => !r.name.startsWith('sqlite_') && !r.name.startsWith('_cf_') && r.name !== 'd1_migrations');
-    assert.equal(finalUserTables.length, 49);
+    assert.equal(finalUserTables.length, 51);
+    assert.ok(finalUserTables.some(r=>r.name==='mcp_owner_authorization_challenges'));
+    assert.ok(finalUserTables.some(r=>r.name==='mcp_owner_authorizations'));
     const parityDb = upgraded;
     const parityLedger = afterLedger;
     const businessColumns = new Set((await parityDb.prepare('PRAGMA table_info(finance_obligations)').all()).results.map(r => r.name));
@@ -185,7 +197,7 @@ try {
     live = await proxy(restored);
     assert.deepEqual(await ledger(live.env.DB), parityLedger);
     assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 7, migrationsBefore: 11, migrationsAfter: 18, onlyPendingApplied: 7, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: finalUserTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 8, migrationsBefore: 11, migrationsAfter: 19, onlyPendingApplied: 8, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: finalUserTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

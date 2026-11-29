@@ -1,13 +1,21 @@
 ## No publicado
 
+### Autorización productiva proporcional al riesgo · 2026-11-29
+
+- Esta rama añade permiso WebAuthn temporal R1/R2 con vencimiento absoluto de cinco días, revocación, alcance de propietario/instalación/origen/release/catálogo y comprobación en el lote de ejecución.
+- R3 se calcula en servidor según acción, delta, alcance, importe e impacto de liquidez; conserva WebAuthn individual y ventana fija de 60 segundos desde `approved_at`.
+- La captura de propuestas expone campos recibidos, referencias verificadas e inferencias declaradas; los campos obligatorios faltantes y las inferencias que no coinciden bloquean la preparación.
+- Migración aditiva `0015_married_butterfly.sql` añade tablas de desafío y autorización. No se ha aplicado en Sites/D1 y las tres compuertas de escritura permanecen cerradas.
+- Pruebas focalizadas cubren vencimiento, revocación, bindings, clasificación de riesgo, captura ambigua y denegación de R3 sin firma específica.
+
 ### Instalador portable MCP para ChatGPT Sites · 2026-11-29
 
-- PR #25 abierto; CI en curso. Ruta administrativa owner-only `/admin/mcp-schema` inspecciona y añade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.
+- PR #25 está integrado en `main` `d0691fc`; CI aprobado. La ruta administrativa owner-only `/admin/mcp-schema` inspecciona y añade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.
 - Manifiesto versionado derivado de migraciones 0008–0014; comparación de definiciones/columnas, huella del esquema y del manifiesto, CSRF/origen y reintento idempotente.
 - DDL por lote D1, verificación posterior y marca/auditoría MCP; no toca registros de negocio, historial de migraciones ni compuertas de ejecución.
-- Siete regresiones focalizadas del instalador y 199 pruebas MCP pasan localmente, junto con la suite requerida. El CI de PR #25 está en curso; no hay instalación productiva verificada.
+- Siete regresiones focalizadas del instalador y 199 pruebas MCP pasaron antes de su integración; el CI de PR #25 aprobó. No hay instalación productiva verificada por esta evidencia.
 
-- PR #23 prepara autorización de ejecución productiva ligada a la aprobación WebAuthn de la propuesta exacta. Los gates siguen desactivados; no hay migraciones ni escrituras productivas.
+- PR #23 integró la autorización R3 ligada a la aprobación WebAuthn de la propuesta exacta. El PR #26 propone la autorización temporal R1/R2; los gates siguen desactivados y no hay migraciones ni escrituras productivas.
 
 # Historial de cambios
 

@@ -4,20 +4,28 @@ import type { BusinessTableName } from "./tables.ts";
 
 export type Row = Record<string, string | number | null>;
 export type Snapshot = Record<string, Row[]>;
-export type PlanAction = { actionId: string; kind: string; input: Record<string, unknown> };
+export type InferenceDisclosure = { field: string; value: string; basis: string };
+export type PlanAction = { actionId: string; kind: string; input: Record<string, unknown>; explicitFields?: string[]; inferences?: InferenceDisclosure[] };
 export type RowChange = { table: BusinessTableName; id: string; before: Row | null; after: Row | null };
 export type ActionResult = { actionId: string; kind: string; entityId: string | null; effects?: RowChange[] };
 export type FinancialImpact={date:string;month:string;before:Record<string,number>;after:Record<string,number>;accounts:{id:string;name:string;beforeMinor:number|null;afterMinor:number|null}[];warnings:string[]};
+export type InputReview = {
+  explicitFields: { actionId: string; fields: string[] }[];
+  receivedFields: { actionId: string; fields: string[] }[];
+  confirmedReferences: { actionId: string; field: string; id: string }[];
+  inferences: { actionId: string; field: string; value: string; basis: string }[];
+  missingRequiredFields: string[];
+};
 export type PreparedPayload = {
   contractVersion: 1; metadataVersion?:1; executionReleaseId?: string | null; executionCatalogDigest?: string; installationId: string; ownerId: string; proposalId: string; revision: number;
   createdAt: number; expiresAt: number; contextDate: string; baseRevision: number;
-  financialImpact?:FinancialImpact; actions: PlanAction[]; changes: RowChange[]; results: ActionResult[]; risk: "R1" | "R2";
+  financialImpact?:FinancialImpact; inputReview?:InputReview; actions: PlanAction[]; changes: RowChange[]; results: ActionResult[]; risk: "R1" | "R2" | "R3";
 };
 export type ProposalState = "VALIDATED" | "PENDING_APPROVAL" | "APPROVED" | "COMMITTED" | "CANCELLED" | "EXPIRED" | "INVALIDATED";
 export type Proposal = { proposalId: string; revision: number; state: ProposalState; digest: string; payload: PreparedPayload };
 export type ExecutionReceipt = { executionId: string; proposalId: string; revision: number; digest: string; state: "COMMITTED"; results: ActionResult[]; changes: number; revisionAfter: number };
 export type ActionDefinition = {
-  kind: string; phase: 4 | 5; risk: "R1" | "R2"; targetTable: BusinessTableName;
+  kind: string; phase: 4 | 5; risk: "R1" | "R2" | "R3"; targetTable: BusinessTableName;
   schema: ZodType<Record<string, unknown>>;
   inputSchema?: Record<string, unknown>;
   execute: (actor: McpIdentity, input: Record<string, unknown>) => Promise<unknown>;

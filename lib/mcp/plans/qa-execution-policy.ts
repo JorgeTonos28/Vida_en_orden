@@ -25,7 +25,13 @@ export const qaExecutionAuthorizationSchema = z.object({
   expiresAt: z.number().int().positive().safe(),
   permitDigest: z.string().regex(/^[a-f0-9]{64}$/),
   releaseId: z.string().regex(/^[a-f0-9]{40}$/),
-  policy: z.enum(["synthetic-qa", "production"]).optional(),
+  origin: z.string().url().optional(),
+  catalogDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  authorizationId: z.string().uuid().optional(),
+  challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+  credentialId: z.string().min(1).max(2048).optional(),
+  evidence: z.string().max(16 * 1024).optional(),
+  policy: z.enum(["synthetic-qa", "production", "temporary-owner"]).optional(),
 }).strict();
 export type ExecutionAuthorization = z.infer<typeof qaExecutionAuthorizationSchema>;
 export type QaExecutionAuthorization = ExecutionAuthorization;
