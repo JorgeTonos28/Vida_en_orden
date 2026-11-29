@@ -1,0 +1,114 @@
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { hostingStatements } from "./hosting-migration-audit.mjs";
+import { projectSitesMigration } from "./sites-migration-projection.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const output = join(root, "lib/mcp/schema/manifest.generated.ts");
+const files = readdirSync(join(root, "drizzle")).filter(file => /^\d{4}_.+\.sql$/.test(file)).sort();
+const sourceFiles = files.filter(file => Number(file.slice(0, 4)) >= 8);
+const safeColumnAdds = new Set([
+  "mcp_plan_audit.metrics",
+  "mcp_installation.metadata_version",
+  "finance_obligations.income_payment_mode",
+  "finance_obligations.expense_payment_mode",
+  "finance_obligations.stopped_from_month",
+  "mcp_stage_finance_obligations.income_payment_mode",
+  "mcp_stage_finance_obligations.expense_payment_mode",
+  "mcp_stage_finance_obligations.stopped_from_month",
+]);
+
+function sourceStatements(omit = new Set()) {
+  const all = [];
+  for (const file of files) {
+    const original = readFileSync(join(root, "drizzle", file), "utf8");
+    const source = Number(file.slice(0, 4)) >= 8 ? projectSitesMigration(file, original).sql : original;
+    for (const item of hostingStatements(source).filter(statement => statement.schemaOnly)) {
+      const clean = item.sql.replace(/^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, "").trim();
+      const add = clean.match(/^ALTER\s+TABLE\s+`?([a-z_]+)`?\s+ADD(?:\s+COLUMN)?\s+`?([a-z_]+)`?/i);
+      if (add) {
+        const key = `${add[1]}.${add[2]}`;
+        if (Number(file.slice(0, 4)) >= 8 && !safeColumnAdds.has(key)) throw Error(`Unreviewed MCP schema alteration: ${key}`);
+        if (omit.has(key)) continue;
+      }
+      all.push({ file, sql: item.sql.trim().replace(/;\s*$/, "") });
+    }
+  }
+  return all;
+}
+
+function databaseFor(omit) {
+  const database = new DatabaseSync(":memory:");
+  for (const step of sourceStatements(omit)) database.exec(step.sql);
+  return database;
+}
+
+const steps = sourceStatements().filter(step => Number(step.file.slice(0, 4)) >= 8).map(({ file, sql }) => {
+  const clean = sql.replace(/^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, "").trim();
+  const create = clean.match(/^CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|TRIGGER)\s+`?([a-z_]+)`?/i);
+  if (create) {
+    const kind = create[1];
+    const name = create[2];
+    return { file, kind: "create", objectType: kind.toLowerCase(), name, sql: clean.replace(/^(CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER))\s+/i, "$1 IF NOT EXISTS ") };
+  }
+  const add = clean.match(/^ALTER\s+TABLE\s+`?([a-z_]+)`?\s+ADD(?:\s+COLUMN)?\s+`?([a-z_]+)`?/i);
+  if (add) return { file, kind: "add_column", table: add[1], column: add[2], sql: clean };
+  throw Error(`Unsupported schema operation in ${file}: ${clean.slice(0, 100)}`);
+});
+
+const objectKeys = new Map();
+for (const step of steps) if (step.kind === "create") objectKeys.set(step.name, step.objectType);
+const finalDb = databaseFor(new Set());
+const additions = new Map();
+for (const step of steps) if (step.kind === "add_column") {
+  const list = additions.get(step.table) || [];
+  list.push(step.column);
+  additions.set(step.table, list);
+}
+const objects = [...objectKeys].sort(([a], [b]) => a.localeCompare(b)).map(([name, type]) => {
+  const row = finalDb.prepare("SELECT sql FROM sqlite_master WHERE type=? AND name=?").get(type, name);
+  if (!row?.sql) throw Error(`Expected ${type} ${name} was not present in projected schema.`);
+  const signatures = new Set([row.sql]);
+  if (type === "table" && additions.has(name)) {
+    const columns = additions.get(name);
+    for (let mask = 0; mask < (1 << columns.length); mask++) {
+      const omitted = new Set(columns.filter((_, index) => (mask & (1 << index)) !== 0).map(column => `${name}.${column}`));
+      const variant = databaseFor(omitted);
+      const variantRow = variant.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(name);
+      variant.close();
+      if (!variantRow?.sql) throw Error(`Could not project compatible variant for ${name}.`);
+      signatures.add(variantRow.sql);
+    }
+  }
+  const expectedColumnInfo = type === "table" && additions.has(name)
+    ? finalDb.prepare(`PRAGMA table_info(${JSON.stringify(name)})`).all().filter(column => additions.get(name).includes(column.name))
+      .map(({ name: column, type: columnType, notnull, dflt_value, pk }) => ({ name: column, type: columnType, notnull, defaultValue: dflt_value, primaryKey: pk }))
+    : [];
+  const columns = type === "table"
+    ? finalDb.prepare(`PRAGMA table_info(${JSON.stringify(name)})`).all()
+      .map(({ name: column, type: columnType, notnull, dflt_value, pk }) => ({ name: column, type: columnType, notnull, defaultValue: dflt_value, primaryKey: pk }))
+    : [];
+  return { name, type, signatures: [...signatures], columns, additiveColumns: expectedColumnInfo };
+});
+
+const columnTargets = [...additions].filter(([table]) => !objectKeys.has(table)).sort(([a], [b]) => a.localeCompare(b)).map(([table, additive]) => ({
+  table,
+  columns: finalDb.prepare(`PRAGMA table_info(${JSON.stringify(table)})`).all()
+    .map(({ name, type, notnull, dflt_value, pk }) => ({ name, type, notnull, defaultValue: dflt_value, primaryKey: pk, additive: additive.includes(name) })),
+}));
+finalDb.close();
+
+const payload = { version: Math.max(...sourceFiles.map(file => Number(file.slice(0, 4)))), sourceMigrations: sourceFiles, steps, objects, columnTargets };
+const digest = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+const content = `// Generated by scripts/generate-mcp-schema-manifest.mjs. Do not edit by hand.\nexport const MCP_SCHEMA_MANIFEST = ${JSON.stringify({ ...payload, digest }, null, 2)} as const;\n`;
+if (process.argv.includes("--check")) {
+  const current = readFileSync(output, "utf8");
+  if (current !== content) throw Error("The checked-in MCP schema manifest is stale; regenerate it from reviewed migrations.");
+  console.log(JSON.stringify({ status: "passed", manifestVersion: payload.version, digest, steps: steps.length, objects: objects.length, sourceMigrations: sourceFiles }));
+} else {
+  writeFileSync(output, content);
+  console.log(JSON.stringify({ status: "generated", manifestVersion: payload.version, digest, steps: steps.length, objects: objects.length, output }));
+}

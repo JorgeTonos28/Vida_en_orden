@@ -21,13 +21,14 @@
     "test:audit": "node --experimental-strip-types --test tests/public-source-audit.test.ts",
     "test:recovery": "node --experimental-strip-types --test tests/recovery-rehearsal.test.mjs",
     "prepare:clean": "node scripts/prepare-clean-distribution.mjs",
-    "verify:schema": "node scripts/verify-schema.mjs",
+    "verify:schema": "node scripts/verify-schema.mjs && node --experimental-strip-types scripts/generate-mcp-schema-manifest.mjs --check",
     "verify:worker": "node --experimental-strip-types scripts/verify-worker-integration.mjs",
     "audit:dependencies": "npm audit --audit-level=low --registry=https://registry.npmjs.org --fetch-timeout=20000 --fetch-retries=0",
     "verify:hosting": "node scripts/hosting-migration-audit.mjs",
     "prepare:sites": "node --experimental-strip-types scripts/prepare-sites-source.mjs",
     "verify:sites": "node --experimental-strip-types scripts/verify-worker-integration.mjs --sites",
-    "verify:upgrade": "node --experimental-strip-types scripts/verify-phase2-upgrade.mjs"
+    "verify:upgrade": "node --experimental-strip-types scripts/verify-phase2-upgrade.mjs",
+    "generate:mcp-schema-manifest": "node --experimental-strip-types scripts/generate-mcp-schema-manifest.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

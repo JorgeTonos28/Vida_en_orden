@@ -2,7 +2,13 @@
 
 ## Revisión vigente · 28 noviembre 2026
 
-`npm run verify:upgrade` permanece estrictamente local. Además del ensayo de instalación inicial descrito abajo, construye un fixture sintético de Sites con ocho migraciones originales y tres migraciones locales distintas, hasta un ledger nativo de 11 entradas. Planea las seis migraciones GitHub pendientes con IDs nuevos 0012–0017; las migraciones originales no se editan ni se repiten. Las tres columnas de obligación ya presentes se omiten solo tras cotejar `PRAGMA table_info`; las columnas nuevas de staging sí se aplican.
+## Estado y alcance vigentes · 29 de noviembre de 2026
+
+`verify:upgrade` sigue ensayando el planificador histórico, exclusivamente en D1 local sintética; con la migración 0014 nueva, su proyección aliasada termina en `0018`. Este planificador no se usa para instalar el esquema MCP en un Site existente compatible. El instalador propuesto `/admin/mcp-schema` inspecciona y extiende objetos MCP aditivos por el binding D1, sin leer ni cambiar `d1_migrations`. Ver [procedimiento actual](SITES_MCP_SCHEMA_INSTALL.md).
+
+La descripción inferior conserva los ensayos anteriores como registro histórico; sus límites de soporte/ledger describen ese método aliasado y no son un requisito del instalador portable.
+
+`npm run verify:upgrade` permanece estrictamente local. Además del ensayo de instalación inicial descrito abajo, construye un fixture sintético de Sites con ocho migraciones originales y tres migraciones locales distintas, hasta un ledger nativo de 11 entradas. Planea las migraciones GitHub pendientes con IDs nuevos; las migraciones originales no se editan ni se repiten. Las columnas de obligación ya presentes se omiten solo tras cotejar `PRAGMA table_info`; las columnas nuevas de staging sí se aplican.
 
 El ensayo inyecta un fallo en la sexta migración aliasada: DDL y ledger se revierten, se preservan filas/vistas, y el reintento con SQL exacto termina con 17 entradas, conservando las primeras 11 byte por byte. Reaplicar no cambia el resultado. También verifica 48 tablas, 54 triggers, el índice de auditoría, relaciones, integridad y cierre de escrituras con datos ficticios. Ejecución final: `status=passed`, `onlyPendingApplied=6`, `failedMigrationRolledBack=true`, `repeatApplyNoChange=true`, `businessPreserved=true`, `viewsPreserved=true`; export ficticio de 2.639.859 bytes con SHA-256 `8cc1dd0bd8b1f6bf15db9db5d1501af44a782579cd1b12a8b92af6388ea0fd1a`. El planificador no aplica SQL ni modifica un ledger suministrado.
 

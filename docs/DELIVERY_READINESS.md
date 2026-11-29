@@ -1,6 +1,16 @@
 # Entregas para aceptación y actualización
 
-Base integrada actual: 0162720e8a40db12fe1b97543b262b867b0438bb, #17 fusionado y CI45679888063 aprobado. Corte 25 noviembre 2026. Cadena pendiente #18 → #19; #18 requiere nueva conformidad tras corregir la autorización directa del motor. No se modifica ni migra una instalación personal, ni se activa negocio o despliega un candidato.
+## Estado vigente · 29 de noviembre de 2026
+
+`main` actual es `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21–#23 están fusionados con CI aprobado. La rama `feat/portable-mcp-schema-installer-20261129` prepara una alternativa aditiva ejecutada desde el binding D1 del Worker para esquemas base compatibles. El planificador histórico y los informes que siguen son evidencia de ensayos anteriores, no requisitos administrativos del instalador portable.
+
+El nuevo instalador no requiere leer o editar el ledger para aplicar el manifiesto MCP fijo. Sí inspecciona `sqlite_master` y `PRAGMA table_info`, rechaza objetos incompatibles y conserva el ledger intacto. Su suite local pasó; PR, CI y revisión están pendientes. No se modificó ni publicó ningún Site/D1 productivo y las tres compuertas de negocio siguen cerradas. Un respaldo lógico continúa teniendo límites para reconstruir DDL y metadatos internos del proveedor.
+
+## Evidencia histórica
+
+Las secciones siguientes describen el estado y los bloqueos de entregas hasta el 25 de noviembre de 2026. Sus versiones, PR, límites y referencias a soporte no representan el estado vigente ni deben usarse como requisito para aplicar el manifiesto MCP portable.
+
+Base integrada histórica: 0162720e8a40db12fe1b97543b262b867b0438bb, #17 fusionado y CI45679888063 aprobado. Corte 25 noviembre 2026. Cadena pendiente #18 → #19; #18 requiere nueva conformidad tras corregir la autorización directa del motor. No se modifica ni migra una instalación personal, ni se activa negocio o despliega un candidato.
 
 Corrección de auditoría: toda ejecución nueva requiere callback y resultado completo/vigente, release/huella válidos y deadline acotado; cualquier fallo deniega writes_disabled. SQL ya no admite deadline nulo y la auditoría de autorización es obligatoria/atómica. Recuperar un recibo confirmado no vuelve a ejecutar ni necesita un nuevo permiso. Fixtures usan la política criptográfica real. Validación local aprobada: 199 pruebas, sin omitidas, incluidas 43 operaciones/55 ejecuciones por motor SQLite/D1, y todos los controles de AGENTS; ver DEVELOPMENT_PROGRESS. Siguiente paso mínimo: [QA_HOSTED_EXECUTION_RUNBOOK](QA_HOSTED_EXECUTION_RUNBOOK.md), dos propuestas ficticias en la QA existente, después de revisión e intervención administrativa/humana específicas.
 

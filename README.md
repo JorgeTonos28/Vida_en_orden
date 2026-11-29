@@ -4,11 +4,11 @@ Aplicación web para organizar tareas, subtareas, áreas, proyectos, eventos, bi
 
 Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**. El transporte MCP se sirve desde `/mcp`. La aplicación conserva sus propias rutas de interfaz y negocio; **MCP no reutiliza `/api/action` para saltarse sus controles**.
 
-> **Estado de referencia: 29 de noviembre de 2026.** PR #21 está integrado en `main` (`d0166846db9dcbb1805c09d04832426faf3a4601`). Su CI de PR pasó. La ejecución del merge en `main` detectó una regresión de fecha local en la agenda; PR #22 contiene una corrección y una prueba sintética focalizada. Esta integración de código no publicó un Site ni migró una D1.
+> **Estado de referencia: 29 de noviembre de 2026.** GitHub `main` está en `67f19af49267011a284002ba1c56b6ecf763ff99` e integra PR #21–#23 con CI aprobado. Este cambio prepara un instalador de esquema MCP portable en un PR nuevo; todavía no está integrado ni desplegado. No modifica Sites ni ninguna D1 real.
 
 ## Estado del proyecto
 
-**Código oficial integrado:** [`d0166846db9dcbb1805c09d04832426faf3a4601`](https://github.com/JorgeTonos28/Vida_en_orden/commit/d0166846db9dcbb1805c09d04832426faf3a4601). [CI del PR #21 aprobado](https://github.com/JorgeTonos28/Vida_en_orden/actions/runs/46201949843); el CI posterior al merge detectó un fallo de agenda, cuyo arreglo está en PR #22.
+**Código oficial integrado:** [`67f19af49267011a284002ba1c56b6ecf763ff99`](https://github.com/JorgeTonos28/Vida_en_orden/commit/67f19af49267011a284002ba1c56b6ecf763ff99). El instalador portable se revisará y probará en este PR separado; no se fusiona automáticamente.
 
 | Componente | Estado comprobado |
 | --- | --- |
@@ -16,10 +16,10 @@ Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**
 | Propuestas y aprobaciones | **13 herramientas adicionales** de propuestas, seguimiento, aprobación y recibos, disponibles únicamente cuando el entorno y sus controles las exponen. |
 | Catálogo de negocio | **45 tipos de operación** (tareas, planificación, eventos, finanzas y relaciones), con cobertura automatizada sintética. |
 | Motor de ejecución | Diff, revisión/huella, WebAuthn, caducidad, concurrencia, idempotencia, auditoría y comprobaciones atómicas, **probados en SQLite/D1 locales**. |
-| Pruebas del commit de referencia | CI del PR #21 aprobado; el CI del merge detectó 1 fallo en 188 pruebas MCP en la regresión de agenda. PR #22 añade la corrección y una prueba de frontera; su CI debe confirmarse. |
-| Migraciones | `drizzle/0000`–`0013` (14 archivos SQL). La actualización incremental de fase 2 fue ensayada con respaldo/restauración **locales** y fallo/reintento. |
+| Pruebas del commit de referencia | CI aprobado en PR #21–#23. El CI del PR del instalador aún está pendiente. |
+| Migraciones | `drizzle/0000`–`0014`. Instalación nueva: cadena oficial completa. Instalación existente: instalador aditivo del Worker, que inspecciona D1 y no lee ni cambia el ledger histórico. |
 | Ejecución MCP alojada | **Pendiente** de habilitación específica y de firmas humanas reales para operaciones alojadas. |
-| Actualización de instalaciones existentes | **Pendiente** de confirmar el procedimiento administrativo de backup, ledger y migración incremental soportado por ChatGPT Sites. |
+| Instalación MCP en Sites existentes | El nuevo procedimiento queda sujeto a revisión y CI de este PR; el ensayo sintético usa el binding D1 del Worker y conserva filas de negocio. |
 
 El código compartido mantiene **`MCP_BUSINESS_WRITES_ENABLED=false`** y **`QA_EXECUTION_RELEASE_ID=null`**. No basta con publicar un build, cambiar una variable o aprobar en el chat para habilitar escrituras. El permiso temporal `synthetic-qa` está reservado a una QA aislada: **no es un mecanismo de activación para producción**.
 
@@ -27,7 +27,7 @@ El código compartido mantiene **`MCP_BUSINESS_WRITES_ENABLED=false`** y **`QA_E
 
 El repositorio, la versión guardada en Sites, el deployment, la D1 y el estado del plugin son entidades diferentes. Existen instalaciones que permanecen en **fase 2, solo lectura**, aunque `main` ya integre el motor completo. Un merge no actualiza automáticamente sus aplicaciones ni sus datos.
 
-Una QA independiente validó en Sites el esquema hasta `0012`, identidad, 31 lecturas y propuestas sin efectos de negocio. Las firmas y ejecuciones de las 43 operaciones se han comprobado **sintéticamente en pruebas locales**, no como operaciones alojadas con aprobación humana real. Consulta el [estado técnico](docs/CURRENT_STATE.md), el [roadmap](docs/ROADMAP.md), la [matriz de operaciones](docs/OPERATION_ACCEPTANCE_MATRIX.md) y la [aceptación QA](docs/ISSUE15_QA_ACCEPTANCE_REPORT.md).
+Las propuestas, el registro WebAuthn y la ejecución de negocio conservan sus controles independientes. El instalador solo prepara estructuras. Consulta el [estado técnico](docs/CURRENT_STATE.md), el [roadmap](docs/ROADMAP.md), la [matriz de operaciones](docs/OPERATION_ACCEPTANCE_MATRIX.md) y la [aceptación QA](docs/ISSUE15_QA_ACCEPTANCE_REPORT.md).
 
 ## Capacidades de la aplicación
 
@@ -69,7 +69,7 @@ npm run verify:sites
 npm run verify:upgrade
 ```
 
-`verify:independent`, `verify:worker`, `verify:sites` y `verify:upgrade` operan sobre fixtures y D1 locales aisladas. **Sus resultados no certifican el backup ni el ledger de un Site administrado.** `verify:upgrade` ensaya 8→13 migraciones en bases locales ficticias y nunca debe apuntar a producción. Más información en [ensayo de migración](docs/PHASE2_UPGRADE_REHEARSAL.md).
+`verify:independent`, `verify:worker`, `verify:sites` y `verify:upgrade` operan sobre fixtures y D1 locales aisladas. **Sus resultados no certifican el backup ni el ledger de un Site administrado.** `verify:upgrade` ensaya la proyección histórica con aliases hasta 0018 en una base ficticia; `verify:sites` comprueba ahora el instalador MCP mediante el binding de un Worker local. Ninguno debe apuntar a producción. Más información en [ensayo de migración](docs/PHASE2_UPGRADE_REHEARSAL.md) y [procedimiento del instalador](docs/SITES_MCP_SCHEMA_INSTALL.md).
 
 ## Instalaciones independientes en ChatGPT Sites
 
@@ -85,21 +85,23 @@ Para una instalación **nueva**:
 
 **`prepare:sites` es `freshInstallationOnly`: no es un actualizador para D1 existentes.** Nunca uses una instalación independiente de otra persona, ni copies sus datos, WebAuthn, secretos o identificadores. Consulta también [guía de despliegue](docs/DEPLOYMENT.md) y [portabilidad](docs/PORTABILITY.md).
 
-## Actualizar un Site existente: leer antes de desplegar
+Para una instalación nueva, completa las migraciones oficiales de `drizzle/` mediante el flujo de Sites. Para una instalación existente compatible, el diagnóstico owner-only está en `/admin/mcp-schema`; el manifiesto fijo añade solo estructuras MCP y columnas aditivas, sin requerir el ledger administrativo.
 
-El objetivo es **conservar el mismo Site, binding D1, propietario, URL, acceso, configuración y registros**. Una copia lógica JSON, una reversión de versión de código o el ensayo Wrangler LOCAL **no sustituyen** un respaldo nativo consistente y restaurable de D1.
+## Actualizar un Site existente: instalador MCP aditivo
 
-Antes de modificar una base real:
+El instalador está diseñado para conservar el mismo Site, binding D1, propietario, URL, acceso, configuración y registros. Se ejecuta explícitamente desde `/admin/mcp-schema` con identidad de propietario; primero devuelve el plan de objetos fijo, luego verifica origen y CSRF antes de aplicar DDL. No es una herramienta MCP y no ejecuta SQL indicado por el usuario.
 
-1. Inventaría la **versión publicada**, el estado efectivo del **ledger de migraciones**, el DDL y la configuración del destino. No infieras esos valores desde `main`.
-2. Obtén un respaldo recuperable y comprueba una restauración **aislada**, mediante mecanismos administrativos oficialmente soportados.
-3. Coteja la representación y los hashes de las migraciones existentes y aplica **solo las pendientes**. Para una fase 2 original podrían ser `0008`–`0012`, **pero el ledger real manda**.
-4. Planifica el rollback de **código** por separado de cualquier recuperación de **datos**. Ni cambiar de versión ni una exportación JSON restauran automáticamente D1.
-5. Solicita autorización específica para publicar o migrar. Tras una actualización autorizada, verifica cuentas, saldos, movimientos, presupuestos, metas, tareas, referencias y auditoría **antes y después**, con escrituras MCP deshabilitadas inicialmente.
+El instalador:
 
-**No ejecutes** `migrate:fresh`, `DROP`, importaciones destructivas, reinicializaciones, SQL remoto improvisado ni manipulaciones del ledger. La importación/restauración de la interfaz no está validada como restauración integral de MCP y puede reemplazar registros.
+- Inspecciona `sqlite_master`, `PRAGMA table_info` y columnas base requeridas usando el binding D1 del Worker.
+- Compara nombres, tipos, columnas, restricciones e índices/triggers con el manifiesto versionado; solo acepta variantes de columnas declaradas.
+- Añade tablas, índices, triggers y columnas faltantes en un lote D1 atómico, incluyendo el singleton de infraestructura que usa los triggers de revisión. Un fallo aborta el lote; un estado ya aditivo puede reintentarse.
+- Registra la versión y huella del manifiesto en metadatos MCP privados y una auditoría fija. No altera datos de negocio, migraciones históricas ni `d1_migrations`.
+- Se detiene si una estructura existente no coincide con una forma compatible.
 
-Si Sites no expone el backup, ledger o flujo incremental necesario, **documenta el bloqueo y sigue con los trabajos seguros**, pero no conviertas una copia parcial en garantía de recuperación. Véanse [actualización y rollback](docs/UPGRADE_AND_ROLLBACK.md), [respaldo y recuperación](docs/MCP_BACKUP_RECOVERY.md) y [solicitud administrativa preparada](docs/SITES_ADMIN_SUPPORT_REQUEST.md).
+Antes de usarlo en un Site real, prepara un respaldo lógico privado y confirma que la versión desplegada del Worker incluye el instalador. El rollback revierte el código y conserva el esquema aditivo; no intenta eliminarlo ni restaurar D1. El instalador no es una copia integral de la base ni recupera metadatos internos del proveedor.
+
+No uses `migrate:fresh`, `DROP`, restauraciones destructivas, SQL enviado por el modelo ni edición manual del ledger. El instalador es compatible solo con el esquema base declarado en `BUSINESS_TABLES`; no es una reparación universal. Consulta la [guía portable](docs/SITES_MCP_SCHEMA_INSTALL.md), [actualización y rollback](docs/UPGRADE_AND_ROLLBACK.md) y [respaldo y recuperación](docs/MCP_BACKUP_RECOVERY.md).
 
 ## Autorización y seguridad MCP
 

@@ -72,7 +72,7 @@ try {
     const legacyPlan = planSitesUpgrade({ directory: join(root, 'drizzle'), lineage: 'sites-phase2', ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })), columns: { finance_obligations: obligationColumns } });
     assert.equal(legacyPlan.status, 'dry_run_only');
     assert.equal(legacyPlan.startsAt, 12);
-    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17]);
+    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18]);
     assert.equal(legacyPlan.ledgerUnchanged, true);
     assert.equal(legacyPlan.appliesSql, false);
     assert.equal(legacyPlan.modifiesLedger, false);
@@ -128,9 +128,9 @@ try {
     live = undefined;
     writeFileSync(join(restored.migrationDir, finalMigration.file), finalMigration.sql);
     cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
-    const upgradeMs = performance.now() - upgradeStart;
+    let upgradeMs = performance.now() - upgradeStart;
     live = await proxy(restored);
-    const upgraded = live.env.DB, afterLedger = await ledger(upgraded);
+    let upgraded = live.env.DB, afterLedger = await ledger(upgraded);
     assert.equal(afterLedger.length, 17);
     assert.deepEqual(afterLedger.slice(0, 11), beforeLedger);
     assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
@@ -138,6 +138,19 @@ try {
     const userTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.filter(r => !r.name.startsWith('sqlite_') && !r.name.startsWith('_cf_') && r.name !== 'd1_migrations');
     assert.equal(userTables.length, 48);
     assert.equal((await upgraded.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger'").first()).n, 54);
+    await live.dispose();
+    live = undefined;
+    const installerMigration = legacyPlan.migrations[6];
+    assert.ok(installerMigration.file.startsWith('0018_'), 'Expected the aliased MCP schema marker migration');
+    writeFileSync(join(restored.migrationDir, installerMigration.file), installerMigration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    upgradeMs = performance.now() - upgradeStart;
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, 18);
+    const finalUserTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.filter(r => !r.name.startsWith('sqlite_') && !r.name.startsWith('_cf_') && r.name !== 'd1_migrations');
+    assert.equal(finalUserTables.length, 49);
     const parityDb = upgraded;
     const parityLedger = afterLedger;
     const businessColumns = new Set((await parityDb.prepare('PRAGMA table_info(finance_obligations)').all()).results.map(r => r.name));
@@ -172,7 +185,7 @@ try {
     live = await proxy(restored);
     assert.deepEqual(await ledger(live.env.DB), parityLedger);
     assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 6, migrationsBefore: 11, migrationsAfter: 17, onlyPendingApplied: 6, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: userTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 7, migrationsBefore: 11, migrationsAfter: 18, onlyPendingApplied: 7, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: finalUserTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

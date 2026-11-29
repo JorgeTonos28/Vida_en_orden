@@ -8,24 +8,25 @@ export function testDatabase(through = Number.POSITIVE_INFINITY, transform?: (fi
   const sync = Symbol("synchronous-test-execution");
   let fail: ((sql: string) => boolean) | undefined;
   const prepare = (sql: string) => {
-    const statement = sqlite.prepare(sql);
+    let statement: ReturnType<typeof sqlite.prepare> | undefined;
+    const getStatement = () => statement ??= sqlite.prepare(sql);
     let values: SQLInputValue[] = [];
     const wrapped = {
       [sync]() {
         if (fail?.(sql)) throw new Error("Injected batch failure");
-        return { results: statement.all(...values).map((row) => ({ ...row })), success: true, meta: {} };
+        return { results: getStatement().all(...values).map((row) => ({ ...row })), success: true, meta: {} };
       },
       bind(...input: unknown[]) { values = input as SQLInputValue[]; return this; },
       async first<T>(column?: string) {
-        const row = statement.get(...values);
+        const row = getStatement().get(...values);
         return (column ? row?.[column] : row ? { ...row } : null) as T | null;
       },
-      async all<T>() { return { results: statement.all(...values).map((row) => ({ ...row })) as T[], success: true, meta: {} }; },
+      async all<T>() { return { results: getStatement().all(...values).map((row) => ({ ...row })) as T[], success: true, meta: {} }; },
       async run<T>() {
-        const result = statement.run(...values);
+        const result = getStatement().run(...values);
         return { results: [] as T[], success: true, meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } };
       },
-      async raw() { return statement.all(...values).map(Object.values); },
+      async raw() { return getStatement().all(...values).map(Object.values); },
     };
     return wrapped;
   };

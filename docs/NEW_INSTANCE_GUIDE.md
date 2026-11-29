@@ -1,131 +1,67 @@
-# Guía para una instalación independiente
+# Guía para instalar o actualizar Vida en Orden
 
-Esta guía prepara una instancia nueva de Vida en Orden sin usar la cuenta, el Site, la base de datos, los secretos ni la autorización de otra persona. El repositorio es código compartido; los datos y permisos son siempre propios de cada instalación.
+El repositorio contiene el código compartido; cada Site mantiene su propio proyecto, binding D1, propietario, permisos, secretos y registros. No copies recursos de otra instalación.
 
-Para actualizar una instalación existente con datos, seguir [UPGRADE_AND_ROLLBACK](UPGRADE_AND_ROLLBACK.md) y [PHASE2_UPGRADE_REHEARSAL](PHASE2_UPGRADE_REHEARSAL.md). No crear otro Site, reemplazar DB ni usar freshInstallationOnly para sobrescribirla. El ensayo nativo local no sustituye el respaldo/ledger administrativo de Sites; el bloqueo y la solicitud preparada están en SITES_ADMIN_SUPPORT_REQUEST.
+## Elegir el escenario
 
-## 1. Crear la copia de trabajo
+| Escenario | Acción |
+|---|---|
+| Site nuevo y D1 vacía | Publica la fuente revisada de GitHub con el mecanismo oficial de Sites, crea una D1 propia vinculada como `DB` y aplica la cadena oficial de migraciones de `drizzle/` en orden. |
+| Site existente compatible con la app, sin esquema MCP | Actualiza el código del mismo Site conservando su D1. El propietario abre `/admin/mcp-schema`, inspecciona los objetos faltantes y confirma la instalación aditiva del manifiesto fijo. |
+| Conflicto o esquema personalizado | No ejecutes SQL manual ni alteres el ledger. Conserva el diagnóstico y prepara un PR que extienda explícitamente el manifiesto y las pruebas de compatibilidad; detén la instalación hasta que esa compatibilidad se revise. |
 
-Usa un fork si vas a proponer cambios frecuentes al repositorio oficial, o un clon si solo vas a instalar y trabajar mediante ramas:
+Consulta [instalación MCP en Sites](SITES_MCP_SCHEMA_INSTALL.md) y [actualización/rollback](UPGRADE_AND_ROLLBACK.md) antes de una operación real. `prepare:sites` genera una distribución para Sites nuevos; no es la vía para una D1 existente.
+
+## Preparar el repositorio
+
+Requisitos: Git y Node.js `>=22.13.0`.
 
 ```sh
 git clone https://github.com/JorgeTonos28/Vida_en_orden.git
 cd Vida_en_orden
 git switch -c chore/mi-instalacion
-```
-
-No copies `.env`, `.dev.vars`, respaldos, bases D1, logs ni archivos de la instalación de otra persona. El archivo `.openai/hosting.json` público contiene un marcador; no lo sustituyas por un identificador que no sea tuyo.
-
-## 2. Dar el proyecto a Codex
-
-Pide a Codex que lea, en este orden:
-
-1. `AGENTS.md`;
-2. `docs/CURRENT_STATE.md`;
-3. `docs/ROADMAP.md`;
-4. `docs/ARCHITECTURE.md`, `docs/INSTALLATION.md`, `docs/MCP_SETUP.md` y esta guía;
-5. el código y las pruebas reales antes de asumir que una función existe.
-
-El prompt listo para copiar aparece al final de este documento. Codex debe trabajar en una rama y no debe usar datos de terceros.
-
-## 3. Comprobar el clon sin datos privados
-
-Requisitos: Git, Node.js `>=22.13.0` y una instalación limpia de dependencias.
-
-```sh
 npm ci
-npm run audit:dependencies
-npm run test:finance
-npm run test:mcp
-npm run test:audit
-npm run test:recovery
-npm run audit:public
-npx tsc --noEmit
-npm run lint
 npm run verify:schema
 npm run build
-npm run verify:independent
-npm run verify:worker
-npm run verify:sites
 ```
 
-`verify:independent` crea una D1 local temporal con Wrangler, aplica todas las migraciones SQL contiguas desde `drizzle/0000`, ejecuta una consulta de humo y elimina el directorio temporal. El main integrado llega hasta `0012` (13 SQL/48 tablas/54 triggers e índice de contexto de auditoría). No ejecuta `--remote`, no necesita un token y no importa datos. `verify:schema` comprueba que Drizzle no genere cambios en una copia temporal. `verify:worker` ejecuta el Worker compilado con la cadena original y `verify:sites` con la proyección de esquema; ambos usan D1 y credenciales exclusivamente sintéticas en HTTPS loopback, incluyendo las 31 lecturas y 27 comprobaciones de la interfaz. No certifican aprobación humana en ChatGPT.
+Antes de usar el código, comprueba el `main` vigente, el CI del commit, `AGENTS.md`, `docs/CURRENT_STATE.md` y el procedimiento correspondiente al escenario. El endpoint MCP y los cambios de negocio no quedan habilitados solo por instalar el esquema.
 
-`test:mcp` también invoca individualmente las 31 herramientas con el esquema SQL real y datos ficticios, prueba una base vacía y compara dos bases independientes. Las lecturas no deben insertar valores predeterminados. La primera escritura de la interfaz tampoco debe cargar tareas ni proyectos de la instalación original; `scripts/qa-v2.mjs` comprueba esta condición únicamente contra una vista local aislada.
+## Site nuevo
 
-Conserva el marcador del manifiesto en la rama pública. Para publicar, prepara un checkout separado, por ejemplo dentro del directorio ignorado `work/instance/`, y configura allí el manifiesto propio. `verify:independent` audita la copia pública y rechaza por diseño un manifiesto con identidad real: ejecútalo en el checkout público después del build. No publiques la configuración privada mediante el PR.
+1. Crea un proyecto privado de Vida en Orden con Sites y una D1 propia.
+2. Configura la base con el binding exacto `DB`.
+3. Usa la fuente oficial de GitHub y guarda/publica la versión revisada desde el procedimiento de Sites.
+4. Aplica la cadena completa de migraciones oficiales de `drizzle/` en orden. No edites SQL histórico ni uses los datos de demostración en producción.
+5. Configura la política owner-only y los secretos propios requeridos por el Site. Los valores privados no se versionan.
+6. Mantén `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID` vacío/no fijado. Completar esquema no autoriza escrituras.
 
-## 4. Crear el Site y la D1
+## Site existente
 
-Para una QA nueva de fases 3–7 seguir el precedente de issue #15 y ISSUE15_QA_ACCEPTANCE_REPORT: autorización explícita de creación/publicación y opt-in de metadatos, source oficial verificado y recursos nuevos owner-only. No copiar D1, identidad, secretos ni WebAuthn de otra instalación. La proyección freshInstallationOnly no actualiza instalaciones existentes ni resuelve issue #13. La versión integrada puede exponer42/44 herramientas con flags autorizados, pero las 31 originales y la ejecución de negocio cerrada se conservan.
+1. Inspecciona URL/proyecto, versión, propietario, permisos, variables privadas y binding `DB`.
+2. Conserva un respaldo lógico privado y anota conteos, integridad de relaciones y saldos con una fecha de corte. Si el respaldo no incluye DDL o metadatos del proveedor, registra esa limitación.
+3. Publica primero el Worker revisado en ese mismo Site, sin cambiar su binding, identidad, permisos ni datos.
+4. El propietario abre `/admin/mcp-schema`. El endpoint muestra una huella del manifiesto, una huella del esquema observado, los objetos a añadir y los conflictos. Si algo no coincide, se detiene.
+5. Confirma el plan owner-only desde esa página. La aplicación solo ejecuta DDL fijo, versionado y faltante por el binding de la app; no recibe SQL del usuario ni de MCP y no toca `d1_migrations`.
+6. Comprueba la interfaz y lecturas, vuelve a comparar los mismos conteos, referencias y saldos, y verifica que las tres compuertas de negocio siguen cerradas.
+7. Registra la versión/commit y resultados del cambio en un lugar privado de la instalación.
 
-Para la entrega de bootstrap usa SITES_METADATA_BOOTSTRAP.md: exportar desde HEAD limpio con prepare:sites, usar esa fuente como plantilla y verificar el gate en el checkout proyectado. No modificar originales ni aplicar su DML de metadatos a ciegas en Sites. La versión completa local llega a 0012 (13 SQL/48 tablas); el bootstrap de metadatos ocurre en la primera preparación autenticada y no en lecturas.
+El instalador compatible no es un migrador general de la interfaz: comprueba las tablas base declaradas y añade los objetos MCP versionados. Es idempotente y falla cerrado ante definiciones inesperadas. Si una actualización requiere otra columna de dominio, incorpora primero su cambio aditivo al manifiesto, con tests y revisión.
 
-La creación de un ChatGPT Site y la vinculación de una base D1 dependen de las capacidades disponibles en la cuenta y requieren intervención dentro de ChatGPT Sites. El repositorio no puede importar automáticamente el Site de otra cuenta.
+## Pruebas locales recomendadas
 
-En el Site nuevo:
+Para cambios de código, sigue la suite obligatoria en `AGENTS.md`, incluyendo `test:finance`, `test:mcp`, `test:audit`, `test:recovery`, `verify:worker`, `verify:sites` y `verify:upgrade`, junto con TypeScript, lint, build y auditorías. `verify:sites` crea una D1 local con el esquema sintético de una instalación fase 2, instala y repite el manifiesto por medio del Worker compilado, y compara lecturas financieras; no usa credenciales, datos ni bindings de Sites reales.
 
-1. crea un proyecto privado de Vida en Orden;
-2. configura una base D1 nueva, vacía y exclusiva de ese Site;
-3. declara el binding con nombre exacto `DB`;
-4. configura el manifiesto del Site con el `project_id` propio, manteniendo `d1: "DB"` y la capacidad `mcp`;
-5. aplica las migraciones en orden desde `drizzle/` usando el flujo de despliegue documentado por Sites;
-6. no cargues el JSON de respaldo ni seeds con datos reales.
+La suite local no afirma que se haya desplegado o migrado un Site. La publicación y la instalación de esquema son pasos separados y requieren la autorización correspondiente a la instalación propia.
 
-Para la rama de fases 3–7 sigue SITES_METADATA_BOOTSTRAP.md: prepare:sites exporta una proyección de esquema desde un commit limpio; verify:hosting debe pasar en el checkout privado proyectado antes de publicar. Los SQL originales se conservan. El primer registro o preparación explícitos y autenticados inicializa los metadatos atómicamente; las lecturas no lo hacen. Este flujo se publicó satisfactoriamente en una instancia privada nueva. El visor de tablas es de lectura, no constituye un migrador. No inventes SQL MCP ni modifiques ledgers para actualizar una instalación existente; inspecciona su estado y sigue UPGRADE_AND_ROLLBACK.md. Nunca uses una base remota para la prueba local.
-
-## 5. Identidad y permisos
-
-El MCP falla cerrado si faltan los headers de identidad o si no existe una política de propietario. Configura en el Site nuevo secretos propios, nunca los de otra instalación:
-
-- `MCP_OWNER_EMAIL`: correo del propietario de esta instalación;
-- `MCP_OWNER_USER_ID`: identificador autenticado del propietario, si la plataforma lo proporciona y se desea exigir la coincidencia adicional;
-- `MCP_BUSINESS_WRITES_ENABLED` es una constante fijada en `false` en el código: no es un secreto ni una variable para habilitar escrituras.
-
-El Site debe conservar acceso privado/custom y autorizar únicamente al propietario que corresponda a esa instancia. Una persona autorizada en otro Site no obtiene acceso a esta base. No pongas el correo en el código ni en un archivo versionado.
-
-## 6. Publicar y conectar el MCP
-
-Publica solo una versión guardada que corresponda a un commit revisado. Luego registra el endpoint MCP propio del Site en la conexión de ChatGPT y verifica:
-
-1. `server/discover` responde con el protocolo esperado;
-2. `tools/list` devuelve 31 herramientas;
-3. `get_capabilities` informa `readOnly: true` y `businessWritesEnabled: false`;
-4. `get_my_profile` devuelve únicamente la identidad propia;
-5. una solicitud sin identidad es rechazada;
-6. una identidad distinta al propietario es rechazada;
-7. `search_tasks`, `list_accounts` y `validate_references` solo consultan la base de esta instalación;
-8. ningún contrato MCP permite crear, editar, eliminar, anular o restaurar información.
-
-La prueba real desde una segunda cuenta de ChatGPT requiere que el propietario de esa cuenta conecte manualmente su propio Site/plugin. Este repositorio no afirma que tal conexión pueda importarse automáticamente.
-
-## 7. Continuar una fase
-
-Antes de implementar una fase pendiente, compara `CURRENT_STATE.md`, `ROADMAP.md`, el commit base y los PR abiertos. La infraestructura de instalación no completa la fase 3. Para una fase funcional:
-
-1. crea una rama con alcance limitado;
-2. declara dependencias, contratos, migraciones, pruebas y rollback;
-3. prueba en una D1 independiente;
-4. actualiza documentación y changelog;
-5. abre un PR hacia `main`;
-6. espera CI y revisión antes del merge;
-7. decide por separado si publicar el cambio en tu Site.
-
-## Prompt para copiar en Codex
+## Instrucción para Codex Sites
 
 ```text
-Estoy creando una instalación independiente de Vida en Orden a partir del repositorio público:
-https://github.com/JorgeTonos28/Vida_en_orden
+Trabaja sobre mi instalación autorizada de Vida en Orden. Lee AGENTS.md, README.md, docs/CURRENT_STATE.md y docs/NEW_INSTANCE_GUIDE.md. Consulta el main y CI vigentes.
 
-Trabaja únicamente con este clon y con una base D1 de prueba propia. No uses ni solicites datos, secretos, respaldos, identificadores, correos, permisos o archivos de otra instalación. Lee primero AGENTS.md, docs/CURRENT_STATE.md, docs/ROADMAP.md, docs/ARCHITECTURE.md, docs/INSTALLATION.md, docs/MCP_SETUP.md y docs/NEW_INSTANCE_GUIDE.md.
+Primero identifica si es un Site nuevo o una D1 existente. No crees otro Site para sustituir una instalación existente. En un Site existente, conserva URL, propietario, permisos, configuración, binding DB y todas las filas. Comprueba que el esquema base es compatible y usa /admin/mcp-schema para instalar únicamente el manifiesto MCP fijo. No uses prepare:sites para actualizar D1 existente, no repitas migraciones por sus números, no edites d1_migrations, no uses SQL remoto improvisado y no borres ni reinicialices registros.
 
-Objetivos:
-1. Auditar el clon y confirmar que no contiene datos privados.
-2. Ejecutar npm ci, las pruebas financieras y MCP, TypeScript, lint, build y npm run verify:independent.
-3. Preparar un Site nuevo, privado y separado, con una D1 nueva y el binding DB.
-4. Configurar mi propia identidad y propietario mediante secretos del Site; si falta identidad o política, el MCP debe rechazar la solicitud.
-5. Mantener el MCP exclusivamente de lectura: 31 herramientas, readOnly=true, businessWritesEnabled=false y sin exponer escrituras mediante MCP.
-6. Documentar qué pasos requieren intervención manual en ChatGPT Sites y no afirmar que el Site o plugin de otra cuenta pueda importarse automáticamente.
+Antes de publicar o instalar estructuras, prepara/valida el respaldo disponible y presenta el plan concreto. Mantén desactivados MCP_BUSINESS_WRITES_ENABLED, MCP_PRODUCTION_EXECUTION_ENABLED y MCP_PRODUCTION_EXECUTION_RELEASE_ID. El instalador de infraestructura no equivale a aprobar una propuesta de negocio.
 
-No avances a la fase 3. No despliegues sobre la instalación de otra persona. No modifiques una D1 remota ni migres producción sin autorización explícita. Trabaja en una rama, informa los comandos ejecutados, los resultados, los bloqueos y el commit exacto. Si propones cambios al repositorio oficial, abre un pull request y no hagas push directo a main.
+Usa ramas y PR para todo cambio de código; espera revisión y CI. No fusiones automáticamente. No publiques datos personales, respaldos, credenciales, IDs privados ni configuraciones de la instalación.
 ```

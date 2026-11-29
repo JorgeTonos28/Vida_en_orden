@@ -1,4 +1,12 @@
-# Solicitud preparada de capacidad administrativa Sites
+# Solicitud histórica de capacidad administrativa Sites
+
+## Estado vigente · 29 de noviembre de 2026
+
+Este borrador no se envió. El PR del instalador portable reemplaza la consulta de ledger/DDL para el caso acotado de añadir infraestructura MCP a una D1 compatible: el Worker inspecciona su propio binding y aplica el manifiesto fijo, sin leer o cambiar `d1_migrations`. No es necesario enviar esta solicitud para ese procedimiento.
+
+El documento inferior se conserva como antecedente para solicitar un snapshot nativo u otras capacidades de plataforma si se necesitan en el futuro. Sus afirmaciones sobre una ausencia total de vía de actualización no cubren el instalador Worker propuesto; tampoco certifica la posibilidad de instalarlo en un Site productivo. La instalación sigue pendiente de PR/CI/revisión, publicación autorizada del código e invocación owner-only de `/admin/mcp-schema` con la D1 correcta. No se hizo ninguna modificación productiva.
+
+## Borrador anterior (no enviado)
 
 Estado: borrador, **no enviado**. Referencia pública: issue #13 y PHASE2_UPGRADE_REHEARSAL. No incluir datos, firmas, claves, correos, URL/IDs privados o dumps en GitHub. Completar los campos de destino solo en el canal administrativo privado autorizado por su propietario. Esta solicitud no autoriza ejecutar cambios.
 

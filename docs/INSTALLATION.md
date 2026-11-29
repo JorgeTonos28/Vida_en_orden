@@ -32,7 +32,9 @@ node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js \
   --persist-to .wrangler/state --file drizzle/0000_chunky_hellion.sql
 ```
 
-Repite el comando en orden para las migraciones restantes del main integrado (hasta 0012, 13 SQL), sustituyendo el archivo. El estado `.wrangler/` es local e ignorado. Nunca omitas --local para una prueba. Para publicar una instalación Sites nueva sigue SITES_METADATA_BOOTSTRAP.md: exportación de esquema, gate verify:hosting en el checkout privado y bootstrap atómico de metadatos desde el primer registro o preparación explícitos y autenticados. El flujo hasta 0011 ya se publicó en desarrollo; la issue #15 separa la validación alojada completa hasta 0012. El visor de lectura no aplica migraciones. Las actualizaciones existentes requieren inspección y autorización separadas.
+Repite el comando en orden para las migraciones restantes de `main`, actualmente hasta `0014`. El estado `.wrangler/` es local e ignorado. Nunca omitas `--local` para una prueba.
+
+Para un Site nuevo aplica la cadena oficial de `drizzle/` en orden con el mecanismo de Sites y su binding `DB`. Para una instalación existente no repitas migraciones por número: usa el diagnóstico owner-only en `/admin/mcp-schema` para el esquema MCP compatible. Ese instalador usa D1 desde el Worker y no lee ni modifica `d1_migrations`. Consulta [instalación portable](SITES_MCP_SCHEMA_INSTALL.md) y [actualización y rollback](UPGRADE_AND_ROLLBACK.md). El visor administrativo de tablas es solo de lectura y no aplica migraciones.
 
 ## Datos de demostración
 
