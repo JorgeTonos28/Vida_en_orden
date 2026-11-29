@@ -1,36 +1,39 @@
 # Solicitud de procedimiento administrativo para Sites
 
-Estado: borrador preparado, **no enviado**. Este archivo es público: no agregar URL o ID del Site, propietario, binding real, filas, saldos, secretos, credenciales ni respaldos. Completar identificadores privados solo en el chat autenticado de soporte. Esta solicitud no autoriza ninguna operación.
+Estado: solicitud técnica enviada por el chat autenticado de soporte de OpenAI; respuesta pendiente. Este archivo es público y no contiene identificadores privados del Site, propietario, binding, datos personales, respaldos ni credenciales. El mensaje y cualquier respuesta detallada permanecen en el canal privado. La solicitud no autoriza operaciones.
 
-## Texto para soporte
+## Alcance solicitado
 
-Necesito actualizar **la misma instalación existente** de Vida en Orden, conservando su Site, binding D1, propietario, permisos, configuración y datos. No autorizo crear otro Site, sustituir el binding, reinicializar o restaurar la base viva, ni habilitar escrituras MCP de negocio.
+Actualizar la misma instalación existente de Vida en Orden, conservando Site, binding D1, propietario, permisos, configuración y todos sus datos. No crear otro Site, sustituir el binding, reinicializar/restaurar la base viva ni habilitar escrituras MCP.
 
-La fuente pública integrada que se propone revisar es `main 67f19af49267011a284002ba1c56b6ecf763ff99` del repositorio oficial. PR #21, #22 y #23 están fusionados. La integración de GitHub no ha publicado el Site. Las tres compuertas de ejecución continúan cerradas: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
+La fuente pública integrada es `main 67f19af49267011a284002ba1c56b6ecf763ff99` del repositorio oficial; PR #21, #22 y #23 están fusionados. La integración de GitHub no publica automáticamente Sites. Las tres compuertas de ejecución siguen cerradas: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
 
-El código incluye dos historiales de migración con números repetidos y SQL distinto:
+## Divergencia que debe resolverse
 
-- Site: `0008_income_payment_mode.sql`, `0009_expense_payment_mode.sql` y `0010_obligation_stops.sql`.
-- GitHub: `0008_mcp_proposal_engine.sql`, `0009_mcp_credential_candidates.sql`, `0010_mcp_hardening.sql`, y la secuencia posterior hasta `0013_sites_domain_parity.sql`.
+El Site y GitHub desarrollaron historiales distintos con los mismos números:
 
-No se renumerarán ni repetirán migraciones ya aplicadas. `scripts/sites-upgrade-migration-plan.mjs` prepara aliases secuenciales a partir del ledger real y el esquema cotejado; es un planificador y no ejecuta SQL ni modifica el ledger. El ensayo 11→17 utilizó una base sintética y no permite inferir el ledger del Site existente.
+- Site: `0008_income_payment_mode.sql`, `0009_expense_payment_mode.sql`, `0010_obligation_stops.sql`.
+- GitHub: `0008_mcp_proposal_engine.sql`, `0009_mcp_credential_candidates.sql`, `0010_mcp_hardening.sql`, y la secuencia continúa hasta `0013_sites_domain_parity.sql`.
 
-Solicito una instrucción oficial, específica para esta instalación, que confirme:
+No se renumerarán ni repetirán migraciones aplicadas. `scripts/sites-upgrade-migration-plan.mjs` calcula aliases secuenciales solo con un ledger real y un esquema cotejado; es dry-run y no ejecuta SQL ni altera el ledger. El ensayo sintético 11→17 no establece el estado de la D1 existente.
 
-1. Cómo obtener un snapshot D1 consistente y restaurable con registros, DDL, triggers, índices, ledger y metadatos internos, y cómo restaurarlo en una D1 aislada bajo control del propietario.
-2. Cómo consultar el ledger real y el esquema completo, incluidos hashes o contenido de migraciones, para identificar exactamente qué falta.
-3. Cómo llevar el commit público indicado al repositorio interno de artefactos de Sites y producir el paquete aceptado por la publicación de **esta misma instalación**. La fusión de GitHub no actualiza Sites automáticamente.
-4. Cómo aplicar exclusivamente las migraciones pendientes al binding existente; indicar el orden admitido entre esquema y Worker, comportamiento ante fallo y cómo volver al código anterior sin alterar D1.
-5. Qué paso requiere autenticación/confirmación del propietario y qué protección evita usar `prepare:sites`, que es para instalación nueva.
+## Capacidad administrativa requerida
 
-No ejecuten snapshot, restauración, migración, publicación, cambio de permisos/secretos ni habilitación de escrituras con esta solicitud. Primero necesito el procedimiento y el plan exactos para revisarlos y autorizarlos por separado.
+Se solicitó al soporte confirmar/proporcionar un procedimiento autorizado para:
 
-## Estado comprobado por esta sesión
+1. Obtener un snapshot D1 consistente, completo y restaurable, incluyendo registros, DDL, triggers, índices, ledger y metadatos; y restaurarlo en una D1 aislada bajo control del propietario.
+2. Obtener, sin cambios, una lectura/attestation completa del ledger aplicado y del esquema real, con los datos necesarios para identificar migraciones y objetos ya presentes.
+3. Importar el commit público al repositorio interno de artefactos y construir el paquete aceptado por Sites para la misma instalación.
+4. Aplicar exclusivamente migraciones pendientes al binding existente, indicando la secuencia y qué estado queda si las migraciones se aplican pero falla la subida del Worker.
+5. Volver al código anterior sin alterar D1 y aclarar qué cambios de esquema/datos no se revierten.
+6. Identificar las confirmaciones del propietario requeridas para cada paso.
 
-Las herramientas disponibles permiten consultar versiones/metadatos, binding, permisos, variables y páginas acotadas de tablas de aplicación. También permiten guardar/desplegar una versión privada si se proporciona el commit interno de Sites y su paquete. El origen de publicación es un repositorio interno de artefactos separado de GitHub; push no publica automáticamente.
+El flujo documentado de Sites aplica las migraciones alojadas **antes** de subir el Worker. El helper oficial puede abrir la fuente interna y preparar un paquete de un commit interno; no importa automáticamente GitHub. La subida de código no garantiza reversión de las migraciones.
 
-Esta sesión no expone snapshot/restore nativo de D1, lectura completa del ledger/DDL ni un ejecutor de migraciones incrementales. El respaldo lógico privado permite cotejar o reconstruir algunas filas, pero no contiene ledger, DDL, triggers, índices y metadatos internos suficientes para restaurar D1 íntegramente. No adjuntar ni subir ese respaldo a GitHub.
+La primera publicación mantendrá cerradas las tres compuertas MCP. No se solicita ni autoriza ejecutar snapshot/restore, sincronizar o publicar código, migrar D1, cambiar permisos/secretos ni modificar datos.
 
-## Canal y criterio de cierre
+## Estado y siguiente paso
 
-Presentar desde el chat autenticado de soporte en [help.openai.com](https://help.openai.com/). La solicitud no se ha enviado desde esta sesión. La integración estará lista para decidir la publicación cuando exista un procedimiento soportado para copia/ensayo aislado, inspección del ledger/esquema, sincronización del artefacto interno y migración incremental sobre el mismo binding.
+El mensaje se presentó realmente en el canal oficial de soporte; no hay respuesta visible aún. Cuando llegue, se comprobará que el procedimiento cubre la misma instalación y el binding actual. Hasta tener una copia restaurable/ensayada y una attestation del ledger/esquema, no se puede producir el plan real de aliases con garantías suficientes.
+
+No adjuntar respaldos ni publicar identidad, URL, project ID, binding real, propietario, saldos o filas en GitHub.
