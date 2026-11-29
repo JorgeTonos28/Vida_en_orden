@@ -24,8 +24,9 @@ async function fixture(){
  await engine.approve(plan.proposalId,request.challenge,proof);
  const proposal=await engine.get(plan.proposalId,plan.revision);
  const installation=await runtimeMetadata(db.database);
+ const approval=db.sqlite.prepare("SELECT approved_at FROM mcp_approvals WHERE proposal_id=? AND revision=?").get(plan.proposalId,plan.revision) as {approved_at:number};
  const input={database:db.database,actor,context,expectedReleaseId:releaseId,approvalOrigin:origin,credentials:[key.pin],registry:actionRegistry,proposal,now:Date.now()};
- return {db,key,engine,plan,proposal,installation,input,proof};
+ return {db,key,engine,plan,proposal,installation,input,proof,approvedAt:approval.approved_at};
 }
 
 test("production authorization rechecks the owner's exact approved WebAuthn proposal",async()=>{
@@ -34,8 +35,18 @@ test("production authorization rechecks the owner's exact approved WebAuthn prop
   const result=await authorizeProductionExecution(f.input);
   assert.equal(result.policy,"production");
   assert.equal(result.releaseId,releaseId);
-  assert.ok(result.expiresAt<=Date.now()+60_000);
+  assert.equal(result.expiresAt,Math.min(f.proposal.payload.expiresAt,f.approvedAt+60_000));
   assert.match(result.permitDigest,/^[a-f0-9]{64}$/);
+ }finally{f.db.close();}
+});
+
+test("production authorization expires 60 seconds after the human approval, without renewing on checks",async()=>{
+ const f=await fixture();
+ try{
+  const beforeExpiry=await authorizeProductionExecution({...f.input,now:f.approvedAt+59_000});
+  assert.equal(beforeExpiry.expiresAt,f.approvedAt+60_000);
+  await assert.rejects(()=>authorizeProductionExecution({...f.input,now:f.approvedAt+61_000}),denied);
+  await assert.rejects(()=>authorizeProductionExecution({...f.input,now:f.approvedAt-1}),denied);
  }finally{f.db.close();}
 });
 

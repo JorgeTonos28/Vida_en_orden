@@ -2,7 +2,7 @@
 
 ## Estado de seguridad
 
-El código integrado conserva las 31 herramientas de lectura y un opt-in para las herramientas de propuesta/estado y el canal WebAuthn; su exposición depende de la configuración del entorno. `MCP_BUSINESS_WRITES_ENABLED=false` es una constante de código tanto en fábrica como en el transporte; ninguna variable ni `confirmed: true` abre ejecución. El merge de código no configura claves ni prueba aprobación humana en una instalación personal.
+El catálogo predeterminado mantiene las 31 herramientas de lectura. La rama de desarrollo incorpora un opt-in de once herramientas de propuesta/estado/salud (42 en total; 44 con lecturas ampliadas), con efectos limitados a metadatos y staging. Las 31 lecturas conservan sus contratos/anotaciones. `MCP_BUSINESS_WRITES_ENABLED=false` es una constante de código tanto en fábrica como en el transporte; ninguna variable ni `confirmed: true` abre ejecución.
 
 Las propuestas caducan en diez minutos. La aprobación firma un desafío aleatorio vinculado en D1 al propietario, propuesta, revisión y digest. El endpoint humano exige identidad de Sites, política owner-only, origen HTTPS exacto, CSRF y WebAuthn con presencia/verificación de usuario. El modelo no dispone de herramienta approve ni de inscripción de claves de confianza.
 
@@ -34,6 +34,8 @@ La configuración y los IDs pertenecen exclusivamente a cada instalación. No su
 
 Todavía **no autorizada por esta entrega**: modificar la constante para ejecutar negocio real. Antes se requieren prueba humana real de los pasos anteriores, revisión de seguridad/mantenedor, CI, pruebas D1 alojadas y aceptación correspondiente. La activación debe ser un cambio explícito revisado, nunca una inferencia del modelo ni una variable silenciosa.
 
+En una futura activación productiva, la autorización para ejecutar comienza en el `approved_at` registrado tras verificar la firma WebAuthn y vence a los 60 segundos. Cada comprobación vuelve a verificar la misma evidencia firmada, pero no renueva este plazo. La propuesta puede tener su propio TTL de hasta diez minutos; ese TTL no extiende la ventana de ejecución posterior a la firma.
+
 Para retirar una credencial, quitarla de la configuración de esa instalación y cancelar propuestas pendientes/aprobadas antes de cualquier activación futura. No registrar claves nuevas a través de MCP. Ante pérdida/compromiso de una credencial, usar el control administrativo del Site y no publicar sus valores.
 
 ## Migración y rollback
@@ -41,10 +43,3 @@ Para retirar una credencial, quitarla de la configuración de esa instalación y
 0009 solo añade desafíos de registro con propietario, caducidad y consumición. Ninguna migración modifica saldos o entidades productivas. Revertir al código anterior con propuestas deshabilitadas deja tablas aditivas inactivas. No borrar tablas/restaurar D1 como rollback ordinario. El registro y las propuestas contienen datos del propietario y requieren una política de retención de desarrollo; el endurecimiento y recuperación se entregan separadamente.
 
 0010 invalida propuestas y aprobaciones anteriores sin evidencia durable. Deshabilitar propuestas y drenar requests al aplicar el upgrade; preparar nuevas versiones después. El diff incluye efectos por acción y el impacto financiero calculado, también ligado a la huella. La firma/evidencia permanece después del commit y una clave retirada se deniega antes de una ejecución nueva.
-
-
-## Autorización de ejecución productiva preparada
-
-El modo productivo ahora tiene una política separada del permiso `synthetic-qa`. Solo puede autorizar una ejecución una propuesta en estado aprobado cuya evidencia WebAuthn vigente vuelva a verificarse contra el propietario, la revisión, el digest exacto, la instalación D1, el origen HTTPS y el catálogo actual. La propuesta incluye en su digest el release y el hash del catálogo con que fue preparada; una versión o catálogo distinto invalida la autorización. La autorización de ejecución dura como máximo un minuto y queda registrada dentro del lote atómico; la clave y la firma no se copian a un token ni a una variable de entorno. El permiso QA no puede usarse para habilitar el modo productivo.
-
-Este cambio permanece preparado y cerrado: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`. Activarlo requerirá otro cambio de código revisado y aprobado, un release ID del artefacto exacto, configuración de la credencial del propietario y aprobación explícita antes de publicar. No hay migraciones nuevas en este complemento.
