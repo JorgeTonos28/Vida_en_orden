@@ -6,7 +6,7 @@ import type {
   FinanceObligation, FinanceOccurrence, FinanceTransaction, Project, Task,
 } from "@/lib/app-types";
 import { Icon } from "@/components/icons";
-import { calculateRemainingIncomeForMonth, normalizeBankName, transferFeeFor } from "@/lib/finance-math";
+import { calculateAccountBalance, calculateCommitments, calculateRemainingIncomeForMonth, normalizeBankName, obligationActiveForMonth, transferFeeFor } from "@/lib/finance-math";
 import { matchesMovementFilters, type MovementFilters } from "@/lib/finance-filters";
 import { TransferTransactionForm } from "@/components/transfer-transaction-form";
 import { ConceptInput } from "@/components/concept-input";
@@ -36,7 +36,54 @@ export function Modal({ title, children, onClose, wide = false }: { title: strin
 
 function Empty({ children }: { children: ReactNode }) { return <div className="empty compactEmpty">{children}</div>; }
 function MiniProgress({ value, tone = "blue" }: { value: number; tone?: string }) { return <div className="progress"><span className={tone} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></div>; }
-function Metric({ label, value, help, detail, tone }: { label: string; value: ReactNode; help: string; detail?: ReactNode; tone?: string }) { return <div className={`metric ${tone || ""}`}><span>{label}</span><b>{value}</b><small>{help}</small>{detail && <small className="metricDetail">{detail}</small>}</div>; }
+function Metric({ label, value, help, detail, tone, comparison }: { label: string; value: ReactNode; help: string; detail?: ReactNode; tone?: string; comparison?: ReactNode }) { return <div className={`metric ${tone || ""}`}><span>{label}</span><div className="metricValueRow"><b>{value}</b>{comparison}</div><small>{help}</small>{detail && <div className="metricDetail">{detail}</div>}</div>; }
+function PercentChange({ current, previous, title = "Cambio frente al mismo día del mes anterior", invert = false, available = true }: { current: number; previous: number; title?: string; invert?: boolean; available?: boolean }) {
+  if (!available || (previous === 0 && current !== 0)) return <span className="percentChange new">Nuevo</span>;
+  if (previous === 0) return <span className="percentChange flat" title={title}>0%</span>;
+  const change = (current - previous) / Math.abs(previous) * 100;
+  const rounded = Math.round(Math.abs(change) * 10) / 10;
+  const trend = change === 0 ? "flat" : (change > 0) !== invert ? "up" : "down";
+  return <span className={`percentChange ${trend}`} title={`${title} · ${money(previous)}`}>{change > 0 ? "↑" : change < 0 ? "↓" : "→"} {rounded.toLocaleString("es-DO", { maximumFractionDigits: 1 })}%</span>;
+}
+
+function monthEarlierDate(date: string) {
+  const [year, month, day] = date.split("-").map(Number);
+  const previousMonthLastDay = new Date(year, month - 1, 0).getDate();
+  const d = new Date(year, month - 2, Math.min(day, previousMonthLastDay));
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function financeAtDate(finance: AppData["finance"], asOf: string) {
+  const month = asOf.slice(0, 7);
+  const liquidMinor = finance.accounts.filter((a) => !a.archived && a.type !== "credit").reduce((sum, account) => sum + calculateAccountBalance(
+    account.id, account.openingBalanceMinor, account.openingBalanceDate, asOf,
+    finance.transactions.map((t) => ({ type: t.type, accountId: t.accountId, destinationAccountId: t.destinationAccountId, amountMinor: t.amountMinor, feeMinor: t.feeMinor, occurredOn: t.occurredOn, status: t.status })),
+  ), 0);
+  const periodTx = finance.transactions.filter((t) => t.status === "confirmed" && t.occurredOn <= asOf && t.occurredOn.startsWith(month));
+  const spend = new Map<string, number>(), goalSpend = new Map<string, number>();
+  const add = (id: string | null, amount: number) => { if (id) spend.set(id, (spend.get(id) || 0) + amount); };
+  for (const t of periodTx) {
+    if (t.type === "expense") { add(t.categoryId, t.amountMinor); add(t.feeCategoryId, t.feeMinor); if (t.goalReservationConsumedMinor > 0 && t.categoryId) goalSpend.set(t.categoryId, (goalSpend.get(t.categoryId) || 0) + t.goalReservationConsumedMinor); }
+    else if (t.type === "transfer") add(t.feeCategoryId || t.categoryId, t.feeMinor);
+  }
+  const occurrences = finance.occurrences.filter((o) => o.dueDate.startsWith(month)).map((o) => {
+    const paidMinor = finance.transactions.filter((t) => t.status === "confirmed" && t.obligationOccurrenceId === o.id && t.occurredOn <= asOf).reduce((sum, t) => sum + t.amountMinor, 0);
+    return { id: o.id, obligationId: o.obligationId, dueDate: o.dueDate, expectedMinor: o.expectedMinor, paidMinor, status: paidMinor >= o.expectedMinor ? "paid" : "pending" };
+  });
+  const result = calculateCommitments({
+    month, liquidMinor, safetyMinor: finance.settings.safetyBufferMinor,
+    budgets: finance.budgetAllocations.filter((x) => x.month === month).map((x) => ({ categoryId: x.categoryId, assignedMinor: x.assignedMinor, allocationType: x.allocationType })),
+    expenseSpendByCategory: spend, goalSpendByCategory: goalSpend,
+    obligations: finance.obligations.map((x) => ({ id: x.id, kind: x.kind, active: x.active, stoppedFromMonth: x.stoppedFromMonth, reservedMinor: x.reservedMinor, categoryId: x.categoryId, coveredByBudget: x.coveredByBudget, reserveMonth: x.reserveMonth })),
+    obligationOccurrences: occurrences,
+    obligationPayments: periodTx.filter((x) => x.obligationOccurrenceId).map((x) => ({ occurrenceId: x.obligationOccurrenceId!, amountMinor: x.amountMinor, occurredOn: x.occurredOn, status: x.status })),
+    goals: finance.goals.map((x) => ({ id: x.id, status: x.status, reservedMinor: x.reservedMinor, categoryId: x.categoryId, coveredByBudget: x.coveredByBudget })),
+    goalContributions: finance.goalEntries.filter((x) => !x.voidedAt && x.occurredOn <= asOf).map((x) => ({ goalId: x.goalId, amountMinor: x.amountMinor, occurredOn: x.occurredOn })),
+  });
+  const incomeExpected = occurrences.reduce((sum, occurrence) => sum + (finance.obligations.find((o) => o.id === occurrence.obligationId)?.kind === "income" ? occurrence.expectedMinor : 0), 0);
+  const incomeReceived = periodTx.filter((x) => x.type === "income").reduce((sum, x) => sum + x.amountMinor, 0);
+  return { liquidMinor, committedMinor: result.committedMinor, uncommittedMinor: result.uncommittedMinor, afterIncomeMinor: result.uncommittedMinor + Math.max(0, incomeExpected - incomeReceived), flowMinor: periodTx.reduce((sum, x) => sum + (x.type === "income" ? x.amountMinor : x.type === "expense" ? -(x.amountMinor + x.feeMinor) : x.type === "transfer" ? -x.feeMinor : 0), 0) };
+}
 
 export function eventOccursOn(event: CalendarEvent, date: string) {
   if (event.status === "cancelled" || date < event.startDate) return false;
@@ -53,7 +100,7 @@ export function eventOccursOn(event: CalendarEvent, date: string) {
   return false;
 }
 
-type CalendarItem = { id: string; kind: "task" | "event"; title: string; date: string; start: string; end: string; done?: boolean; areaName?: string; projectName?: string; contextColor?: string; source: Task | CalendarEvent };
+type CalendarItem = { id: string; kind: "task" | "event" | "obligation"; title: string; date: string; start: string; end: string; done?: boolean; areaName?: string; projectName?: string; contextColor?: string; amountMinor?: number; obligation?: FinanceObligation; source: Task | CalendarEvent | FinanceOccurrence };
 
 export function CalendarModule({ data, act, openTask, newTask }: { data: AppData; act: ActionFn; openTask: (task: Task) => void; newTask: (date: string) => void }) {
   const [mode, setMode] = useState<"month" | "week" | "day" | "agenda">("month");
@@ -68,7 +115,14 @@ export function CalendarModule({ data, act, openTask, newTask }: { data: AppData
   const contextFor = (areaId: string | null, projectId: string | null) => { const area = data.areas.find((x) => x.id === areaId), project = data.projects.find((x) => x.id === projectId); return { areaName: area?.name, projectName: project?.name, contextColor: area?.color }; };
   const itemsFor = (date: string): CalendarItem[] => [
     ...activeTasks.filter((t) => t.scheduledDate === date).map((t) => ({ id: t.id, kind: "task" as const, title: t.title, date, start: t.scheduledStartTime, end: t.scheduledEndTime, done: t.done, ...contextFor(t.areaId, t.projectId), source: t })),
-    ...data.events.filter((e) => eventOccursOn(e, date)).map((e) => ({ id: e.id, kind: "event" as const, title: e.title, date, start: e.startTime, end: e.endTime, ...contextFor(e.areaId, e.projectId), source: e })),
+    ...data.events.filter((e) => eventOccursOn(e, date)).map((e) => ({ id: e.id, kind: "event" as const, title: e.title, date, start: e.startTime, end: e.endTime, done: e.status === "completed" || date < localToday(), ...contextFor(e.areaId, e.projectId), source: e })),
+    ...data.finance.occurrences.flatMap((occurrence) => {
+      if (occurrence.dueDate !== date) return [];
+      const obligation = data.finance.obligations.find((item) => item.id === occurrence.obligationId);
+      if (!obligation || occurrence.status === "cancelled" || !obligationActiveForMonth(obligation, occurrence.dueDate.slice(0, 7))) return [];
+      const action = obligation.kind === "income" ? "Cobrar" : "Pagar";
+      return [{ id: occurrence.id, kind: "obligation" as const, title: `${action}: ${obligation.title}`, date, start: "", end: "", done: occurrence.status === "paid", amountMinor: occurrence.status === "paid" ? occurrence.paidMinor : Math.max(0, occurrence.expectedMinor - occurrence.paidMinor), obligation, source: occurrence }];
+    }),
   ].sort((a, b) => (a.start || "99:99").localeCompare(b.start || "99:99"));
   const selectedItems = itemsFor(selected);
   const unscheduled = activeTasks.filter((t) => !t.done && !t.scheduledDate);
@@ -99,12 +153,12 @@ export function CalendarModule({ data, act, openTask, newTask }: { data: AppData
 
   return <>
     <div className="metrics">
-      <Metric label="Programadas hoy" value={itemsFor(localToday()).length} help="Tareas y eventos" />
+      <Metric label="Programadas hoy" value={itemsFor(localToday()).length} help="Tareas, eventos y obligaciones" />
       <Metric label="Tareas sin día" value={unscheduled.length} help="Disponibles para planificar" />
       <Metric label="Eventos activos" value={data.events.filter((e) => e.status !== "cancelled").length} help="Incluye recurrencias" />
       <Metric label="Posibles solapamientos" value={conflictCount} help="En el horizonte visible" tone={conflictCount ? "warningMetric" : ""} />
     </div>
-    <div className="subnav">
+    <div className="subnav planningNav">
       {(["month", "week", "day", "agenda"] as const).map((x) => <button className={mode === x ? "active" : ""} onClick={() => setMode(x)} key={x}>{x === "month" ? "Mes" : x === "week" ? "Semana" : x === "day" ? "Día" : "Agenda"}</button>)}
       <span />
       <button className="primary" onClick={() => openNewEvent()}>＋ Evento</button>
@@ -114,7 +168,7 @@ export function CalendarModule({ data, act, openTask, newTask }: { data: AppData
         <div className="calendarHead"><button onClick={() => shiftMonth(-1)}>←</button><h2>{first.toLocaleDateString("es-DO", { month: "long", year: "numeric" })}</h2><button onClick={() => shiftMonth(1)}>→</button></div>
         <div className="calendar"><div className="calendarWeek">{["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((x) => <span key={x}>{x}</span>)}</div><div className="calendarDays">
           {Array.from({ length: offset }, (_, i) => <span className="emptyDay" key={`blank-${i}`} />)}
-          {Array.from({ length: days }, (_, i) => { const date = dateAt(i + 1); const items = itemsFor(date); return <button key={date} className={`calendarDay ${selected === date ? "selected" : ""} ${date === localToday() ? "today" : ""}`} onClick={() => setSelected(date)}><b>{i + 1}</b>{items.slice(0, 2).map((x) => <small className={x.kind} style={x.contextColor ? { borderLeft: `3px solid ${x.contextColor}` } : undefined} key={`${x.kind}-${x.id}`}>{x.start ? `${x.start} ` : ""}{x.title}</small>)}{items.length > 2 && <em>+{items.length - 2}</em>}</button>; })}
+          {Array.from({ length: days }, (_, i) => { const date = dateAt(i + 1); const pendingItems = itemsFor(date).filter((x) => !x.done); return <button key={date} className={`calendarDay ${selected === date ? "selected" : ""} ${date === localToday() ? "today" : ""}`} onClick={() => setSelected(date)}><b>{i + 1}</b>{pendingItems.length > 0 && <span className="calendarDots" aria-label={`${pendingItems.length} actividades pendientes`}>{pendingItems.map((x) => <i className={`calendarDot ${x.kind}`} title={x.title} aria-label={x.title} style={{ background: x.kind === "event" ? "var(--purple)" : x.kind === "obligation" ? (x.obligation?.kind === "income" ? "var(--green)" : "var(--red)") : x.contextColor || "var(--blue)" }} key={`${x.kind}-${x.id}`} />)}</span>}</button>; })}
         </div></div>
       </section>
       <DayPanel date={selected} items={selectedItems} tasks={unscheduled} openTask={openTask} editEvent={openExistingEvent} onEvent={() => openNewEvent(selected)} onNewTask={() => newTask(selected)} assignId={assignId} setAssignId={setAssignId} assign={async () => { if (!assignId) return; await act("updateTask", { id: assignId, scheduledDate: selected }); setAssignId(""); }} cancelEvent={(id) => act("event.cancel", { id })} />
@@ -144,8 +198,11 @@ function DayPanel({ date, items, tasks, openTask, editEvent, onEvent, onNewTask,
   </section>;
 }
 
-function CalendarRow({ item, openTask, editEvent, cancelEvent }: { item: CalendarItem; openTask: (task: Task) => void; editEvent:(event:CalendarEvent)=>void; cancelEvent: (id: string) => void }) {
-  return <div className={`calendarRow ${item.kind}`}><i style={item.contextColor ? { background: item.contextColor, boxShadow: `0 0 0 4px ${item.contextColor}22` } : undefined} /><button onClick={() => item.kind === "task" ? openTask(item.source as Task) : editEvent(item.source as CalendarEvent)}><b>{item.title}</b><small>{item.kind === "task" ? "Tarea" : "Evento"}{item.start ? ` · ${item.start}${item.end ? `–${item.end}` : ""}` : " · Todo el día"}</small>{(item.areaName || item.projectName) && <span className="calendarContexts">{item.areaName && <span className="contextBadge areaContext">Área: {item.areaName}</span>}{item.projectName && <span className="contextBadge projectContext"><Icon name="folder" size={10} />{item.projectName}</span>}</span>}</button>{item.kind === "event" && <button className="iconDanger" title="Cancelar evento" onClick={() => cancelEvent(item.id)}>×</button>}</div>;
+function DoneMark() { return <svg className="calendarDoneMark" viewBox="0 0 20 20" aria-label="Completado" role="img"><path d="m4 10 4 4 8-9" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>; }
+function CalendarRow({ item, openTask, editEvent, cancelEvent }: { item: CalendarItem; openTask: (task: Task) => void; editEvent: (event: CalendarEvent) => void; cancelEvent: (id: string) => void }) {
+  if (item.kind === "obligation") return <div className={`calendarRow obligation ${item.done ? "isDone" : ""}`}><span className="calendarStatusMark"><i />{item.done && <DoneMark />}</span><div className="calendarRowText"><b>{item.title}</b><small>{item.done ? "Obligación completada" : item.obligation?.kind === "income" ? "Ingreso pendiente de cobro" : "Pago pendiente"} · Vence {dateLabel(item.date)}</small></div><strong>{money(item.amountMinor)}</strong></div>;
+  const task = item.kind === "task";
+  return <div className={`calendarRow ${item.kind} ${item.done ? "isDone" : ""}`}><span className="calendarStatusMark"><i style={item.contextColor ? { background: item.contextColor, boxShadow: `0 0 0 4px ${item.contextColor}22` } : undefined} />{item.done && <DoneMark />}</span><button onClick={() => task ? openTask(item.source as Task) : editEvent(item.source as CalendarEvent)}><b>{item.title}</b><small>{item.done ? "Completado · " : ""}{task ? "Tarea" : "Evento"}{item.start ? ` · ${item.start}${item.end ? `–${item.end}` : ""}` : " · Todo el día"}</small>{(item.areaName || item.projectName) && <span className="calendarContexts">{item.areaName && <span className="contextBadge areaContext">Área: {item.areaName}</span>}{item.projectName && <span className="contextBadge projectContext"><Icon name="folder" size={10} />{item.projectName}</span>}</span>}</button>{item.kind === "event" && <button className="iconDanger" title="Cancelar evento" onClick={() => cancelEvent(item.id)}>×</button>}</div>;
 }
 
 export function ProjectsModule({ data, act, openTask }: { data: AppData; act: ActionFn; openTask: (task: Task) => void }) {
@@ -201,6 +258,18 @@ export function FinanceModule({ data, act, openTask }: { data: AppData; act: Act
   const availableAfterIncome = f.summary.uncommittedMinor + remainingIncomeThisMonth;
   const expensesThisMonth = f.transactions.filter((x) => x.status === "confirmed" && x.occurredOn <= localToday() && x.occurredOn.startsWith(monthKey())).reduce((s, x) => s + (x.type === "expense" ? x.amountMinor + x.feeMinor : x.type === "transfer" ? x.feeMinor : 0), 0);
   const incomeThisMonth = f.transactions.filter((x) => x.type === "income" && x.status === "confirmed" && x.occurredOn <= localToday() && x.occurredOn.startsWith(monthKey())).reduce((s, x) => s + x.amountMinor, 0);
+  const priorDate = monthEarlierDate(localToday());
+  const priorSnapshot = financeAtDate(f, priorDate);
+  const financialRecordDates = [
+    ...f.accounts.filter((x) => !x.archived && x.type !== "credit").map((x) => x.createdAt.slice(0, 10)),
+    ...f.transactions.filter((x) => x.status === "confirmed").map((x) => x.createdAt.slice(0, 10)),
+  ].filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
+  // Treat a comparison as available only if the ledger proves that recording had begun by the reference date.
+  const hasPriorLedgerActivity = f.transactions.some((x) => x.status === "confirmed" && x.occurredOn <= priorDate);
+  const hasPriorFinancialHistory = f.accounts.some((x) => !x.archived && x.type !== "credit")
+    && f.accounts.filter((x) => !x.archived && x.type !== "credit").every((x) => x.createdAt.slice(0, 10) <= priorDate && x.openingBalanceDate <= priorDate)
+    && !!financialRecordDates[0] && financialRecordDates[0] <= priorDate && hasPriorLedgerActivity;
+  const currentFlow = incomeThisMonth - expensesThisMonth;
   const exportCsv = () => {
     const quote = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
     const rows = [["Fecha", "Tipo", "Descripción", "Cuenta", "Destino", "Categoría", "Tarea", "Proyecto", "Importe", "Cargo", "Estado"], ...f.transactions.map((x) => [x.occurredOn, names[x.type], x.description, account(x.accountId)?.name || "", account(x.destinationAccountId)?.name || "", category(x.categoryId)?.name || "", task(x.taskId)?.title || "", project(x.projectId)?.name || "", (x.amountMinor / 100).toFixed(2), (x.feeMinor / 100).toFixed(2), x.status])];
@@ -208,7 +277,7 @@ export function FinanceModule({ data, act, openTask }: { data: AppData; act: Act
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `vida-en-orden-movimientos-${localToday()}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
   return <>
-    <div className="metrics financeMetrics"><Metric label="Saldo líquido actual" value={money(f.summary.liquidMinor)} help="Efectivo y cuentas; el crédito no se suma" /><Metric label="Comprometido" value={money(f.summary.committedMinor)} help="Sin duplicar presupuesto y obligaciones" /><Metric label="Disponible sin comprometer" value={money(f.summary.uncommittedMinor)} help="Saldo realmente libre" detail={<><span>Después de ingresos</span> {money(availableAfterIncome)}</>} tone={f.summary.uncommittedMinor < 0 ? "dangerMetric" : "successMetric"} /><Metric label="Flujo realizado del mes" value={money(incomeThisMonth - expensesThisMonth)} help={`${money(incomeThisMonth)} ingresado · ${money(expensesThisMonth)} gastado`} /></div>
+    <div className="metrics financeMetrics"><Metric label="Saldo líquido actual" value={money(f.summary.liquidMinor)} comparison={<PercentChange current={f.summary.liquidMinor} previous={priorSnapshot.liquidMinor} available={hasPriorFinancialHistory} />} help="Efectivo y cuentas; el crédito no se suma" /><Metric label="Comprometido" value={money(f.summary.committedMinor)} comparison={<PercentChange current={f.summary.committedMinor} previous={priorSnapshot.committedMinor} available={hasPriorFinancialHistory} invert title="En este indicador, una reducción del comprometido se considera favorable" />} help="Sin duplicar presupuesto y obligaciones" /><Metric label="Disponible sin comprometer" value={money(f.summary.uncommittedMinor)} comparison={<PercentChange current={f.summary.uncommittedMinor} previous={priorSnapshot.uncommittedMinor} available={hasPriorFinancialHistory} />} help="Saldo realmente libre" detail={<><span>Después de ingresos</span><div className="metricDetailAmount"><b>{money(availableAfterIncome)}</b><PercentChange current={availableAfterIncome} previous={priorSnapshot.afterIncomeMinor} available={hasPriorFinancialHistory} /></div></>} tone={f.summary.uncommittedMinor < 0 ? "dangerMetric" : "successMetric"} /><Metric label="Flujo realizado del mes" value={money(currentFlow)} comparison={<PercentChange current={currentFlow} previous={priorSnapshot.flowMinor} available={hasPriorFinancialHistory} />} help={`${money(incomeThisMonth)} ingresado · ${money(expensesThisMonth)} gastado`} /></div>
     <div className="financeRule"><span>Regla de integridad</span><b>El estimado vive en la tarea; el gasto real vive aquí.</b><p>Al vincular una transacción a una tarea o proyecto, el costo se refleja automáticamente en ambos lugares sin contarlo dos veces.</p></div>
     <div className="subnav financeTabs">{(["overview", "accounts", "transactions", "budget", "obligations", "goals", "reports"] as FinanceTab[]).map((x) => <button className={tab === x ? "active" : ""} onClick={() => setTab(x)} key={x}>{({ overview: "Resumen", accounts: "Cuentas", transactions: "Movimientos", budget: "Presupuesto", obligations: "Obligaciones", goals: "Metas", reports: "Reportes" } as Record<string, string>)[x]}</button>)}</div>
     {tab === "overview" && <FinanceOverview data={data} setTab={setTab} openTask={openTask} />}
@@ -221,7 +290,7 @@ export function FinanceModule({ data, act, openTask }: { data: AppData; act: Act
     {accountModal !== false && <AccountForm account={accountModal || undefined} act={act} close={() => setAccountModal(false)} />}
     {transactionModal && <TransferTransactionForm data={data} act={act} close={closeTransactionModal} initialCategoryId={transactionPreset?.categoryId || ""} initialDescription={transactionPreset?.description || ""} expenseOnly={transactionPreset?.expenseOnly || false} />}
     {transactionEdit && <TransactionAmountForm data={data} transaction={transactionEdit} accounts={accounts} act={act} showDetails={transactionDetailMode} close={() => { setTransactionEdit(null); setTransactionDetailMode(false); }} />}
-    {budgetAssignmentModal && <BudgetAssignmentModal data={data} act={act} month={budgetMonth} close={() => setBudgetAssignmentModal(false)} />}
+    {budgetAssignmentModal && <BudgetAssignmentModal data={data} act={act} month={budgetMonth} setMonth={setBudgetMonth} close={() => setBudgetAssignmentModal(false)} />}
     {categoryModal === "manager" && <CategoryManager categories={f.categories} data={data} act={act} close={() => setCategoryModal(false)} newCategory={() => setCategoryModal("new")} editCategory={(value) => setCategoryModal(value)} />}
     {categoryModal === "new" && <CategoryForm act={act} close={() => setCategoryModal(false)} />}
     {categoryModal && typeof categoryModal === "object" && <CategoryForm category={categoryModal} act={act} close={() => setCategoryModal("manager")} />}
@@ -372,8 +441,73 @@ function CategoryForm({ category, act, close }: { category?: FinanceCategory; ac
 }
 
 function Obligations({ data, act, onNew, onEdit }: { data: AppData; act: ActionFn; onNew: () => void; onEdit: (value: FinanceObligation) => void }) {
-  const f = data.finance;
-  return <section className="panel"><div className="panelHead"><div><h2>Obligaciones y recurrencias</h2><p className="soft">Los gastos recurrentes crean provisión presupuestaria y los ingresos recurrentes aparecen como ingresos previstos del mes.</p></div><button className="primary" onClick={onNew}>＋ Obligación</button></div>{f.occurrences.length ? f.occurrences.map((x) => { const o = f.obligations.find((z) => z.id === x.obligationId), c = f.categories.find((z) => z.id === o?.categoryId), frequency = o?.frequency === "once" ? "única" : o?.frequency === "weekly" ? "semanal" : o?.frequency === "yearly" ? "anual" : "mensual"; return <div className="obligationRow" key={x.id}><div className={`obligationIcon ${o?.kind}`}>{o?.kind === "income" ? "↗" : "↘"}</div><span><b>{o?.title || "Obligación"}</b><small>{dateLabel(x.dueDate)} · {frequency}{c ? ` · ${c.name}` : ""}</small>{o?.kind === "expense" && <small>Incluida automáticamente en el presupuesto de {new Date(`${x.dueDate.slice(0, 7)}-01T12:00:00`).toLocaleDateString("es-DO", { month: "long", year: "numeric" })}</small>}{o?.kind === "income" && <small>Incluida automáticamente como ingreso previsto del mes</small>}</span><strong>{money(x.expectedMinor - x.paidMinor)}<small>{x.status === "paid" ? "Pagada" : x.status === "partial" ? "Parcial" : "Pendiente"}</small></strong><button onClick={() => o && onEdit(o)}>Editar</button>{x.status !== "paid" && <PayOccurrence data={data} occurrence={x} obligation={o} accounts={f.accounts.filter((a) => !a.archived)} act={act} />}</div>; }) : <Empty>No hay obligaciones ni ingresos esperados.</Empty>}</section>;
+  const [kindFilter, setKindFilter] = useState<"all" | "income" | "expense">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "month" | "range">("all");
+  const [selectedMonth, setSelectedMonth] = useState(localToday().slice(0, 7));
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [showSettled, setShowSettled] = useState(false);
+  const [stopTarget, setStopTarget] = useState<FinanceObligation | null>(null);
+  const visibleOccurrences = data.finance.occurrences.filter((occurrence) => {
+    const obligation = data.finance.obligations.find((item) => item.id === occurrence.obligationId);
+    if (!obligation || (kindFilter !== "all" && obligation.kind !== kindFilter)) return false;
+    if (!showSettled && (occurrence.status === "paid" || occurrence.status === "cancelled")) return false;
+    if (dateFilter === "month" && !occurrence.dueDate.startsWith(selectedMonth)) return false;
+    if (dateFilter === "range" && ((fromDate && occurrence.dueDate < fromDate) || (toDate && occurrence.dueDate > toDate))) return false;
+    return true;
+  }).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
+  const currentMonth = localToday().slice(0, 7);
+  return <section className="panel"><div className="panelHead"><div><h2>Obligaciones y recurrencias</h2><p className="soft">Los gastos recurrentes crean provisión presupuestaria y los ingresos recurrentes aparecen como ingresos previstos del mes.</p></div><button className="primary" onClick={onNew}>＋ Obligación</button></div>
+    <div className="obligationFilters"><div className="obligationTabs" role="tablist" aria-label="Filtrar obligaciones por tipo">{([["all", "Todos"], ["income", "Ingresos"], ["expense", "Pagos"]] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={kindFilter === value} className={kindFilter === value ? "active" : ""} onClick={() => setKindFilter(value)}>{label}</button>)}</div>
+      <div className="obligationFilterControls"><label>Vencimiento<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value as typeof dateFilter)}><option value="all">Cualquier fecha</option><option value="month">Un mes</option><option value="range">Rango de fechas</option></select></label>{dateFilter === "month" && <label>Mes<input type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /></label>}{dateFilter === "range" && <><label>Desde<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label><label>Hasta<input type="date" min={fromDate || undefined} value={toDate} onChange={(event) => setToDate(event.target.value)} /></label></>}<label className="settledToggle"><input type="checkbox" checked={showSettled} onChange={(event) => setShowSettled(event.target.checked)} />Mostrar saldados y detenidos</label></div>
+    </div>
+    {visibleOccurrences.length ? visibleOccurrences.map((x) => {
+      const obligation = data.finance.obligations.find((item) => item.id === x.obligationId);
+      const category = data.finance.categories.find((item) => item.id === obligation?.categoryId);
+      const frequency = obligation?.frequency === "once" ? "única" : obligation?.frequency === "weekly" ? "semanal" : obligation?.frequency === "yearly" ? "anual" : "mensual";
+      const cancelled = x.status === "cancelled";
+      const status = x.status === "paid" ? "Saldada" : cancelled ? `Detenida desde ${x.dueDate.slice(0, 7)}` : x.status === "partial" ? "Parcial" : "Pendiente";
+      const canStop = !!obligation?.active && !obligation.stoppedFromMonth && x.status !== "paid" && !cancelled;
+      return <div className="obligationRow" key={x.id}>
+        <div className={`obligationIcon ${obligation?.kind}`}>{obligation?.kind === "income" ? "↗" : "↘"}</div>
+        <span><b>{obligation?.title || "Obligación"}</b><small>{dateLabel(x.dueDate)} · {frequency}{category ? ` · ${category.name}` : ""}</small>
+          {obligation?.stoppedFromMonth && <small>Detención programada desde {obligation.stoppedFromMonth}</small>}
+          {obligation?.kind === "expense" && <small>Incluida automáticamente en el presupuesto de {new Date(`${x.dueDate.slice(0, 7)}-01T12:00:00`).toLocaleDateString("es-DO", { month: "long", year: "numeric" })}</small>}
+          {obligation?.kind === "expense" && <small>{obligation.expensePaymentMode === "variable" ? "Gasto variable" : "Gasto fijo"}</small>}
+          {obligation?.kind === "income" && <small>{obligation.incomePaymentMode === "variable" ? "Ingreso variable" : "Ingreso fijo"} · Incluida como ingreso previsto del mes</small>}
+        </span>
+        <strong>{money(x.status === "paid" || cancelled ? 0 : x.expectedMinor - x.paidMinor)}<small>{status}</small></strong>
+        <div className="obligationActions">
+          {!cancelled && <button onClick={() => obligation && onEdit(obligation)}>Editar</button>}
+          {x.status !== "paid" && !cancelled && <PayOccurrence data={data} occurrence={x} obligation={obligation} accounts={data.finance.accounts.filter((account) => !account.archived)} act={act} />}
+          {canStop && <button className="textDanger" onClick={() => setStopTarget(obligation!)}>Detener</button>}
+        </div>
+      </div>;
+    }) : <Empty>No hay obligaciones que coincidan con estos filtros.</Empty>}
+    {stopTarget && <StopObligationModal obligation={stopTarget} currentMonth={currentMonth} act={act} close={() => setStopTarget(null)} />}
+  </section>;
+}
+
+function StopObligationModal({ obligation, currentMonth, act, close }: { obligation: FinanceObligation; currentMonth: string; act: ActionFn; close: () => void }) {
+  const [effectiveMonth, setEffectiveMonth] = useState(currentMonth);
+  const next = new Date(`${currentMonth}-01T12:00:00`);
+  next.setMonth(next.getMonth() + 1);
+  const nextMonth = `${next.getFullYear()}-${pad(next.getMonth() + 1)}`;
+  const labelMonth = (value: string) => new Date(`${value}-01T12:00:00`).toLocaleDateString("es-DO", { month: "long", year: "numeric" });
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await act("finance.obligation.stop", { id: obligation.id, effectiveMonth });
+    close();
+  };
+  return <Modal title={`Detener · ${obligation.title}`} onClose={close}>
+    <form className="form" onSubmit={submit}>
+      <p className="soft">La obligación y sus movimientos anteriores se conservarán. Elige desde cuándo debe dejar de generar compromisos.</p>
+      <label className="checkLabel"><input type="radio" name="stop-effective" checked={effectiveMonth === currentMonth} onChange={() => setEffectiveMonth(currentMonth)} />Desde {labelMonth(currentMonth)}<small>Se cancela el saldo pendiente de sus vencimientos de este mes y deja de contarse desde ahora.</small></label>
+      <label className="checkLabel"><input type="radio" name="stop-effective" checked={effectiveMonth === nextMonth} onChange={() => setEffectiveMonth(nextMonth)} />Desde {labelMonth(nextMonth)}<small>Se conserva el vencimiento de este mes; no se generarán compromisos desde el próximo mes.</small></label>
+      <div className="infoBox"><b>Historial preservado</b><span>Los cobros o pagos ya registrados no se borran ni se anulan.</span></div>
+      <div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary">Confirmar detención</button></div>
+    </form>
+  </Modal>;
 }
 
 function PayOccurrence({ data, occurrence, obligation, accounts, act }: { data: AppData; occurrence: FinanceOccurrence; obligation?: FinanceObligation; accounts: FinanceAccount[]; act: ActionFn }) {
@@ -385,38 +519,58 @@ function PayOccurrence({ data, occurrence, obligation, accounts, act }: { data: 
 function ObligationPaymentModal({ data, occurrence, obligation, accounts, act, close }: { data: AppData; occurrence: FinanceOccurrence; obligation: FinanceObligation; accounts: FinanceAccount[]; act: ActionFn; close: () => void }) {
   const remainingMinor = Math.max(0, occurrence.expectedMinor - occurrence.paidMinor);
   const expense = obligation.kind === "expense";
+  const variableIncome = !expense && obligation.incomePaymentMode === "variable";
+  const variableExpense = expense && obligation.expensePaymentMode === "variable";
+  const variableMode = variableIncome || variableExpense;
   const categoryName = data.finance.categories.find((item) => item.id === obligation.categoryId)?.name || "Sin categoría";
   const [amount, setAmount] = useState(String(remainingMinor / 100));
+  const [keepShortfall, setKeepShortfall] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const retainShortfallOption = variableMode && minor(amount) + occurrence.paidMinor < occurrence.expectedMinor;
   const [accountId, setAccountId] = useState(obligation.accountId || accounts[0]?.id || "");
   const [occurredOn, setOccurredOn] = useState(localToday());
   const [description, setDescription] = useState(obligation.concept || obligation.title);
   const [paymentMethod, setPaymentMethod] = useState("standard");
   const [counterpartyBank, setCounterpartyBank] = useState("");
-  const [transferMode, setTransferMode] = useState("same_bank");
+  const [transferMode, setTransferMode] = useState("ach");
   const [taskId, setTaskId] = useState("");
   const [projectId, setProjectId] = useState("");
   const source = accounts.find((account) => account.id === accountId);
   const targetBank = expense && paymentMethod === "transfer" ? counterpartyBank : "";
   const sameBank = !!source?.bankName && !!targetBank && normalizeBankName(source.bankName) === normalizeBankName(targetBank);
-  const fee = expense && paymentMethod === "transfer" && source && targetBank ? transferFeeFor(sameBank ? "same_bank" : transferMode, source.bankName, targetBank, minor(amount), data.finance.settings) : 0;
+  const effectiveTransferMode = sameBank ? "same_bank" : transferMode === "lbtr" ? "lbtr" : "ach";
+  const fee = expense && paymentMethod === "transfer" && source && targetBank ? transferFeeFor(effectiveTransferMode, source.bankName, targetBank, minor(amount), data.finance.settings) : 0;
   const bankNames = [...new Set([...accounts.map((account) => account.bankName), ...Object.keys(data.finance.settings.transferBankFees || {})].filter(Boolean))].sort();
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    await act("finance.obligation.pay", { occurrenceId: occurrence.id, accountId, amountMinor: minor(amount), occurredOn, description, paymentMethod: expense ? paymentMethod : "standard", counterpartyBank: expense ? counterpartyBank : "", transferMode: expense && paymentMethod === "transfer" ? (sameBank ? "same_bank" : transferMode) : null, taskId: expense ? taskId : "", projectId: expense ? projectId : "" });
-    close();
+    setSubmitError("");
+    try {
+      await act("finance.obligation.pay", { occurrenceId: occurrence.id, accountId, amountMinor: minor(amount), occurredOn, description, paymentMethod: expense ? paymentMethod : "standard", counterpartyBank: expense ? counterpartyBank : "", transferMode: expense && paymentMethod === "transfer" ? effectiveTransferMode : null, taskId: expense ? taskId : "", projectId: expense ? projectId : "", keepShortfall }, { errorDisplay: "inline" });
+      close();
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "No se pudo registrar el pago");
+    }
   };
-  return <Modal title={expense ? "Registrar pago" : "Registrar cobro"} onClose={close} wide><form className="form" onSubmit={submit}><div className="infoBox"><b>{obligation.title}</b><span>{expense ? "Gasto" : "Ingreso"} · Vencimiento {dateLabel(occurrence.dueDate)} · Pendiente {money(remainingMinor)}</span><small>{expense ? `Categoría: ${categoryName}. La obligación seguirá vinculada al movimiento.` : "El cobro quedará vinculado a esta ocurrencia y actualizará su estado."}</small></div><div className="formgrid"><label>Cuenta de origen*<select required value={accountId} onChange={(event) => setAccountId(event.target.value)}>{accounts.map((account) => <option value={account.id} key={account.id}>{account.name}{account.bankName ? ` · ${account.bankName}` : ""} · {money(account.balanceMinor)}</option>)}</select></label><label>Importe RD$*<input required type="number" min="0.01" max={remainingMinor / 100} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label></div><label>Fecha del {expense ? "pago" : "cobro"}*<input required type="date" max={localToday()} value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} /></label>{expense && <><div className="formgrid"><label>Método de pago<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="standard">Efectivo, tarjeta u otro</option><option value="transfer">Transferencia bancaria</option></select></label>{paymentMethod === "transfer" && <label>Banco destino*<input required list="obligation-payment-bank-list" value={counterpartyBank} onChange={(event) => setCounterpartyBank(event.target.value)} placeholder="Banco del destinatario" /><datalist id="obligation-payment-bank-list">{bankNames.map((bank) => <option value={bank} key={bank} />)}</datalist></label>}</div>{paymentMethod === "transfer" && <div className="formgrid"><label>Modalidad<select value={sameBank ? "same_bank" : transferMode} disabled={sameBank} onChange={(event) => setTransferMode(event.target.value)}>{sameBank ? <option value="same_bank">Mismo banco</option> : <><option value="ach">ACH (normal)</option><option value="lbtr">LBTR / inmediata</option></>}</select></label><div className="transferPreview"><span>Comisión automática</span><b>{money(fee)}</b><small>{sameBank ? "Tarifa configurada para cuentas del mismo banco." : "Tarifa según el banco destino y la modalidad."}</small></div></div>}{paymentMethod === "transfer" && fee > 0 && <div className="infoBox"><b>Total que saldrá de la cuenta: {money(minor(amount) + fee)}</b><span>La comisión se registrará como gasto bancario separado.</span></div>}</>}<ConceptInput concepts={data.finance.concepts} name="obligationPaymentDescription" value={description} onChange={(event) => setDescription(event.target.value)} required placeholder={expense ? "¿En qué se gastó?" : "Descripción del ingreso"} />{expense && <div className="formgrid"><label>Vincular a tarea<select value={taskId} onChange={(event) => setTaskId(event.target.value)}><option value="">Sin tarea</option>{data.tasks.filter((item) => !item.archived).map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select></label><label>Vincular a proyecto<select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">Sin proyecto</option>{data.projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary">{expense ? "Registrar pago" : "Registrar cobro"}</button></div></form></Modal>;
+  return <Modal title={expense ? "Registrar pago" : "Registrar cobro"} onClose={close} wide><form className="form" onSubmit={submit}><div className="infoBox"><b>{obligation.title}</b><span>{expense ? "Gasto" : "Ingreso"} · Vencimiento {dateLabel(occurrence.dueDate)} · Pendiente {money(remainingMinor)}</span><small>{expense ? variableExpense ? `Categoría: ${categoryName}. Gasto variable: si pagas menos que el estimado, puedes decidir si conservas el faltante.` : `Categoría: ${categoryName}. Gasto fijo: si pagas menos, la diferencia queda pendiente; si pagas más, se registra el importe real.` : variableIncome ? "Ingreso variable: por defecto, este cobro completa la ocurrencia aunque sea menor que el estimado." : "Ingreso fijo: si cobras menos que el estimado, la diferencia seguirá pendiente."}</small></div><div className="formgrid"><label>Cuenta de origen*<select required value={accountId} onChange={(event) => setAccountId(event.target.value)}>{accounts.map((account) => <option value={account.id} key={account.id}>{account.name}{account.bankName ? ` · ${account.bankName}` : ""} · {money(account.balanceMinor)}</option>)}</select></label><label>Importe RD$*<input required type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label></div>{retainShortfallOption && <label className="checkLabel"><input type="checkbox" checked={keepShortfall} onChange={(event) => setKeepShortfall(event.target.checked)} />Mantener la diferencia como pendiente para este vencimiento</label>}<label>Fecha del {expense ? "pago" : "cobro"}*<input required type="date" max={localToday()} value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} /></label>{expense && <><div className="formgrid"><label>Método de pago<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="standard">Efectivo, tarjeta u otro</option><option value="transfer">Transferencia bancaria</option></select></label>{paymentMethod === "transfer" && <label>Banco destino*<input required list="obligation-payment-bank-list" value={counterpartyBank} onChange={(event) => setCounterpartyBank(event.target.value)} placeholder="Banco del destinatario" /><datalist id="obligation-payment-bank-list">{bankNames.map((bank) => <option value={bank} key={bank} />)}</datalist></label>}</div>{paymentMethod === "transfer" && <div className="formgrid"><label>Modalidad<select value={effectiveTransferMode} disabled={sameBank} onChange={(event) => setTransferMode(event.target.value)}>{sameBank ? <option value="same_bank">Mismo banco</option> : <><option value="ach">ACH (normal)</option><option value="lbtr">LBTR / inmediata</option></>}</select></label><div className="transferPreview"><span>Comisión automática</span><b>{money(fee)}</b><small>{sameBank ? "Tarifa configurada para cuentas del mismo banco." : "Tarifa según el banco destino y la modalidad."}</small></div></div>}{paymentMethod === "transfer" && fee > 0 && <div className="infoBox"><b>Total que saldrá de la cuenta: {money(minor(amount) + fee)}</b><span>La comisión se registrará como gasto bancario separado.</span></div>}</>}<ConceptInput concepts={data.finance.concepts} name="obligationPaymentDescription" value={description} onChange={(event) => setDescription(event.target.value)} required placeholder={expense ? "¿En qué se gastó?" : "Descripción del ingreso"} />{expense && <div className="formgrid"><label>Vincular a tarea<select value={taskId} onChange={(event) => setTaskId(event.target.value)}><option value="">Sin tarea</option>{data.tasks.filter((item) => !item.archived).map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select></label><label>Vincular a proyecto<select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">Sin proyecto</option>{data.projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>}{submitError && <div className="transferFormError" role="alert" aria-live="polite"><b>No se pudo registrar el pago</b><span>{submitError}</span></div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary">{expense ? "Registrar pago" : "Registrar cobro"}</button></div></form></Modal>;
 }
 
 function ObligationForm({ data, obligation, act, close }: { data: AppData; obligation?: FinanceObligation; act: ActionFn; close: () => void }) {
   const accounts = data.finance.accounts.filter((x) => !x.archived);
   const expenseCategories = data.finance.categories.filter((x) => x.kind === "expense");
-  const initialCategory = obligation?.categoryId || (obligation?.kind === "income" ? "" : expenseCategories[0]?.id || "");
-  const [f, setF] = useState({ title: obligation?.title || "", concept: obligation?.concept || "", kind: obligation?.kind || "expense", amount: obligation ? String(obligation.expectedAmountMinor / 100) : "", reserved: obligation ? String(obligation.reservedMinor / 100) : "", accountId: obligation?.accountId || "", categoryId: initialCategory, frequency: obligation?.frequency || "monthly", nextDueDate: obligation?.nextDueDate || localToday() });
-  const editing = !!obligation;
+  type ObligationFormValues = { title: string; concept: string; kind: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; amount: string; reserved: string; accountId: string; categoryId: string; frequency: string; nextDueDate: string };
+  const blank = (): ObligationFormValues => ({ title: "", concept: "", kind: "expense", incomePaymentMode: "fixed", expensePaymentMode: "fixed", amount: "", reserved: "", accountId: "", categoryId: expenseCategories[0]?.id || "", frequency: "monthly", nextDueDate: localToday() });
+  const fromObligation = (value: FinanceObligation): ObligationFormValues => ({ title: value.title, concept: value.concept, kind: value.kind, incomePaymentMode: value.incomePaymentMode, expensePaymentMode: value.expensePaymentMode, amount: String(value.expectedAmountMinor / 100), reserved: String(value.reservedMinor / 100), accountId: value.accountId || "", categoryId: value.categoryId || "", frequency: value.frequency, nextDueDate: value.nextDueDate });
+  const [f, setF] = useState<ObligationFormValues>(() => obligation ? fromObligation(obligation) : blank());
+  const [targetObligation, setTargetObligation] = useState<FinanceObligation | undefined>(obligation);
+  const [mode, setMode] = useState<"choose" | "create" | "reactivate" | "edit">(obligation ? "edit" : "choose");
+  const stopped = data.finance.obligations.filter((item) => !item.active && !!item.stoppedFromMonth).sort((a, b) => b.stoppedFromMonth!.localeCompare(a.stoppedFromMonth!));
   const cats = data.finance.categories.filter((x) => x.kind === f.kind);
-  const submit = async (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); await act(editing ? "finance.obligation.update" : "finance.obligation.create", { id: obligation?.id, ...f, expectedAmountMinor: minor(f.amount), reservedMinor: f.kind === "expense" ? minor(f.reserved) : 0 }); close(); };
-  return <Modal title={editing ? "Editar obligación" : "Nueva obligación"} onClose={close}><form className="form" onSubmit={submit}><label>Nombre*<input required autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label><ConceptInput concepts={data.finance.concepts} name="concept" value={f.concept} onChange={(e) => setF({ ...f, concept: e.target.value })} placeholder="Ej. Electricidad, salario, alquiler…" /><div className="formgrid"><label>Tipo<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value, reserved: "", categoryId: e.target.value === "expense" ? expenseCategories[0]?.id || "" : "" })}><option value="expense">Pago u obligación</option><option value="income">Ingreso esperado</option></select></label><label>Frecuencia<select value={f.frequency} onChange={(e) => setF({ ...f, frequency: e.target.value })}><option value="once">Una sola vez</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option><option value="yearly">Anual</option></select></label></div><div className="formgrid"><label>Importe esperado RD$<input required type="number" min="0.01" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>{f.kind === "expense" && <label>Ya reservado RD$<input type="number" min="0" step="0.01" max={f.amount || undefined} value={f.reserved} onChange={(e) => setF({ ...f, reserved: e.target.value })} /></label>}</div><label>Vencimiento<input required type="date" value={f.nextDueDate} onChange={(e) => setF({ ...f, nextDueDate: e.target.value })} /></label><div className="formgrid"><label>Cuenta habitual<select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}><option value="">Elegir al pagar</option>{accounts.map((x) => <option value={x.id} key={x.id}>{x.name}</option>)}</select></label><label>Categoría{f.kind === "expense" ? "*" : ""}<select required={f.kind === "expense"} value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}><option value="">{f.kind === "expense" ? "Selecciona…" : "Sin categoría"}</option>{cats.map((x) => <option value={x.id} key={x.id}>{x.name}</option>)}</select></label></div>{f.kind === "expense" ? <div className="infoBox"><b>Provisión automática</b><span>Esta obligación aparecerá en el presupuesto del mes de su vencimiento. No tendrás que crear una asignación duplicada.</span></div> : <div className="infoBox"><b>Ingreso previsto automático</b><span>Si la frecuencia es mensual, semanal o anual, cada ocurrencia aparecerá automáticamente en el presupuesto como ingreso esperado del mes.</span></div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary">{editing ? "Guardar cambios" : "Crear obligación"}</button></div></form></Modal>;
+  const editing = mode === "edit";
+  const submit = async (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const payload = { id: targetObligation?.id, ...f, expectedAmountMinor: minor(f.amount), reservedMinor: f.kind === "expense" ? minor(f.reserved) : 0 }; await act(mode === "reactivate" ? "finance.obligation.reactivate" : editing ? "finance.obligation.update" : "finance.obligation.create", payload); close(); };
+  const choose = (value?: FinanceObligation) => { setTargetObligation(value); setF(value ? fromObligation(value) : blank()); setMode(value ? "reactivate" : "create"); };
+  return <Modal title={mode === "choose" ? "Nueva obligación" : mode === "reactivate" ? "Reactivar y revisar obligación" : editing ? "Editar obligación" : "Nueva obligación"} onClose={close} wide>
+    {mode === "choose" ? <div className="form"><p className="soft">Puedes reactivar una obligación detenida; sus pagos y vencimientos anteriores se conservarán. Revisa y confirma los datos antes de reactivarla.</p>{stopped.length ? <div className="stoppedObligations">{stopped.map((item) => <article key={item.id}><div><b>{item.title}</b><small>{item.kind === "income" ? "Ingreso" : "Gasto"} · detenida desde {item.stoppedFromMonth} · {item.frequency === "once" ? "única" : item.frequency === "weekly" ? "semanal" : item.frequency === "yearly" ? "anual" : "mensual"}</small></div><button onClick={() => choose(item)}>Reactivar y revisar</button></article>)}</div> : <p className="soft">No hay obligaciones detenidas para reactivar.</p>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" onClick={() => choose()}>＋ Crear una obligación nueva</button></div></div> : <form className="form" onSubmit={submit}>{mode === "reactivate" && <div className="infoBox"><b>Revisión antes de reactivar</b><span>Confirma el importe, frecuencia, vencimiento, cuenta, categoría y modalidad. El historial anterior permanece intacto.</span></div>}<label>Nombre*<input required autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label><ConceptInput concepts={data.finance.concepts} name="concept" value={f.concept} onChange={(e) => setF({ ...f, concept: e.target.value })} placeholder="Ej. Electricidad, salario, alquiler…" /><div className="formgrid"><label>Tipo<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value, reserved: "", categoryId: e.target.value === "expense" ? expenseCategories[0]?.id || "" : "" })}><option value="expense">Pago u obligación</option><option value="income">Ingreso esperado</option></select></label><label>Frecuencia<select value={f.frequency} onChange={(e) => setF({ ...f, frequency: e.target.value })}><option value="once">Una sola vez</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option><option value="yearly">Anual</option></select></label></div>{f.kind === "income" && <label>Tipo de cobro<select value={f.incomePaymentMode} onChange={(e) => setF({ ...f, incomePaymentMode: e.target.value as "fixed" | "variable" })}><option value="fixed">Fijo · conserva faltantes</option><option value="variable">Variable · cada cobro completa el vencimiento</option></select></label>}{f.kind === "expense" && <label>Tipo de gasto<select value={f.expensePaymentMode} onChange={(e) => setF({ ...f, expensePaymentMode: e.target.value as "fixed" | "variable" })}><option value="fixed">Fijo · conserva faltantes</option><option value="variable">Variable · pregunta por el faltante</option></select></label>}<div className="formgrid"><label>Importe esperado RD$<input required type="number" min="0.01" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>{f.kind === "expense" && <label>Ya reservado RD$<input type="number" min="0" step="0.01" max={f.amount || undefined} value={f.reserved} onChange={(e) => setF({ ...f, reserved: e.target.value })} /></label>}</div><label>Vencimiento<input required type="date" value={f.nextDueDate} onChange={(e) => setF({ ...f, nextDueDate: e.target.value })} /></label><div className="formgrid"><label>Cuenta habitual<select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}><option value="">Elegir al pagar</option>{accounts.map((x) => <option value={x.id} key={x.id}>{x.name}</option>)}</select></label><label>Categoría{f.kind === "expense" ? "*" : ""}<select required={f.kind === "expense"} value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}><option value="">{f.kind === "expense" ? "Selecciona…" : "Sin categoría"}</option>{cats.map((x) => <option value={x.id} key={x.id}>{x.name}</option>)}</select></label></div>{f.kind === "expense" ? <div className="infoBox"><b>Provisión automática</b><span>Esta obligación aparecerá en el presupuesto del mes de su vencimiento. No tendrás que crear una asignación duplicada.</span><small>{f.expensePaymentMode === "fixed" ? "Fijo: si el pago es menor, el faltante queda pendiente. Si es mayor, se registra el importe real y el excedente no pasa al próximo vencimiento." : "Variable: si el pago es menor, podrás elegir si conservar el faltante. Si es mayor, se registra el importe real y el excedente no pasa al próximo vencimiento."}</small></div> : <div className="infoBox"><b>Ingreso previsto automático</b><span>Fijo: las diferencias menores siguen pendientes. Variable: el cobro cierra el vencimiento y programa el siguiente estimado. Cuando registres un cobro variable menor, podrás conservar el faltante si lo necesitas.</span></div>}<div className="formActions"><button type="button" onClick={() => mode === "edit" ? close() : setMode(obligation ? "edit" : "choose")}>{mode === "edit" ? "Cancelar" : "Atrás"}</button><button className="primary">{mode === "reactivate" ? "Guardar y reactivar" : editing ? "Guardar cambios" : "Crear obligación"}</button></div></form>}
+  </Modal>;
 }
 
 function Goals({ data, act, onNew }: { data: AppData; act: ActionFn; onNew: () => void }) {
@@ -437,12 +591,17 @@ function Reports({ data, exportCsv }: { data: AppData; exportCsv: () => void }) 
 }
 
 export function ActivityModule({ data }: { data: AppData }) {
+  const [tab, setTab] = useState<"tasks" | "finance">("tasks");
+  const [query, setQuery] = useState("");
   const task = (id: string) => data.tasks.find((x) => x.id === id)?.title || "Tarea";
-  const activity = [
-    ...data.notes.map((x) => ({ id: `note-${x.id}`, at: x.createdAt, title: `Nota en ${task(x.taskId)}`, detail: x.text, kind: "Bitácora" })),
-    ...data.finance.audits.map((x) => ({ id: `audit-${x.id}`, at: x.occurredAt, title: `${({ transaction: "Movimiento", account: "Cuenta", obligation: "Obligación", goal: "Meta", event: "Evento", settings: "Configuración" } as Record<string, string>)[x.entityType] || x.entityType} · ${({ created: "creado", updated: "actualizado", voided: "anulado", contribution: "aporte registrado", paid: "pagado", partially_paid: "pago parcial", cancelled: "cancelado", archived: "archivado", set: "configurado" } as Record<string, string>)[x.action] || x.action}`, detail: "Cambio persistido y auditado", kind: "Sistema" })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
-  return <section className="panel"><div className="panelHead"><div><h2>Bitácora integral</h2><p className="soft">Notas de tareas y cambios críticos de calendario y finanzas, ordenados por fecha.</p></div><span className="soft">{activity.length} registros</span></div>{activity.length ? <div className="activityTimeline">{activity.map((x) => <article key={x.id}><i /><div><span>{x.kind} · {new Date(x.at).toLocaleString("es-DO", { dateStyle: "medium", timeStyle: "short" })}</span><b>{x.title}</b><p>{x.detail}</p></div></article>)}</div> : <Empty>No hay actividad todavía.</Empty>}</section>;
+  const financeEntities = new Set(["transaction", "account", "category", "budget", "obligation", "goal", "settings"]);
+  const entityNames: Record<string, string> = { transaction: "Movimiento", account: "Cuenta", category: "Categoría", budget: "Presupuesto", obligation: "Obligación", goal: "Meta", settings: "Configuración", area: "Área", project: "Proyecto", event: "Evento", task: "Tarea" };
+  const actionNames: Record<string, string> = { created: "creado", updated: "actualizado", voided: "anulado", contribution: "aporte registrado", paid: "pagado", partially_paid: "pago parcial", cancelled: "cancelado", archived: "archivado", set: "configurado", deleted: "eliminado", addition_created: "asignación añadida", contribution_updated: "aporte actualizado", contribution_reverted: "aporte revertido" };
+  const audits = data.finance.audits.filter((entry) => financeEntities.has(entry.entityType) === (tab === "finance") && entry.entityType !== "system" && entry.entityType !== "backup").map((entry) => ({ id: `audit-${entry.id}`, at: entry.occurredAt, title: `${entityNames[entry.entityType] || entry.entityType} · ${actionNames[entry.action] || entry.action}`, detail: "Cambio persistido y auditado", kind: "Sistema" }));
+  const notes = tab === "tasks" ? data.notes.map((entry) => ({ id: `note-${entry.id}`, at: entry.createdAt, title: `Nota en ${task(entry.taskId)}`, detail: entry.text, kind: "Tarea" })) : [];
+  const activity = [...notes, ...audits].sort((a, b) => b.at.localeCompare(a.at));
+  const filtered = activity.filter((entry) => `${entry.title} ${entry.detail} ${entry.kind}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  return <section className="panel"><div className="panelHead"><div><h2>Bitácora</h2><p className="soft">Consulta notas de tareas y cambios financieros por separado.</p></div><span className="soft">{filtered.length} de {activity.length} registros</span></div><div className="activityControls"><div className="activityTabs" role="tablist" aria-label="Sección de bitácora">{([ ["tasks", "Tareas"], ["finance", "Finanzas"] ] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}</div><label className="activitySearch"><Icon name="search" size={16} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Buscar en ${tab === "tasks" ? "tareas" : "finanzas"}…`} aria-label="Filtrar bitácora por texto" /></label></div>{filtered.length ? <div className="activityTimeline">{filtered.map((x) => <article key={x.id}><i /><div><span>{x.kind} · {new Date(x.at).toLocaleString("es-DO", { dateStyle: "medium", timeStyle: "short" })}</span><b>{x.title}</b><p>{x.detail}</p></div></article>)}</div> : <Empty>{activity.length ? "No hay registros que coincidan con la búsqueda." : tab === "tasks" ? "No hay actividad de tareas todavía." : "No hay actividad financiera todavía."}</Empty>}</section>;
 }
 
 export function SettingsModule({ data, act }: { data: AppData; act: ActionFn }) {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type IconName = "home" | "tasks" | "calendar" | "projects" | "wallet" | "activity" | "settings" | "plus" | "pencil" | "arrowUp" | "arrowDown" | "folder";
+export type IconName = "home" | "tasks" | "calendar" | "projects" | "wallet" | "activity" | "settings" | "plus" | "pencil" | "arrowUp" | "arrowDown" | "folder" | "search" | "clock" | "check" | "info" | "alertTriangle";
 
 const paths: Record<IconName, ReactNode> = {
   home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9"/><path d="M9 20v-7h6v7"/></>,
@@ -15,6 +15,11 @@ const paths: Record<IconName, ReactNode> = {
   arrowUp: <><path d="m6 10 6-6 6 6"/><path d="M12 4v16"/></>,
   arrowDown: <><path d="m6 14 6 6 6-6"/><path d="M12 20V4"/></>,
   folder: <><path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h7l2 2"/></>,
+  search: <><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></>,
+  clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></>,
+  check: <path d="m5 12 4.2 4.2L19 6.5"/>,
+  info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5h.01"/></>,
+  alertTriangle: <><path d="M10.3 4.2 2.8 17.1A1.9 1.9 0 0 0 4.4 20h15.2a1.9 1.9 0 0 0 1.6-2.9L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 16.5h.01"/></>,
 };
 
 export function Icon({ name, size = 18, className = "" }: { name: IconName; size?: number; className?: string }) {

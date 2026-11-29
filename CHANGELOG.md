@@ -1,5 +1,17 @@
 # Historial de cambios
 
+## Paridad del Site y lecturas MCP · 2026-11-28
+
+- Integradas las funciones recientes de tareas, finanzas, obligaciones, calendario, transferencias e interfaces móviles junto con sus servicios de dominio; UI y MCP comparten reglas financieras y de fechas.
+- Extendidas las 31 lecturas para obligaciones fijas/variables y detenidas, pagos, presupuesto e ingresos comparables, jerarquía/agenda, transferencias y bitácora por dominio. Sin herramienta nueva para cambios solo visuales.
+- Añadidas `finance.obligation.stop` y `finance.obligation.reactivate`; decisiones de faltante variable y finalización de tarea madre quedan explícitas. Las escrituras de negocio siguen deshabilitadas.
+- Añadida migración aditiva 0013 y planificador seco para mapear migraciones de GitHub después de un ledger nativo verificado; sin reescribir 0008–0012 ni editar ledger. El ensayo sintético reproduce la colisión Site/GitHub 0010 y rollback/reintento.
+- La revisión independiente del PR #21 detectó que reactivar descartaba los campos editados y podía ignorar una fecha ante un vencimiento pendiente. La corrección reutiliza las mismas reglas de actualización de dominio dentro de la transacción; una fecha incompatible ahora se rechaza claramente sin modificar registros.
+- El contrato de reactivación ahora admite los campos editables de obligación y las propuestas conservan los valores aprobados; el vencimiento sigue siendo obligatorio. Dos regresiones cubren persistencia completa y conflicto de fecha sin efectos.
+- PR #21 permanece abierto para revisión. No se publicó ni migró la base productiva; siguen pendientes ledger y respaldo D1 nativos de Sites. Ver `docs/SITE_MCP_INTEGRATION.md`.
+- Verificación focal local: 16/16 pruebas financieras MCP; TypeScript aprobado; lint sin errores (cuatro avisos de componentes heredados) y auditoría pública sin hallazgos. El CI final de esta revisión se ejecuta en el PR.
+
+
 ## Revisión de autorización obligatoria en el motor · 2026-11-25
 
 - commit exige autorizador y valida su resultado completo/vigente, release y huella antes de toda ejecución nueva; ausencia, excepción o datos inválidos deniegan writes_disabled sin efectos. El lote SQL no acepta un deadline nulo y audita la autorización atómicamente.

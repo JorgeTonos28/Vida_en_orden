@@ -1,6 +1,6 @@
-# Matriz de ejecución de las 43 operaciones
+# Matriz de ejecución de las 45 operaciones
 
-Ensayo con datos, identidades, permisos y WebAuthn exclusivamente sintéticos. El mismo escenario pasa en SQLite y en D1/workerd locales, con 55 ejecuciones para cubrir variantes. Nunca se presenta como aprobación humana o ejecución alojada. La comparación incluye delta exacto, una auditoría de commit obligatoria, recibo, lectura de filas, verificación de firma/referencias y reintento idempotente por cada paso.
+Ensayo con datos, identidades, permisos y WebAuthn exclusivamente sintéticos. El mismo escenario pasa en SQLite y en D1/workerd locales, con 57 ejecuciones para cubrir variantes. Nunca se presenta como aprobación humana o ejecución alojada. La comparación incluye delta exacto, una auditoría de commit obligatoria, recibo, lectura de filas, verificación de firma/referencias y reintento idempotente por cada paso.
 
 | Operación | Fase | Riesgo | SQLite / D1 local | QA alojada |
 |---|---|---|---|---|
@@ -38,6 +38,8 @@ Ensayo con datos, identidades, permisos y WebAuthn exclusivamente sintéticos. E
 | finance.budget.delete | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
 | finance.obligation.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
 | finance.obligation.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
+| finance.obligation.stop | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
+| finance.obligation.reactivate | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
 | finance.obligation.pay | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
 | finance.goal.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
 | finance.goal.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
@@ -50,6 +52,6 @@ Ensayo con datos, identidades, permisos y WebAuthn exclusivamente sintéticos. E
 
 Fuente reproducible: tests/helpers/business-roundtrip.ts y tests/mcp-business-roundtrip.test.ts. La cobertura compara el conjunto ejecutado con las claves reales del catálogo: una operación nueva sin escenario hace fallar CI. No hay operaciones bancarias externas.
 
-Variantes adicionales: completar/reabrir y archivar/desarchivar, duplicación con referencia a la copia, ingresos/gastos/transferencia/ajuste, comisión ACH de 6 centavos sobre 12.345, pago parcial/total recurrente, reserva/aporte/consumo/anulación/reversión y presupuesto base/adición. La auditoría queda append-only.
+Variantes adicionales: completar/reabrir con decisión explícita sobre la madre, archivar/desarchivar, duplicación con referencia a la copia, ingresos/gastos/transferencia/ajuste, comisión ACH de 6 centavos sobre 12.345, pago parcial/total recurrente, detener/reactivar obligaciones conservando ocurrencias y transacciones, reserva/aporte/consumo/anulación/reversión y presupuesto base/adición. La auditoría queda append-only.
 
 Para cada fila alojada, tras autorización: preparar su equivalente ficticio, revisión del diff por el propietario y firma WebAuthn propia de QA, commit, recibo, lectura del módulo y auditoría; comprobar el estado persistido exacto y reintento sin duplicar. No iniciar mientras los cierres estén activos. USER_ACCEPTANCE_TESTS y QA_EXECUTION_SECURITY_REVIEW definen las puertas previas.

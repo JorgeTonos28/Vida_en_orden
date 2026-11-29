@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { domainFixture, planAction as a, localReference as ref } from "./helpers/domain.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
+import { dateInTimeZone, nextRecurringDate } from "../lib/finance-math.ts";
 const actor={userId:"synthetic-owner",email:"owner@example.test",fullName:"Synthetic owner"};
 const date="2026-11-24";
 
@@ -148,5 +149,117 @@ test("obligación de ingreso se actualiza y registra cobro sin reserva de gasto"
   await f.run([a("p","finance.obligation.pay",{occurrenceId:occurrence,amountMinor:1200})]);
   assert.equal(f.sqlite.prepare("SELECT type,amount_minor FROM finance_transactions").get()?.type,"income");
   const budget=await createMcpReadService(f.database,actor).getBudget({month:"2026-11"}) as {summary:{incomeReceivedMinor:number;incomeRemainingMinor:number}};assert.equal(budget.summary.incomeReceivedMinor,1200);assert.equal(budget.summary.incomeRemainingMinor,0);
+ }finally{f.close();}
+});
+
+test("detener desde el mes vigente conserva pagos y reactivar reutiliza la ocurrencia parcial",async()=>{
+ const f=domainFixture();try{
+  const currentDate=dateInTimeZone(new Date(),"America/Santo_Domingo"),currentMonth=currentDate.slice(0,7);const [account,,category]=await setup(f);
+  const made=await f.run([a("o","finance.obligation.create",{title:"Synthetic stoppable",kind:"expense",expectedAmountMinor:1000,reservedMinor:0,accountId:account,categoryId:category,nextDueDate:currentDate,frequency:"monthly"})]);const obligation=made.receipt.results[0].entityId!;
+  const occurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(obligation)?.id);
+  const payment=await f.run([a("p","finance.obligation.pay",{occurrenceId:occurrence,amountMinor:250,occurredOn:currentDate})]);const transaction=payment.receipt.results[0].entityId!;
+  await f.run([a("s","finance.obligation.stop",{id:obligation,effectiveMonth:currentMonth})]);
+  assert.equal(f.sqlite.prepare("SELECT status FROM finance_obligation_occurrences WHERE id=?").get(occurrence)?.status,"cancelled");
+  assert.equal(f.sqlite.prepare("SELECT status,amount_minor FROM finance_transactions WHERE id=?").get(transaction)?.status,"confirmed");
+  await f.run([a("r","finance.obligation.reactivate",{id:obligation,nextDueDate:currentDate})]);
+  const restored=f.sqlite.prepare("SELECT id,status,paid_minor FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,currentDate);
+  assert.equal(restored?.id,occurrence);assert.equal(restored?.status,"partial");assert.equal(restored?.paid_minor,250);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=? AND status='confirmed'").get(occurrence)?.n,1);
+  assert.equal(f.sqlite.prepare("SELECT id FROM finance_obligations WHERE id=? AND active=1 AND stopped_from_month IS NULL").get(obligation)?.id,obligation);
+ }finally{f.close();}
+});
+
+test("detención desde el mes siguiente deja abierto el mes actual y no crea vencimientos duplicados",async()=>{
+ const f=domainFixture();try{
+  const currentDate=dateInTimeZone(new Date(),"America/Santo_Domingo"),currentMonth=currentDate.slice(0,7),nextMonth=nextRecurringDate(`${currentMonth}-01`,"monthly").slice(0,7);const [account,,category]=await setup(f);
+  const made=await f.run([a("o","finance.obligation.create",{title:"Synthetic next-month stop",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,nextDueDate:currentDate,frequency:"monthly"})]);const obligation=made.receipt.results[0].entityId!;
+  await f.run([a("s","finance.obligation.stop",{id:obligation,effectiveMonth:nextMonth})]);
+  assert.equal(f.sqlite.prepare("SELECT status FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,currentDate)?.status,"pending");
+  const nextDate=nextRecurringDate(currentDate,"monthly");
+  await f.run([a("p","finance.obligation.pay",{occurrenceId:String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,currentDate)?.id),amountMinor:1000,occurredOn:currentDate})]);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date>=? AND status!='cancelled'").get(obligation,`${nextMonth}-01`)?.n,0);
+  await f.run([a("r","finance.obligation.reactivate",{id:obligation,nextDueDate:nextDate})]);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,nextDate)?.n,1);
+ }finally{f.close();}
+});
+
+test("reactivar aplica los campos revisados, los expone en la propuesta y conserva pagos anteriores",async()=>{
+ const f=domainFixture();try{
+  const currentDate=dateInTimeZone(new Date(),"America/Santo_Domingo"),currentMonth=currentDate.slice(0,7),firstDay=`${currentMonth}-01`,nextMonth=nextRecurringDate(firstDay,"monthly").slice(0,7);
+  const setupResult=await f.run([a("account-a","finance.account.create",{name:"Synthetic reactivation A",type:"bank",bankName:"Synthetic Bank A",openingBalanceMinor:100000,openingBalanceDate:firstDay}),a("account-b","finance.account.create",{name:"Synthetic reactivation B",type:"bank",bankName:"Synthetic Bank B",openingBalanceMinor:0,openingBalanceDate:firstDay}),a("category-a","finance.category.create",{name:"Synthetic reactivation category A",kind:"expense"}),a("category-b","finance.category.create",{name:"Synthetic reactivation category B",kind:"expense"})]);
+  const [accountA,accountB,categoryA,categoryB]=setupResult.receipt.results.map((result)=>result.entityId!);
+  const made=await f.run([a("obligation","finance.obligation.create",{title:"Synthetic original obligation",concept:"Original concept",kind:"expense",expectedAmountMinor:1000,reservedMinor:0,accountId:accountA,categoryId:categoryA,frequency:"monthly",nextDueDate:firstDay,incomePaymentMode:"fixed",expensePaymentMode:"fixed"})]);
+  const obligation=made.receipt.results[0].entityId!;
+  const firstOccurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,firstDay)?.id);
+  const oldPayment=await f.run([a("old-payment","finance.obligation.pay",{occurrenceId:firstOccurrence,amountMinor:1000,occurredOn:firstDay})]);
+  const oldTransaction=oldPayment.receipt.results[0].entityId!;
+  await f.run([a("stop","finance.obligation.stop",{id:obligation,effectiveMonth:nextMonth})]);
+  const cancelled=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=? AND status='cancelled'").get(obligation,`${nextMonth}-01`)?.id);
+  const requested={title:"Synthetic revised obligation",concept:"Revised concept",kind:"expense",expectedAmountMinor:2500,reservedMinor:500,accountId:accountB,categoryId:categoryB,frequency:"yearly",nextDueDate:currentDate,incomePaymentMode:"variable",expensePaymentMode:"variable"};
+  const reactivated=await f.run([a("reactivate","finance.obligation.reactivate",{id:obligation,...requested})]);
+  assert.deepEqual(reactivated.plan.payload.actions[0]?.input,{id:obligation,...requested});
+  const stored=f.sqlite.prepare("SELECT title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,income_payment_mode,expense_payment_mode,next_due_date,active,stopped_from_month FROM finance_obligations WHERE id=?").get(obligation) as Record<string,unknown>;
+  assert.deepEqual({...stored},{title:requested.title,concept:requested.concept,kind:requested.kind,expected_amount_minor:requested.expectedAmountMinor,reserved_minor:requested.reservedMinor,account_id:accountB,category_id:categoryB,frequency:requested.frequency,income_payment_mode:requested.incomePaymentMode,expense_payment_mode:requested.expensePaymentMode,next_due_date:currentDate,active:1,stopped_from_month:null});
+  assert.equal(f.sqlite.prepare("SELECT status,expected_minor FROM finance_obligation_occurrences WHERE id=?").get(firstOccurrence)?.status,"paid");
+  assert.equal(f.sqlite.prepare("SELECT status,expected_minor FROM finance_obligation_occurrences WHERE id=?").get(cancelled)?.status,"cancelled");
+  assert.equal(f.sqlite.prepare("SELECT amount_minor,status FROM finance_transactions WHERE id=?").get(oldTransaction)?.amount_minor,1000);
+  const resumed=f.sqlite.prepare("SELECT id,status,expected_minor FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,currentDate) as {id:string;status:string;expected_minor:number};
+  assert.equal(resumed.status,"pending");assert.equal(resumed.expected_minor,2500);
+  await f.run([a("new-payment","finance.obligation.pay",{occurrenceId:resumed.id,amountMinor:2500,occurredOn:currentDate})]);
+  const followingDate=nextRecurringDate(currentDate,"yearly");
+  const following=f.sqlite.prepare("SELECT due_date,expected_minor,status FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,followingDate);
+  assert.deepEqual({...following},{due_date:followingDate,expected_minor:2500,status:"pending"});
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,currentDate)?.n,1);
+ }finally{f.close();}
+});
+
+test("reactivar rechaza una fecha distinta mientras hay un vencimiento pendiente y no cambia datos",async()=>{
+ const f=domainFixture();try{
+  const currentDate=dateInTimeZone(new Date(),"America/Santo_Domingo"),currentMonth=currentDate.slice(0,7),nextMonth=nextRecurringDate(`${currentMonth}-01`,"monthly").slice(0,7);const [account,,category]=await setup(f);
+  const made=await f.run([a("obligation","finance.obligation.create",{title:"Synthetic pending reactivation",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,nextDueDate:currentDate,frequency:"monthly"})]);const obligation=made.receipt.results[0].entityId!;
+  await f.run([a("stop","finance.obligation.stop",{id:obligation,effectiveMonth:nextMonth})]);
+  const beforeOccurrence=f.sqlite.prepare("SELECT id,due_date,status,expected_minor,paid_minor FROM finance_obligation_occurrences WHERE obligation_id=? AND status='pending'").get(obligation) as {id:string;due_date:string;status:string;expected_minor:number;paid_minor:number};
+  const beforeObligation=f.sqlite.prepare("SELECT title,expected_amount_minor,next_due_date,active,stopped_from_month FROM finance_obligations WHERE id=?").get(obligation);
+  const auditCount=(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id=? AND entity_type='obligation' AND entity_id=?").get(actor.userId,obligation) as {n:number}).n;
+  const requestedDate=nextRecurringDate(currentDate,"monthly");
+  await assert.rejects(()=>f.engine.prepare([a("reactivate","finance.obligation.reactivate",{id:obligation,nextDueDate:requestedDate})]),/Hay un vencimiento pendiente/);
+  assert.deepEqual(f.sqlite.prepare("SELECT id,due_date,status,expected_minor,paid_minor FROM finance_obligation_occurrences WHERE id=?").get(beforeOccurrence.id),beforeOccurrence);
+  assert.deepEqual(f.sqlite.prepare("SELECT title,expected_amount_minor,next_due_date,active,stopped_from_month FROM finance_obligations WHERE id=?").get(obligation),beforeObligation);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").get(obligation,requestedDate)?.n,0);
+  assert.equal((f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id=? AND entity_type='obligation' AND entity_id=?").get(actor.userId,obligation) as {n:number}).n,auditCount);
+ }finally{f.close();}
+});
+
+test("modalidades fijas y variables conservan el histórico y exigen decisión para faltante variable",async()=>{
+ const f=domainFixture();try{
+  const [account,,category]=await setup(f);
+  const made=await f.run([a("fixed","finance.obligation.create",{title:"Synthetic fixed",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,nextDueDate:date,frequency:"monthly",expensePaymentMode:"fixed"}),a("variable","finance.obligation.create",{title:"Synthetic variable",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,nextDueDate:date,frequency:"monthly",expensePaymentMode:"variable"})]);
+  const fixed=made.receipt.results[0].entityId!,variable=made.receipt.results[1].entityId!;
+  const fixedOccurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(fixed)?.id),variableOccurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(variable)?.id);
+  await f.run([a("partial","finance.obligation.pay",{occurrenceId:fixedOccurrence,amountMinor:400,occurredOn:date})]);
+  assert.equal(f.sqlite.prepare("SELECT status FROM finance_obligation_occurrences WHERE id=?").get(fixedOccurrence)?.status,"partial");
+  const variableBefore=f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=?").get(variableOccurrence)?.n;
+  await assert.rejects(()=>f.engine.prepare([a("needs-choice","finance.obligation.pay",{occurrenceId:variableOccurrence,amountMinor:400,occurredOn:date})]),/Indica explícitamente/);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=?").get(variableOccurrence)?.n,variableBefore);
+  await f.run([a("close-shortfall","finance.obligation.pay",{occurrenceId:variableOccurrence,amountMinor:400,occurredOn:date,keepShortfall:false})]);
+  assert.equal(f.sqlite.prepare("SELECT status,paid_minor FROM finance_obligation_occurrences WHERE id=?").get(variableOccurrence)?.status,"paid");
+  const oldExpected=f.sqlite.prepare("SELECT expected_minor FROM finance_obligation_occurrences WHERE id=?").get(variableOccurrence)?.expected_minor;
+  await f.run([a("edit-mode","finance.obligation.update",{id:variable,title:"Synthetic variable edited",kind:"expense",expectedAmountMinor:2000,accountId:account,categoryId:category,nextDueDate:date,frequency:"monthly",expensePaymentMode:"fixed"})]);
+  assert.equal(f.sqlite.prepare("SELECT expected_minor FROM finance_obligation_occurrences WHERE id=?").get(variableOccurrence)?.expected_minor,oldExpected);
+  assert.equal(f.sqlite.prepare("SELECT amount_minor FROM finance_transactions WHERE obligation_occurrence_id=? AND status='confirmed'").get(variableOccurrence)?.amount_minor,400);
+  assert.equal(f.sqlite.prepare("SELECT expected_minor FROM finance_obligation_occurrences WHERE obligation_id=? AND status='pending'").get(variable)?.expected_minor,2000);
+ }finally{f.close();}
+});
+
+test("el presupuesto muestra modalidad variable, previsto/recibido y faltante sin contar lo previsto como cobrado",async()=>{
+ const f=domainFixture();try{
+  const currentDate=dateInTimeZone(new Date(),"America/Santo_Domingo"),[account]=await setup(f);
+  const made=await f.run([a("income","finance.obligation.create",{title:"Synthetic variable income",kind:"income",expectedAmountMinor:10000,accountId:account,nextDueDate:currentDate,frequency:"monthly",incomePaymentMode:"variable"})]);const obligation=made.receipt.results[0].entityId!;
+  const occurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(obligation)?.id),reads=createMcpReadService(f.database,actor);
+  let budget=await reads.getBudget({month:currentDate.slice(0,7)}) as {summary:{incomeExpectedMinor:number;incomeReceivedMinor:number;incomeRemainingMinor:number};incomeRows:Array<{paymentMode:string;expectedMinor:number;receivedMinor:number;remainingMinor:number;status:string}>};
+  assert.equal(budget.incomeRows[0].paymentMode,"variable");assert.equal(budget.incomeRows[0].expectedMinor,10000);assert.equal(budget.incomeRows[0].receivedMinor,0);assert.equal(budget.incomeRows[0].remainingMinor,10000);assert.equal(budget.summary.incomeReceivedMinor,0);
+  await f.run([a("partial","finance.obligation.pay",{occurrenceId:occurrence,amountMinor:4000,occurredOn:currentDate,keepShortfall:true})]);
+  budget=await reads.getBudget({month:currentDate.slice(0,7)}) as typeof budget;
+  assert.equal(budget.incomeRows[0].status,"partial");assert.equal(budget.incomeRows[0].receivedMinor,4000);assert.equal(budget.incomeRows[0].remainingMinor,6000);assert.equal(budget.summary.incomeReceivedMinor,4000);assert.equal(budget.summary.incomeRemainingMinor,6000);
  }finally{f.close();}
 });

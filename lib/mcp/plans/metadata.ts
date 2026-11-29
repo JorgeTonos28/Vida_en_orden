@@ -17,6 +17,12 @@ export async function requireRuntimeSchema(database:McpReadDatabase){
  const names=new Set(entries.results.map(row=>row.name));
  const expected=["mcp_installation","mcp_proposal_heads","mcp_proposals","mcp_approval_challenges","mcp_approvals","mcp_executions","mcp_execution_guards","mcp_plan_audit","mcp_registration_challenges","mcp_prepare_requests","mcp_stage_leases","mcp_approval_evidence",...BUSINESS_TABLES.flatMap(table=>[table.name,`mcp_stage_${table.name}`,...["insert","update","delete"].map(event=>`mcp_revision_${table.name}_${event}`)])];
  if([...expected,"audit_log_seed_context_idx"].some(name=>!names.has(name)))throw new PlanError("migration_required","Faltan tablas, triggers o índice de contexto de auditoría; aplicar todas las migraciones.",503);
+ const obligationColumns=["income_payment_mode","expense_payment_mode","stopped_from_month"];
+ for(const table of ["finance_obligations","mcp_stage_finance_obligations"]){
+  const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
+  const columns=new Set(info.results.map(row=>row.name));
+  if(obligationColumns.some(column=>!columns.has(column)))throw new PlanError("migration_required","Falta la migración de modalidades y detención de obligaciones.",503);
+ }
  await runtimeMetadata(database);
 }
 

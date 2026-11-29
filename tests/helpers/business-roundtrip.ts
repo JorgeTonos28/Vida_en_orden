@@ -7,7 +7,7 @@ import { webAuthnVerifier } from "../../lib/mcp/plans/approval.ts";
 import { initializeRuntimeMetadata, runtimeMetadata } from "../../lib/mcp/plans/metadata.ts";
 import { authorizeQaExecution, executionCatalogDigest, qaExecutionChallenge, type QaExecutionGrant } from "../../lib/mcp/plans/qa-execution-policy.ts";
 import { createMcpReadService } from "../../lib/mcp/read-service.ts";
-import { dateInTimeZone } from "../../lib/finance-math.ts";
+import { dateInTimeZone, nextRecurringDate } from "../../lib/finance-math.ts";
 import { credential } from "./webauthn.ts";
 import type { Row, Snapshot } from "../../lib/mcp/plans/types.ts";
 
@@ -48,7 +48,7 @@ export async function businessRoundTrip(database:D1Database){
  const project=await step("project.create",{name:"Synthetic project",areaId:area});await step("project.update",{id:project,name:"Synthetic revised project",status:"paused"});
  const parent=await step("task.create",{title:"Synthetic parent"}),child=await step("task.create",{title:"Synthetic child",parentId:parent}),dependency=await step("task.create",{title:"Synthetic dependency"});
  await step("task.update",{id:child,title:"Synthetic revised child",dependencies:[dependency]});await step("task.context",{id:child,areaId:area,projectId:project,scheduledStartTime:"08:00",scheduledEndTime:"09:00"});
- await step("task.complete",{id:child,done:true});await step("task.complete",{id:child,done:false});
+ await step("task.complete",{id:child,done:true,keepParentPending:false});await step("task.complete",{id:child,done:false});
  const duplicate=await step("task.duplicate",{id:child});await step("task.archive",{id:duplicate,archived:true});await step("task.archive",{id:duplicate,archived:false});await step("task.delete",{id:duplicate});
  await step("task.reorder",{ids:[dependency,parent,child]});await step("workspace.update",{budgetLimit:10000,sort:"priority"});
  const note=await step("journal.create",{taskId:child,text:"Synthetic note"});await step("journal.update",{id:note,text:"Synthetic revised note"});await step("journal.delete",{id:note});
@@ -66,12 +66,13 @@ export async function businessRoundTrip(database:D1Database){
  await step("finance.budget.set",{month,categoryId:expense,assignedMinor:20000});const addition=await step("finance.budget.addition.create",{month,categoryId:expense,assignedMinor:1000,concept:"Synthetic addition"});await step("finance.budget.update",{id:addition,month,categoryId:expense,assignedMinor:500,allocationType:"additional"});await step("finance.budget.delete",{id:addition});
  const obligation=await step("finance.obligation.create",{title:"Synthetic obligation",kind:"expense",expectedAmountMinor:2000,reservedMinor:1000,accountId:a,categoryId:expense,frequency:"monthly",nextDueDate:date});await step("finance.obligation.update",{id:obligation,title:"Synthetic revised obligation"});
  const occurrence=await database.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? ORDER BY due_date LIMIT 1").bind(obligation).first<{id:string}>();assert.ok(occurrence);await step("finance.obligation.pay",{occurrenceId:occurrence.id,accountId:a,amountMinor:1000,occurredOn:date});await step("finance.obligation.pay",{occurrenceId:occurrence.id,accountId:a,amountMinor:1000,occurredOn:date});
+ const nextDue=nextRecurringDate(date,"monthly"),nextOccurrence=await database.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=? AND status='pending'").bind(obligation,nextDue).first<{id:string}>();assert.ok(nextOccurrence);await step("finance.obligation.stop",{id:obligation,effectiveMonth:month});assert.equal((await database.prepare("SELECT status FROM finance_obligation_occurrences WHERE id=?").bind(nextOccurrence.id).first<{status:string}>())?.status,"cancelled");assert.equal((await database.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=? AND status='confirmed'").bind(occurrence.id).first<{n:number}>())?.n,2);await step("finance.obligation.reactivate",{id:obligation,nextDueDate:nextDue});assert.equal((await database.prepare("SELECT id,status FROM finance_obligation_occurrences WHERE obligation_id=? AND due_date=?").bind(obligation,nextDue).first<{id:string;status:string}>())?.id,nextOccurrence.id);assert.equal((await database.prepare("SELECT status FROM finance_obligation_occurrences WHERE id=?").bind(nextOccurrence.id).first<{status:string}>())?.status,"pending");
  const goal=await step("finance.goal.create",{title:"Synthetic goal",targetMinor:50000,accountId:a,categoryId:expense,linkedTaskId:child,linkedProjectId:project});await step("finance.goal.update",{id:goal,title:"Synthetic revised goal"});
  const entry=await step("finance.goal.contribute",{goalId:goal,amountMinor:10000,occurredOn:date});await step("finance.goal.entry.update",{id:entry,amountMinor:8000});
  const spend=await step("finance.transaction.create",{type:"expense",accountId:a,categoryId:expense,amountMinor:2000,occurredOn:date,description:"Synthetic goal expense",goalId:goal,taskId:child,projectId:project});await step("finance.transaction.update_amount",{id:spend,amountMinor:1500});await step("finance.transaction.void",{id:spend,reason:"Synthetic reversal"});
  assert.equal((await database.prepare("SELECT reserved_minor FROM finance_goals WHERE id=?").bind(goal).first<{reserved_minor:number}>())?.reserved_minor,8000);await step("finance.goal.entry.revert",{id:entry});
  const movement=await step("task.movement.create",{taskId:child,amountMinor:500,description:"Synthetic legacy movement",date});await step("task.movement.delete",{id:movement});
- assert.deepEqual([...covered].sort(),[...actionRegistry.keys()].sort());assert.equal(covered.size,43);
+ assert.deepEqual([...covered].sort(),[...actionRegistry.keys()].sort());assert.equal(covered.size,45);
  assert.equal((await database.prepare("SELECT count(*) n FROM mcp_executions").first<{n:number}>())?.n,steps);
  return {operations:covered.size,executions:steps,syntheticWebAuthn:true,exactDeltaPreserved:true};
 }

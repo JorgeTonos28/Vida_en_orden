@@ -1,4 +1,14 @@
-# Ensayo nativo local: fase 2 → esquema 0012
+# Ensayo de actualización de una D1 heredada de Sites
+
+## Revisión vigente · 28 noviembre 2026
+
+`npm run verify:upgrade` permanece estrictamente local. Además del ensayo de instalación inicial descrito abajo, construye un fixture sintético de Sites con ocho migraciones originales y tres migraciones locales distintas, hasta un ledger nativo de 11 entradas. Planea las seis migraciones GitHub pendientes con IDs nuevos 0012–0017; las migraciones originales no se editan ni se repiten. Las tres columnas de obligación ya presentes se omiten solo tras cotejar `PRAGMA table_info`; las columnas nuevas de staging sí se aplican.
+
+El ensayo inyecta un fallo en la sexta migración aliasada: DDL y ledger se revierten, se preservan filas/vistas, y el reintento con SQL exacto termina con 17 entradas, conservando las primeras 11 byte por byte. Reaplicar no cambia el resultado. También verifica 48 tablas, 54 triggers, el índice de auditoría, relaciones, integridad y cierre de escrituras con datos ficticios. Ejecución final: `status=passed`, `onlyPendingApplied=6`, `failedMigrationRolledBack=true`, `repeatApplyNoChange=true`, `businessPreserved=true`, `viewsPreserved=true`; export ficticio de 2.639.859 bytes con SHA-256 `8cc1dd0bd8b1f6bf15db9db5d1501af44a782579cd1b12a8b92af6388ea0fd1a`. El planificador no aplica SQL ni modifica un ledger suministrado.
+
+Este resultado no acredita el ledger productivo, ni un respaldo nativo/recuperable de Sites, ni compatibilidad del mecanismo de publicación administrado. El Site real no mostró su ledger/DDL completos y no se actualizó. Antes de una ventana productiva se requieren el inventario administrativo, snapshot consistente, restauración aislada y ensayo soportado del artefacto exacto. La aprobación para publicar/migrar sigue siendo separada.
+
+## Registro histórico: ensayo de instalación hasta 0012
 
 25 noviembre 2026. #17 ya integrado en main0162720. Cadena pendiente: PR #18 → [PR #19](https://github.com/JorgeTonos28/Vida_en_orden/pull/19), con la corrección f5a0f81 del motor incorporada exactamente y este arnés preservado sin cambios. Implementación inicial a7220a6, fallo/reintento e329497. No se publica en Sites ni se modifica ninguna instalación existente. Este ensayo avanza la issue #13; **no acredita un respaldo, ledger o actualización del servicio administrado de Sites**.
 

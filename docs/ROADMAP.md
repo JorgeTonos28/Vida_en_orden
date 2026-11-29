@@ -2,6 +2,13 @@
 
 Este documento conserva el plan real de siete fases del plan maestro y separa el estado del código de cualquier promesa futura.
 
+
+## Corte de integración · 28 noviembre 2026
+
+`main` confirmado por GitHub API en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. La integración está abierta en PR #21; esta revisión corrige la reactivación de obligaciones y requiere su propio CI antes de integrar. Ninguna instalación fue actualizada. Fase 2 amplía las 31 lecturas y los cambios visuales/dominio; fases 4–5 suman dos operaciones, para 45 tipos (19 no financieras y 26 financieras), probadas en 57 escenarios sintéticos. Las escrituras MCP continúan cerradas.
+
+La divergencia numérica del Site/GitHub se ensaya mediante aliases secuenciales creados después del ledger nativo; fixture 11→17 aprobado. El ledger productivo y el mecanismo incremental de Sites no se pudieron inspeccionar/verificar. Mantener pendiente el despliegue, la restauración aislada y cualquier aprobación productiva. Ver `SITE_MCP_INTEGRATION.md`.
+
 El endurecimiento de GitHub, la guía de portabilidad y la prueba de instalación independiente son infraestructura de colaboración. No avanzan ni completan ninguna fase funcional del MCP.
 
 | Fase | Alcance | Estado verificable | Siguiente criterio de aceptación |
@@ -11,10 +18,10 @@ El endurecimiento de GitHub, la guía de portabilidad y la prueba de instalació
 | 1.1 | Compatibilidad con el transporte moderno, headers, notificaciones, límites y conformance | Implementada en el código transferido. | Ejecutar la suite MCP en cada PR. |
 | 2 | Paridad integral de lecturas, relaciones, finanzas, agenda, bitácora, configuración y paginación | Implementada; las 31 herramientas se ejecutaron localmente con fixtures y mediante el plugin de una instalación nueva con D1 vacía. | Cada instalación debe repetir las pruebas y comparar lecturas con registros propios frente a su interfaz. |
 | 3 | Motor de propuestas, diff, huella, aprobación humana autenticada, caducidad e idempotencia | Motor integrado; firma humana demostrada en desarrollo anterior, sin portarla a QA. PR #18 añade autorización temporal QA, doblemente cerrada; pruebas criptográficas/SQL locales aprobadas. | Revisión independiente, autorización administrativa y canal humano propios de QA antes de activar o ejecutar allí. |
-| 4 | Escrituras no financieras: tareas, áreas, proyectos, planificación y bitácora | 19 adaptadores y reversión probados; recorrido completo de las 43 acciones combinadas en SQLite/D1 con firmas sintéticas y persistencia exacta. | Ejecución alojada por propuesta y firma humana propia, después de habilitación QA revisada/autorizada. |
-| 5 | Escrituras financieras y relaciones cruzadas | 24 adaptadores R2, integridad contable/reintentos/reversión y recorrido completo SQLite/D1 locales aprobados. Negocio alojado cerrado. | Aceptación alojada con datos ficticios y firma humana, persistencia/reconciliación; sin movimientos reales. |
+| 4 | Escrituras no financieras: tareas, áreas, proyectos, planificación y bitácora | 19 adaptadores y reversión probados; decisión explícita de finalización madre al completar la última subtarea. Catálogo total actualizado a 45 tipos. | Ejecución alojada por propuesta y firma humana propia, después de habilitación QA revisada/autorizada. |
+| 5 | Escrituras financieras y relaciones cruzadas | 26 adaptadores, incluyendo detener/reactivar obligaciones; integridad contable, reintentos y reversión se prueban localmente. Negocio alojado cerrado. | Aceptación alojada con datos ficticios y firma humana, persistencia/reconciliación; sin movimientos reales. |
 | 6 | Adjuntos interpretados, informes ampliados y endurecimiento operativo | Texto/CSV/JSON, informe interno, límites, evidencia y recuperación implementados; binarios/OCR no disponibles, carga y cuotas alojadas pendientes. | Aceptación de los informes/adjuntos en ChatGPT y validación operativa del host. |
-| 7 | Cierre documental, publicación, conexión y pruebas end-to-end | Main0162720 integra #17. Corrección f5a0f81 de #18 incorporada exactamente a #19; 199 pruebas locales/43 operaciones, recuperación/upgrade nativo LOCAL con fallo/reintento conservados. QA sigue d193562, versión 1/entorno 1, sin negocio. | CI y nueva conformidad de #18→#19; luego dos propuestas ficticias con firmas propias según QA_HOSTED_EXECUTION_RUNBOOK. Cuotas/escala, recarga visual y respaldo/ledger del destino personal siguen pendientes; fase 7 no completa. |
+| 7 | Cierre documental, publicación, conexión y pruebas end-to-end | La integración de paridad Site/MCP está en preparación de PR; 45 operaciones/57 escenarios y ensayo sintético de migraciones 11→17. Sin publicar o migrar Sites. | CI/revisión del candidato, respaldo nativo/ledger/DDL real y ensayo administrativo soportado antes de la aprobación de una ventana productiva. |
 
 ## Dependencias
 
@@ -26,7 +33,7 @@ La fase 3 depende de una aprobación humana demostrable en la plataforma. Las fa
 
 Revisión posterior: #17 integrado en main0162720 con CI satisfactorio. #18 corrige la autorización opcional dentro del motor y se somete de nuevo a pruebas/revisión; #19 incorporará exactamente ese commit y conserva su ensayo de recuperación. La cadena pendiente es #18 → #19. No hay activación o publicación. Tras conformidad e integración, seguir QA_HOSTED_EXECUTION_RUNBOOK para solo dos propuestas ficticias con firmas humanas propias; no repetir manualmente las 43 regresiones.
 
-Recuperación: verify:upgrade ensaya export/restore nativo LOCAL, ledger conservado, aplicación incremental de cinco pendientes hasta 0012, preservación exacta y reaplicación sin efectos. Documentado en PHASE2_UPGRADE_REHEARSAL; solicitud SITES_ADMIN_SUPPORT_REQUEST no enviada. CI obligatorio ampliado. Esto no resuelve backup/ledger/upgrade del destino administrado de issue #13. No actualizar una base real hasta superar ese bloqueo.
+Recuperación: verify:upgrade ensaya D1 nativa LOCAL y de forma sintética la colisión 0008–0010 del Site, con aliases nuevos 0012–0017, rollback/reintento y datos preservados. No acredita el ledger ni el upgrade administrado del destino productivo. No actualizar una base real hasta obtener snapshot/ledger/DDL y soporte incremental verificables.
 
 25 noviembre: diagnóstico tipado entregado en PR #17 (CI aprobado), seguido por gate QA implementado sin activar y cobertura local de 43 operaciones/55 ejecuciones por motor SQLite/D1. Total 182 pruebas, sin omitidas. Ver DELIVERY_READINESS y OPERATION_ACCEPTANCE_MATRIX. Fases 3–5 conservan pendientes de aceptación humana/ejecución alojada; fase 6 conserva cuotas/escala; fase 7 no completa. Un build privado armado exige revisión independiente y autorización administrativa nueva; main permanece cerrado.
 

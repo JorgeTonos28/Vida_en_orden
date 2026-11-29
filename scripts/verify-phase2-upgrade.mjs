@@ -1,6 +1,6 @@
 // Fixed synthetic/local rehearsal. No target URL, credentials or remote DB option.
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { getPlatformProxy } from 'wrangler';
 import { sitesMigrationProjection } from './sites-migration-projection.mjs';
+import { planSitesUpgrade } from './sites-upgrade-migration-plan.mjs';
 import { runWithDomainDatabase } from '../lib/domain/context.ts';
 import { v2Action } from '../lib/domain/v2-service.ts';
 import { action } from '../lib/domain/home-service.ts';
@@ -37,6 +38,8 @@ async function views(db) { const reads = createMcpReadService(db, owner, () => n
 try {
     for (const m of migrations.filter(m => Number(m.file.slice(0, 4)) <= 7))
         writeFileSync(join(source.migrationDir, m.file), m.sql);
+    for (const file of readdirSync(join(root, 'tests/fixtures/sites-phase2-migrations')).filter(file => file.endsWith('.sql')))
+        cpSync(join(root, 'tests/fixtures/sites-phase2-migrations', file), join(source.migrationDir, file));
     cli(source, ['migrations', 'apply', 'DB', '--local', '--persist-to', source.state]);
     live = await proxy(source);
     const db = live.env.DB;
@@ -64,7 +67,16 @@ try {
     await db.prepare("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<2100) INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,description,status,voided_at,created_at,updated_at) SELECT 'synthetic-old-'||x,?,'expense',?,1,?,'Synthetic preserved history','voided',?,?,? FROM n").bind(owner.userId, a, date, date, date, date).run();
     await db.prepare("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<5000) INSERT INTO audit_log(id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT 'synthetic-audit-'||x,?,'task',?,'updated','{}',? FROM n").bind(owner.userId, task, date).run();
     const beforeBusiness = await business(db), beforeViews = await views(db), beforeLedger = await ledger(db);
-    assert.equal(beforeLedger.length, 8);
+    assert.equal(beforeLedger.length, 11);
+    const obligationColumns = (await db.prepare('PRAGMA table_info(finance_obligations)').all()).results.map(row => String(row.name));
+    const legacyPlan = planSitesUpgrade({ directory: join(root, 'drizzle'), lineage: 'sites-phase2', ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })), columns: { finance_obligations: obligationColumns } });
+    assert.equal(legacyPlan.status, 'dry_run_only');
+    assert.equal(legacyPlan.startsAt, 12);
+    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17]);
+    assert.equal(legacyPlan.ledgerUnchanged, true);
+    assert.equal(legacyPlan.appliesSql, false);
+    assert.equal(legacyPlan.modifiesLedger, false);
+    assert.deepEqual(legacyPlan.skippedColumns.map(item => item.table + '.' + item.column).sort(), ['finance_obligations.expense_payment_mode','finance_obligations.income_payment_mode','finance_obligations.stopped_from_month']);
     assert.equal(beforeViews.references.valid, true);
     await live.dispose();
     live = undefined;
@@ -85,19 +97,19 @@ try {
     assert.equal(canonicalize(await views(live.env.DB)), canonicalize(beforeViews));
     await live.dispose();
     live = undefined;
-    for (const m of migrations.filter(m => Number(m.file.slice(0, 4)) <= 11))
-        writeFileSync(join(restored.migrationDir, m.file), m.sql);
+    for (const migration of legacyPlan.migrations.slice(0, 5))
+        writeFileSync(join(restored.migrationDir, migration.file), migration.sql);
     const upgradeStart = performance.now();
     cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
     live = await proxy(restored);
     const intermediateLedger = await ledger(live.env.DB);
-    assert.equal(intermediateLedger.length, 12);
+    assert.equal(intermediateLedger.length, 16);
     assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
     await live.dispose();
     live = undefined;
-    const finalMigration = migrations.find(m => m.file.startsWith('0012_'));
-    assert.ok(finalMigration, 'Expected the reviewed 0012 migration');
-    // Inject a failure AFTER the index DDL, only in this temporary fixture.
+    const finalMigration = legacyPlan.migrations[5];
+    assert.ok(finalMigration.file.startsWith('0017_'), 'Expected the aliased domain-parity migration');
+    // Inject a failure AFTER the staged obligation columns, only in this temporary fixture.
     // Native migration atomicity must roll back both DDL and ledger insertion.
     writeFileSync(join(restored.migrationDir, finalMigration.file), finalMigration.sql + "\nINSERT INTO synthetic_missing_table(id) VALUES('synthetic-failure');\n");
     assert.throws(() => cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]), error => {
@@ -107,7 +119,9 @@ try {
     });
     live = await proxy(restored);
     assert.deepEqual(await ledger(live.env.DB), intermediateLedger);
-    assert.equal(await live.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='audit_log_seed_context_idx'").first(), null, 'Failed migration left partial DDL');
+    assert.deepEqual((await live.env.DB.prepare('PRAGMA index_info(audit_log_seed_context_idx)').all()).results.map(r => r.name), ['owner_id', 'entity_type', 'entity_id', 'action', 'id']);
+    const failedStageColumns = new Set((await live.env.DB.prepare('PRAGMA table_info(mcp_stage_finance_obligations)').all()).results.map(r => r.name));
+    for (const column of ['income_payment_mode','expense_payment_mode','stopped_from_month']) assert.ok(!failedStageColumns.has(column), 'Failed migration left partial staged DDL');
     assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
     assert.equal(canonicalize(await views(live.env.DB)), canonicalize(beforeViews));
     await live.dispose();
@@ -117,22 +131,27 @@ try {
     const upgradeMs = performance.now() - upgradeStart;
     live = await proxy(restored);
     const upgraded = live.env.DB, afterLedger = await ledger(upgraded);
-    assert.equal(afterLedger.length, 13);
-    assert.deepEqual(afterLedger.slice(0, 8), beforeLedger);
+    assert.equal(afterLedger.length, 17);
+    assert.deepEqual(afterLedger.slice(0, 11), beforeLedger);
     assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
     assert.equal(canonicalize(await views(upgraded)), canonicalize(beforeViews));
     const userTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.filter(r => !r.name.startsWith('sqlite_') && !r.name.startsWith('_cf_') && r.name !== 'd1_migrations');
     assert.equal(userTables.length, 48);
     assert.equal((await upgraded.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger'").first()).n, 54);
-    assert.deepEqual((await upgraded.prepare('PRAGMA index_info(audit_log_seed_context_idx)').all()).results.map(r => r.name), ['owner_id', 'entity_type', 'entity_id', 'action', 'id']);
-    assert.equal(await upgraded.prepare('SELECT installation_id FROM mcp_installation').first(), null, 'Read-only upgrade must not create an installation identity');
-    const engine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
+    const parityDb = upgraded;
+    const parityLedger = afterLedger;
+    const businessColumns = new Set((await parityDb.prepare('PRAGMA table_info(finance_obligations)').all()).results.map(r => r.name));
+    const upgradedStageColumns = new Set((await parityDb.prepare('PRAGMA table_info(mcp_stage_finance_obligations)').all()).results.map(r => r.name));
+    for (const column of ['income_payment_mode','expense_payment_mode','stopped_from_month']) { assert.ok(businessColumns.has(column)); assert.ok(upgradedStageColumns.has(column)); }
+    assert.deepEqual((await parityDb.prepare('PRAGMA index_info(audit_log_seed_context_idx)').all()).results.map(r => r.name), ['owner_id', 'entity_type', 'entity_id', 'action', 'id']);
+    assert.equal(await parityDb.prepare('SELECT installation_id FROM mcp_installation').first(), null, 'Read-only upgrade must not create an installation identity');
+    const engine = runtimeProposalEngine(parityDb, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
     await assert.rejects(() => engine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });
-    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    assert.equal(canonicalize(await business(parityDb)), canonicalize(beforeBusiness));
     assert.equal((await engine.health()).businessWritesEnabled, false);
     let d1IntegrityPragmaAvailable = true;
     try {
-        assert.equal((await upgraded.prepare('PRAGMA integrity_check').first()).integrity_check, 'ok');
+        assert.equal((await parityDb.prepare('PRAGMA integrity_check').first()).integrity_check, 'ok');
     }
     catch (error) {
         assert.match(String(error), /SQLITE_AUTH|not authorized/i);
@@ -146,14 +165,14 @@ try {
     finally {
         sqliteCopy.close();
     }
-    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    assert.equal((await parityDb.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     await live.dispose();
     live = undefined;
     cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
     live = await proxy(restored);
-    assert.deepEqual(await ledger(live.env.DB), afterLedger);
+    assert.deepEqual(await ledger(live.env.DB), parityLedger);
     assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, migrationsBefore: 8, migrationsAfter: 13, onlyPendingApplied: 5, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: userTables.length, triggers: 54, indexVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false }));
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 6, migrationsBefore: 11, migrationsAfter: 17, onlyPendingApplied: 6, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: userTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

@@ -1,6 +1,20 @@
 # Estado actual reproducible
 
-## Revisión vigente de #18 → #19 · 25 noviembre 2026
+## Corte de integración · 28 noviembre 2026
+
+GitHub API confirma `main` en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`; la integración está abierta en el PR #21, rama `integration/site-mcp-parity-20261128`. Esta revisión atiende dos hallazgos independientes sobre reactivación. No se publicó en Sites ni se copiaron datos productivos.
+
+El PR incorpora las vistas y servicios recientes de tareas/finanzas/calendario, reglas comunes de fechas, lecturas MCP extendidas y auditoría futura de tareas/notas. El catálogo pasa de 43 a 45 operaciones con detener/reactivar obligaciones. Reactivar usa las mismas reglas que actualizar para los campos revisados; el contrato MCP los acepta y las propuestas muestran los cambios. Si hay un vencimiento abierto con otra fecha, la operación falla antes de modificar datos. Las decisiones sobre faltantes variables y cierre de la tarea madre siguen explícitas. `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null` se conservan.
+
+La migración histórica del Site `0010_obligation_stops.sql` colisiona por número con GitHub `0010_mcp_hardening.sql`. Ninguna se renumera retroactivamente: el nuevo SQL compartido es `0013_sites_domain_parity.sql`; un planificador seco asigna aliases consecutivos después del ledger real y omite solo columnas verificadas. El ensayo aislado con datos sintéticos pasó de ledger 11 a 17 y comprobó rollback/reintento. El ledger/DDL real de Sites sigue sin estar disponible, así que no se ha probado ni autorizado una actualización productiva.
+
+El Site personal inspeccionado permanece owner-only, con 31 lecturas MCP y escrituras deshabilitadas. Su respaldo lógico está fuera del repositorio y no es una copia restaurable de toda D1. No se modificó Site, D1, permisos ni secretos. Ver [integración Site/MCP](SITE_MCP_INTEGRATION.md) y [ensayo local de actualización](PHASE2_UPGRADE_REHEARSAL.md).
+
+El commit base pasó 208 pruebas y el CI. Para esta corrección, `tests/mcp-domain-financial.test.ts` pasa 16/16 con las dos regresiones nuevas; TypeScript está aprobado, lint da 0 errores (4 avisos de componentes heredados) y `audit:public` no detecta hallazgos en 290 archivos. El CI del nuevo commit es obligatorio antes de integrar.
+
+La instalación no está lista para publicar: falta un snapshot D1 nativo consistente, ledger/DDL cotejado, restauración en una D1 aislada y confirmar que Sites aplica el código y solo las migraciones pendientes al mismo binding. `prepare:sites` no es un actualizador incremental. No fusionar, publicar ni habilitar escrituras automáticamente.
+
+## Registro histórico de revisión #18 → #19 · 25 noviembre 2026
 
 #19 incorpora por merge normal la corrección f5a0f81 de #18, sin diferencias en lib/tests/app; arnés de backup/restore/upgrade y CI propios preservados byte a byte. El árbol combinado audita 289 archivos sin hallazgos. Las 199 pruebas locales corresponden al mismo código de ejecución validado en #18; el CI de cada HEAD y la nueva conformidad siguen requeridos. Ver DEVELOPMENT_PROGRESS para trazabilidad y estado final de recuperación.
 

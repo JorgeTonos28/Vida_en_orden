@@ -16,7 +16,7 @@ export const nonFinancialActions: readonly ActionDefinition[] = [
   home("task.update","updateTask","home_tasks",{ id, ...Object.fromEntries(Object.entries(taskFields).map(([key,field]) => [key,o(field)])) }),
   home("task.duplicate","duplicateTask","home_tasks",{ id }),
   home("task.archive","archiveTask","home_tasks",{ id, archived: bool }),
-  home("task.complete","setDone","home_tasks",{ id, done: bool, completedAt: o(emptyDate) }),
+  home("task.complete","setDone","home_tasks",{ id, done: bool, completedAt: o(emptyDate), keepParentPending: o(bool) }),
   home("task.delete","deleteTask","home_tasks",{ id },true),
   home("task.reorder","reorder","home_tasks",{ ids: array(id,100) }),
   home("journal.create","addNote","home_notes",{ taskId: id, text: string(8000,1) }),

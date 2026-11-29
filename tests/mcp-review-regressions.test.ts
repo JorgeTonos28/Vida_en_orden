@@ -146,7 +146,7 @@ test("contexto parcial de auditoría solo admite inserts y las dos lecturas de d
  for(const sql of ["DELETE FROM audit_log WHERE owner_id=?","UPDATE audit_log SET metadata=? WHERE owner_id=?","SELECT COUNT(*) FROM audit_log WHERE owner_id=?"]){assert.throws(()=>stageSql(sql,id),/audit/i);}
 });
 
-test("upgrade 0011→0012 añade solo índice, conserva historial y falla cerrado si falta migración",async()=>{
+test("upgrade 0011→0013 conserva historial y falla cerrado mientras falten migraciones",async()=>{
  const f=testDatabase(11);try{
   const insert=f.sqlite.prepare("INSERT INTO audit_log VALUES(?,?,'task','synthetic','updated','{}','2020-01-01')");
   f.sqlite.exec("BEGIN");for(let i=0;i<2500;i++)insert.run("synthetic-upgrade-"+i,actor.userId);f.sqlite.exec("COMMIT");
@@ -154,6 +154,10 @@ test("upgrade 0011→0012 añade solo índice, conserva historial y falla cerrad
   const engine=new ProposalEngine(f.database,{actor,registry:actionRegistry,verifier,executionEnabled:false,now});
   await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
   f.sqlite.exec(readFileSync(new URL("../drizzle/0012_mcp_audit_context_index.sql",import.meta.url),"utf8"));
+  assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
+  assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
+  await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});
+  f.sqlite.exec(readFileSync(new URL("../drizzle/0013_sites_domain_parity.sql",import.meta.url),"utf8"));
   assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
   assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
   await engine.prepare(task());const health=await engine.health();assert.equal(health.limits.rows,2000);assert.equal(health.limits.auditContextRows,1);assert.equal(health.limits.auditHistoryIncluded,false);assert.equal(health.limits.rowLimitScope,"non_audit_source_rows");
