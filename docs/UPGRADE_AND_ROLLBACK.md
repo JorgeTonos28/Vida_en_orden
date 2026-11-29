@@ -1,6 +1,14 @@
 # Actualización y reversión de fases 3–7
 
-## Candidato de paridad Site/MCP · 28 noviembre 2026
+## Estado de integración · 29 noviembre 2026
+
+GitHub `main` está en `d0166846db9dcbb1805c09d04832426faf3a4601`; PR #21 quedó fusionado. El CI del PR pasó, pero la ejecución del merge detectó un fallo en el historial de agenda por una fecha UTC que cruza el día local. PR #22 incorpora la corrección y una regresión; su CI debe aprobarse antes de usar este commit como candidato final.
+
+La actualización real no está autorizada ni preparada para ejecución. La inspección de Sites permite leer metadatos del proyecto, versiones y páginas de filas de las tablas de aplicación, pero no ofrece snapshot D1 nativo, ledger ni DDL completos. La captura lógica disponible no incluye triggers, índices, migraciones, tablas internas ni metadatos de aprobación y no se ha probado restauración integral.
+
+Los tres SQL locales de Sites para modalidades/detención están preservados como fixtures idénticos en contenido a los originales del Site. El planificador de aliases solo se ensayó con un ledger sintético 11→17; no se conoce el ledger productivo. El esquema visible de filas no permite inferir migraciones aplicadas.
+
+No ejecutar `prepare:sites`, migración, publicación ni escritura productiva como sustituto. El paso pendiente es obtener por vía administrativa soportada snapshot/restore aislados, ledger/DDL y orden de despliegue sobre el mismo binding; después se requiere autorización productiva específica. La reversión ordinaria sería volver al código anterior y conservar las migraciones aditivas y filas; no restaurar datos automáticamente.
 
 El `main` vigente confirmado es `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. La interfaz y los servicios recientes del Site se integran en un candidato local con migración aditiva 0013; falta PR, revisión y CI del nuevo HEAD. No se ha publicado ni cambiado una instalación.
 
@@ -9,7 +17,7 @@ El Site usa números locales 0008–0010 que no representan las migraciones hom�
 El esquema visible confirma los tres campos recientes de obligación, pero no determina el ledger ni los demás objetos. Sites no expuso una exportación/snapshot D1 nativa restaurable ni un mecanismo probado para actualizar el mismo Site aplicando solo pendientes. El respaldo lógico existente no contiene ledger/DDL/triggers/índices/metadatos completos. La puerta real requiere snapshot nativo, restauración aislada, inventario administrativo, artefacto final ensayado y autorización específica. No ejecutar `prepare:sites`, migración, publicación ni escritura productiva como sustituto. Ver [análisis de integración](SITE_MCP_INTEGRATION.md).
 
 
-## Estado posterior a revisión #18
+## Registro histórico: estado posterior a revisión #18
 
 Main0162720 ya integra #17. La corrección f5a0f81 exige autorización en todo commit nuevo y mantiene el cierre público false/null; #19 la incorpora por merge sin cambiar lib/tests/app ni el arnés nativo de recuperación. Orden pendiente #18 → #19, con nueva auditoría y CI de cada HEAD; no integrar o desplegar automáticamente. Para las primeras dos pruebas ficticias alojadas usar QA_HOSTED_EXECUTION_RUNBOOK, no otra instalación.
 

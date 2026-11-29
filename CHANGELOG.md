@@ -1,5 +1,11 @@
 # Historial de cambios
 
+## Historial de agenda por fecha local · 2026-11-29
+
+- El historial de tareas convierte timestamps UTC al día calendario de America/Santo_Domingo al filtrar y devolver actividades, incluido el cruce de medianoche UTC.
+- La CI del PR #21 pasó; la ejecución del merge detectó la discrepancia en una prueba MCP de agenda. Este cambio agrega una regresión sintética de esa frontera y corrige el filtro.
+- No se agregan migraciones ni se habilitan escrituras de negocio. El CI completo de PR #22 debe pasar antes de integrar.
+
 ## Paridad del Site y lecturas MCP · 2026-11-28
 
 - Integradas las funciones recientes de tareas, finanzas, obligaciones, calendario, transferencias e interfaces móviles junto con sus servicios de dominio; UI y MCP comparten reglas financieras y de fechas.
@@ -8,7 +14,7 @@
 - Añadida migración aditiva 0013 y planificador seco para mapear migraciones de GitHub después de un ledger nativo verificado; sin reescribir 0008–0012 ni editar ledger. El ensayo sintético reproduce la colisión Site/GitHub 0010 y rollback/reintento.
 - La revisión independiente del PR #21 detectó que reactivar descartaba los campos editados y podía ignorar una fecha ante un vencimiento pendiente. La corrección reutiliza las mismas reglas de actualización de dominio dentro de la transacción; una fecha incompatible ahora se rechaza claramente sin modificar registros.
 - El contrato de reactivación ahora admite los campos editables de obligación y las propuestas conservan los valores aprobados; el vencimiento sigue siendo obligatorio. Dos regresiones cubren persistencia completa y conflicto de fecha sin efectos.
-- PR #21 permanece abierto para revisión. No se publicó ni migró la base productiva; siguen pendientes ledger y respaldo D1 nativos de Sites. Ver `docs/SITE_MCP_INTEGRATION.md`.
+- Al cierre del 28 de noviembre, el PR #21 seguía pendiente de revisión. No se publicó ni migró la base productiva; ledger y respaldo D1 nativos de Sites seguían pendientes. Ver `docs/SITE_MCP_INTEGRATION.md`.
 - Verificación focal local: 16/16 pruebas financieras MCP; TypeScript aprobado; lint sin errores (cuatro avisos de componentes heredados) y auditoría pública sin hallazgos. El CI final de esta revisión se ejecuta en el PR.
 
 

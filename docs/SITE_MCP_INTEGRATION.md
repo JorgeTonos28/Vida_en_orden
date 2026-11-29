@@ -1,8 +1,14 @@
 # Integración del código reciente de Sites con MCP
 
+## Estado operativo · 29 noviembre 2026
+
+PR #21 está fusionado en `main` como `d0166846db9dcbb1805c09d04832426faf3a4601`. Su CI de PR pasó; la ejecución de CI del merge encontró un fallo en el historial de agenda al cruzar UTC con `America/Santo_Domingo`. PR #22 propone el ajuste y una regresión sintética. Esta revisión no ha publicado Sites ni aplicado migraciones.
+
+Las lecturas, servicios de dominio, interfaz y operaciones de propuestas descritos abajo están integrados en GitHub. No se ha demostrado que la instalación personal aloje ese código. El negocio MCP permanece deshabilitado; la ejecución alojada requiere aprobación autenticada y autorización productiva explícita.
+
 ## Alcance y estado
 
-Este PR integra en la base compartida las funciones más recientes del Site personal inspeccionado y adapta las lecturas y propuestas MCP al mismo modelo de dominio. La aplicación productiva, su D1, permisos, secretos y movimientos siguen intactos. El procedimiento `prepare:sites` continúa siendo exclusivo de instalaciones nuevas.
+PR #21 integró en la base compartida las funciones recientes del Site y adaptó las lecturas y propuestas MCP al mismo modelo de dominio. La integración de código no publicó una instalación ni modificó datos, permisos o secretos. `prepare:sites` continúa siendo exclusivo de instalaciones nuevas.
 
 ## Código del Site incorporado
 
@@ -42,6 +48,8 @@ La próxima actualización debe conservar el mismo Site, binding D1, propietario
 El respaldo lógico de registros obtenido previamente se conserva fuera del repositorio. Es útil para cotejar y reconstruir registros, pero no equivale a una copia íntegra/restaurable de D1 con ledger, DDL, triggers, índices y metadatos internos. No se probó restauración sobre la base viva ni en una instancia productiva.
 
 
-## Verificación local
+## Verificación
 
-Todas las pruebas funcionales requeridas pasan: 208/208, sin omitidas (14 finanzas, 186 MCP, 4 auditoría y 4 recuperación). Pasaron las 45 operaciones/57 escenarios en SQLite y D1/workerd, D1 independiente, proyección de Sites, Worker, esquema, TypeScript, build y controles públicos. `npm audit` reporta cero vulnerabilidades; `audit:public` detecta cero hallazgos en 290 archivos. `lint` termina con cero errores y cuatro advertencias por componentes sin uso. El fallo deliberado `synthetic_missing_table` de `verify:upgrade` es parte del ensayo de rollback y termina con `status=passed`. El estado del CI obligatorio se consulta en el PR de GitHub.
+El CI del PR #21 (HEAD `8656a69e3932b5fef7f1976367d12efd8cb6d82b`) pasó. La ejecución del merge `d0166846db9dcbb1805c09d04832426faf3a4601` falló en 1 de 188 pruebas de `test:mcp`; el caso reproducible corresponde a la conversión de timestamps UTC en el historial de agenda. La regresión se reprodujo con datos sintéticos y el ajuste propuesto en PR #22 pasa la prueba focalizada local. El CI completo de PR #22 es el criterio para cerrar esta incidencia.
+
+El ensayo sintético de migraciones, las pruebas locales y el CI del repositorio no certifican una copia restaurable, el ledger real o la compatibilidad de publicación de un Site administrado. No se aplicaron migraciones ni se activaron escrituras alojadas.

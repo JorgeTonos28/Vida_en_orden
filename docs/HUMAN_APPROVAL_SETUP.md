@@ -2,7 +2,7 @@
 
 ## Estado de seguridad
 
-El catálogo predeterminado mantiene las 31 herramientas de lectura. La rama de desarrollo incorpora un opt-in de once herramientas de propuesta/estado/salud (42 en total; 44 con lecturas ampliadas), con efectos limitados a metadatos y staging. Las 31 lecturas conservan sus contratos/anotaciones. `MCP_BUSINESS_WRITES_ENABLED=false` es una constante de código tanto en fábrica como en el transporte; ninguna variable ni `confirmed: true` abre ejecución.
+El código integrado conserva las 31 herramientas de lectura y un opt-in para las herramientas de propuesta/estado y el canal WebAuthn; su exposición depende de la configuración del entorno. `MCP_BUSINESS_WRITES_ENABLED=false` es una constante de código tanto en fábrica como en el transporte; ninguna variable ni `confirmed: true` abre ejecución. El merge de código no configura claves ni prueba aprobación humana en una instalación personal.
 
 Las propuestas caducan en diez minutos. La aprobación firma un desafío aleatorio vinculado en D1 al propietario, propuesta, revisión y digest. El endpoint humano exige identidad de Sites, política owner-only, origen HTTPS exacto, CSRF y WebAuthn con presencia/verificación de usuario. El modelo no dispone de herramienta approve ni de inscripción de claves de confianza.
 

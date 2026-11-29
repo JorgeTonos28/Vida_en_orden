@@ -77,7 +77,8 @@ export class McpReadError extends Error {
   }
 }
 
-const today = () => dateInTimeZone(new Date(), "America/Santo_Domingo");
+const HOME_TIME_ZONE = "America/Santo_Domingo";
+const today = () => dateInTimeZone(new Date(), HOME_TIME_ZONE);
 const MAX_DETAIL_ITEMS = 50;
 const MAX_AUDIT_METADATA = 32 * 1024;
 const cleanText = (value: unknown) => String(value ?? "").trim();
@@ -100,6 +101,36 @@ const previousMonth = (month: string) => { const [year, monthNumber] = month.spl
 const monthNext = (month: string) => { const [year, monthNumber] = month.split("-").map(Number); const date = new Date(Date.UTC(year, monthNumber, 1, 12)); return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`; };
 const daysInMonth = (month: string) => { const [year, monthNumber] = month.split("-").map(Number); return new Date(Date.UTC(year, monthNumber, 0, 12)).getUTCDate(); };
 const nextDate = (value: string) => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + 1); return date.toISOString().slice(0, 10); };
+const localMidnightUtc = (value: string) => {
+  const [year, month, day] = value.split("-").map(Number);
+  const target = Date.UTC(year, month - 1, day);
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: HOME_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  let instant = target;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(instant)).map((part) => [part.type, part.value]));
+    const represented = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+    const adjusted = instant + target - represented;
+    if (adjusted === instant) break;
+    instant = adjusted;
+  }
+  return new Date(instant).toISOString();
+};
+const localActivityDate = (value: unknown) => {
+  const timestamp = String(value ?? "");
+  if (!timestamp) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(timestamp)) return timestamp;
+  const instant = new Date(timestamp);
+  return Number.isNaN(instant.getTime()) ? timestamp.slice(0, 10) : dateInTimeZone(instant, HOME_TIME_ZONE);
+};
 const monthValue = (value: unknown) => {
   const result = cleanText(value) || today().slice(0, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(result)) throw new McpReadError("El mes debe usar YYYY-MM.");
@@ -174,7 +205,7 @@ const transactionSelect = `SELECT t.*, a.name account_name, a.bank_name account_
 const assertReadQuery = (sql: string) => { if (!/^\s*SELECT\b/i.test(sql)) throw new McpReadError("La capa MCP de lectura rechazó una consulta no permitida.", "database_unavailable"); return sql; };
 
 export function createMcpReadService(database: McpReadDatabase, identity: McpIdentity, clock?:()=>Date): McpReadService {
-  const today = () => dateInTimeZone(clock?.() ?? new Date(), "America/Santo_Domingo");
+  const today = () => dateInTimeZone(clock?.() ?? new Date(), HOME_TIME_ZONE);
   const query = (sql: string) => database.prepare(assertReadQuery(sql));
   const ownerId = identity.userId;
   const shared = HOUSEHOLD_SCOPE;
@@ -361,9 +392,11 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const obligations = obligationRows.map((row) => ({ ...mapOccurrence(row), agendaStatus: String(row.status), dateBasis: "obligation_due" }));
     const history: Array<Record<string, unknown>> = [];
     if (includeHistory && tasksEnabled) {
-      const historicalTasks = await query("SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE t.user_id=? AND t.archived=0 AND (substr(COALESCE(t.completed_at,''),1,10) BETWEEN ? AND ? OR substr(COALESCE(t.created_at,''),1,10) BETWEEN ? AND ?) ORDER BY COALESCE(NULLIF(substr(t.completed_at,1,10),''),substr(t.created_at,1,10)),t.order_index LIMIT ?").bind(shared, shared, shared, from, to, from, to, limit).all<Row>();
+      const historyStart = localMidnightUtc(from);
+      const historyEnd = localMidnightUtc(nextDate(to));
+      const historicalTasks = await query("SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE t.user_id=? AND t.archived=0 AND ((t.completed_at>=? AND t.completed_at<?) OR (length(t.completed_at)=10 AND t.completed_at BETWEEN ? AND ?) OR (t.created_at>=? AND t.created_at<?)) ORDER BY COALESCE(NULLIF(t.completed_at,''),t.created_at),t.order_index LIMIT ?").bind(shared, shared, shared, historyStart, historyEnd, from, to, historyStart, historyEnd, limit).all<Row>();
       for (const row of historicalTasks.results) {
-        const completedOn = String(row.completed_at || "").slice(0,10); const createdOn = String(row.created_at || "").slice(0,10);
+        const completedOn = localActivityDate(row.completed_at); const createdOn = localActivityDate(row.created_at);
         if (completedOn >= from && completedOn <= to) history.push({ type: "task", id: String(row.id), title: String(row.title), date: completedOn, status: "completed", activity: "completed" });
         if (createdOn >= from && createdOn <= to) history.push({ type: "task", id: String(row.id), title: String(row.title), date: createdOn, status: bool(row.done) ? "completed" : "pending", activity: "created" });
       }

@@ -3,7 +3,13 @@
 Este documento conserva el plan real de siete fases del plan maestro y separa el estado del código de cualquier promesa futura.
 
 
-## Corte de integración · 28 noviembre 2026
+## Estado de integración · 29 noviembre 2026
+
+`main` está en `d0166846db9dcbb1805c09d04832426faf3a4601`; PR #21 quedó fusionado y su CI de PR pasó. El CI posterior al merge reportó un fallo en una prueba MCP de agenda por el cruce entre timestamp UTC y fecha local de Santo Domingo. PR #22 propone una corrección con datos sintéticos y espera CI. Ningún Site fue actualizado.
+
+PR #21 completa la integración de paridad del Site en GitHub: 31 lecturas compatibles, cálculos/UI compartidos y un catálogo de 45 operaciones. La ejecución real sigue deshabilitada.
+
+El planificador de migraciones fue probado solo con un ledger sintético 11→17. Las herramientas administrativas usadas no muestran ledger/DDL completos ni ofrecen snapshot D1 restaurable. Mantener pendientes la migración del Site existente, su publicación y la habilitación de negocio hasta confirmar el procedimiento soportado.
 
 `main` confirmado por GitHub API en `49027763077c0cbfa07a59f3da67b50aeb5cdc28`. La integración está abierta en PR #21; esta revisión corrige la reactivación de obligaciones y requiere su propio CI antes de integrar. Ninguna instalación fue actualizada. Fase 2 amplía las 31 lecturas y los cambios visuales/dominio; fases 4–5 suman dos operaciones, para 45 tipos (19 no financieras y 26 financieras), probadas en 57 escenarios sintéticos. Las escrituras MCP continúan cerradas.
 
@@ -21,7 +27,7 @@ El endurecimiento de GitHub, la guía de portabilidad y la prueba de instalació
 | 4 | Escrituras no financieras: tareas, áreas, proyectos, planificación y bitácora | 19 adaptadores y reversión probados; decisión explícita de finalización madre al completar la última subtarea. Catálogo total actualizado a 45 tipos. | Ejecución alojada por propuesta y firma humana propia, después de habilitación QA revisada/autorizada. |
 | 5 | Escrituras financieras y relaciones cruzadas | 26 adaptadores, incluyendo detener/reactivar obligaciones; integridad contable, reintentos y reversión se prueban localmente. Negocio alojado cerrado. | Aceptación alojada con datos ficticios y firma humana, persistencia/reconciliación; sin movimientos reales. |
 | 6 | Adjuntos interpretados, informes ampliados y endurecimiento operativo | Texto/CSV/JSON, informe interno, límites, evidencia y recuperación implementados; binarios/OCR no disponibles, carga y cuotas alojadas pendientes. | Aceptación de los informes/adjuntos en ChatGPT y validación operativa del host. |
-| 7 | Cierre documental, publicación, conexión y pruebas end-to-end | La integración de paridad Site/MCP está en preparación de PR; 45 operaciones/57 escenarios y ensayo sintético de migraciones 11→17. Sin publicar o migrar Sites. | CI/revisión del candidato, respaldo nativo/ledger/DDL real y ensayo administrativo soportado antes de la aprobación de una ventana productiva. |
+| 7 | Cierre documental, publicación, conexión y pruebas end-to-end | La paridad de código está integrada en PR #21; la actualización de Sites y la ejecución alojada siguen pendientes. El CI del merge expuso una regresión de agenda, en corrección por PR #22. | CI verde de PR #22; respaldo nativo/ledger/DDL real y ensayo administrativo soportado antes de solicitar una ventana productiva. |
 
 ## Dependencias
 
@@ -29,7 +35,11 @@ El saneamiento del historial fue preparado y ensayado localmente; el responsable
 
 La fase 3 depende de una aprobación humana demostrable en la plataforma. Las fases 4 y 5 dependen de la fase 3 y de servicios de dominio transaccionales. La fase 6 depende de límites de archivos y permisos verificables del host. La fase 7 no convierte ninguna fase pendiente en terminada.
 
-## Ejecución vigente
+## Estado vigente · 29 noviembre 2026
+
+La integración de PR #21 está en `main` (`d0166846db9dcbb1805c09d04832426faf3a4601`). El CI del PR pasó; el CI del merge falló en una prueba de fecha local en agenda. PR #22 corrige la interpretación de timestamps UTC y agrega una regresión sintética reproducible. Confirmar CI de ese PR antes de considerar limpio el estado integrado.
+
+El despliegue del Site existente, el respaldo nativo, la inspección administrativa del ledger/DDL y la prueba alojada de aprobación siguen pendientes. Ninguna escritura de negocio está habilitada.
 
 Revisión posterior: #17 integrado en main0162720 con CI satisfactorio. #18 corrige la autorización opcional dentro del motor y se somete de nuevo a pruebas/revisión; #19 incorporará exactamente ese commit y conserva su ensayo de recuperación. La cadena pendiente es #18 → #19. No hay activación o publicación. Tras conformidad e integración, seguir QA_HOSTED_EXECUTION_RUNBOOK para solo dos propuestas ficticias con firmas humanas propias; no repetir manualmente las 43 regresiones.
 
