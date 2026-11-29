@@ -2,7 +2,7 @@
 
 ## Alcance y versión
 
-Desde GitHub `main` `67f19af49267011a284002ba1c56b6ecf763ff99`, el PR #25 añade el instalador portable en `/admin/mcp-schema`. El CI está en curso y debe revisarse e integrarse antes de usarse. El instalador prepara únicamente las estructuras MCP y las seis columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
+GitHub `main` `d0691fc529b3b6ce48487080956859a5cfb0432f` ya incluye el instalador portable `/admin/mcp-schema` del PR #25. El PR #26 agrega `0015` para autorización temporal. El instalador prepara únicamente las estructuras MCP y las seis columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
 
 El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`0014`; este PR agrega `0015` para la autorización temporal y conserva la generación con `npm run generate:mcp-schema-manifest`. Su verificación reproducible es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
 

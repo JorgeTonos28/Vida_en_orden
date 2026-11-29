@@ -13,7 +13,7 @@
 
 La instalación ejecuta únicamente DDL fijo faltante mediante `DB.batch()`, verifica el resultado y luego registra el marcador/auditoría. No acepta SQL, no ejecuta al cargar la app, no modifica el ledger ni las filas de negocio. Un conflicto detiene la instalación; un fallo DDL se revierte como lote; si falla el marcador después del DDL, el reintento lo completa. El despliegue de código y la instalación de esquema son actos separados.
 
-La suite focalizada del instalador cubre siete pruebas para preservar datos/cálculos, instalación repetida, esquemas parciales, conflictos, rollback/reintento y controles HTTP, incluida incompatibilidad de clave primaria y scope. La suite obligatoria y los ensayos de Worker/Sites/actualización pasaron localmente en esta rama; el CI de PR #25 está en curso y falta revisión. Este código todavía no se ha ejecutado en la D1 administrada personal.
+La suite focalizada del instalador cubre siete pruebas para preservar datos/cálculos, instalación repetida, esquemas parciales, conflictos, rollback/reintento y controles HTTP, incluida incompatibilidad de clave primaria y scope. La suite requerida y los ensayos de Worker/Sites/actualización pasaron localmente; el CI de PR #25 aprobó antes de integrarse. La autorización temporal R1/R2 de este PR aún requiere su CI y revisión. No se ejecutó en una D1 administrada personal.
 
 ## Próximos gates
 

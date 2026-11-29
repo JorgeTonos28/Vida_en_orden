@@ -2,9 +2,9 @@
 
 ## Estado vigente · 29 de noviembre de 2026
 
-`main` actual es `67f19af49267011a284002ba1c56b6ecf763ff99`; PR #21–#23 están fusionados con CI aprobado. PR #25 prepara una alternativa aditiva ejecutada desde el binding D1 del Worker para esquemas base compatibles; CI está en curso y revisión pendiente. El planificador histórico y los informes que siguen son evidencia de ensayos anteriores, no requisitos administrativos del instalador portable.
+`main` actual es `d0691fc529b3b6ce48487080956859a5cfb0432f`; PR #21–#25 están fusionados con CI aprobado. PR #26 propone la política de autorización R1/R2/R3 y una migración aditiva; requiere revisión y CI. El planificador histórico y los informes que siguen son evidencia de ensayos anteriores, no requisitos administrativos del instalador portable.
 
-El nuevo instalador no requiere leer o editar el ledger para aplicar el manifiesto MCP fijo. Sí inspecciona `sqlite_master` y `PRAGMA table_info`, rechaza objetos incompatibles y conserva el ledger intacto. Su suite local pasó; PR, CI y revisión están pendientes. No se modificó ni publicó ningún Site/D1 productivo y las tres compuertas de negocio siguen cerradas. Un respaldo lógico continúa teniendo límites para reconstruir DDL y metadatos internos del proveedor.
+El instalador integrado no requiere leer o editar el ledger para aplicar el manifiesto MCP fijo. Sí inspecciona `sqlite_master` y `PRAGMA table_info`, rechaza objetos incompatibles y conserva el ledger intacto. La suite local y el CI de PR #25 aprobaron. No se modificó ni publicó ningún Site/D1 productivo y las tres compuertas de negocio siguen cerradas. Un respaldo lógico continúa teniendo límites para reconstruir DDL y metadatos internos del proveedor.
 
 ## Evidencia histórica
 
