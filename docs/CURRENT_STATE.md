@@ -8,11 +8,11 @@ La instalación personal no se modificó. No se publicó código ni se cambiaron
 
 El código compartido incluye paridad de interfaz y dominio, 31 lecturas MCP, un catálogo de 45 operaciones y autorización productiva WebAuthn ligada a la propuesta exacta. La ventana de autorización vence 60 segundos después de `approved_at`; comprobarla de nuevo no renueva el plazo. Las tres compuertas de escritura siguen cerradas: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`.
 
-Las migraciones del Site y GitHub divergen en 0008–0010. El planificador solo prepara aliases con el ledger real; su ensayo 11→17 es sintético. Las herramientas disponibles no exponen ledger/DDL íntegros ni snapshot nativo restaurable o restore aislado. La exportación lógica privada sirve para cotejar filas, pero no recupera D1 completa.
+Las migraciones del Site y GitHub divergen en 0008–0010. El planificador solo prepara aliases con ledger y esquema reales; el ensayo 11→17 es sintético. Las herramientas actuales no exponen snapshot restaurable ni lectura completa del ledger/DDL.
 
-Sites usa una fuente interna `cloudflare_artifact`, separada del GitHub público. El push no publica. Las operaciones nativas de versión requieren el commit interno vigente y su paquete. Esta sesión no accedió al helper de esa fuente ni preparó el artefacto. El historial de versiones permite volver a código anterior, pero no revierte esquema ni datos.
+El helper oficial de Sites abrió la fuente interna `cloudflare_artifact` del Site existente. Esta fuente es distinta de GitHub: puede empaquetar desde un commit interno, pero no importa automáticamente el `main` público y push no publica. El despliegue alojado aplica las migraciones antes de subir el Worker; por eso un fallo de Worker podría dejar D1 ya migrada, y no se debe asumir rollback de DDL.
 
-La solicitud de soporte está preparada y no se envió: esta sesión no dispone de un canal de envío administrativo. Para completar la preparación se necesita un procedimiento autenticado para copia/restauración aislada, lectura del ledger/esquema y migración incremental del mismo binding, más la ruta para generar el paquete interno desde el commit público. No usar `prepare:sites` como actualización.
+La solicitud se envió al chat autenticado de soporte de OpenAI; la respuesta está pendiente. No se generó paquete porque el plan real depende de una attestation del ledger/esquema. El historial de Sites permite volver al código, no revertir migraciones o datos. No usar `prepare:sites` para actualización.
 
 ## Funcionalidad integrada
 
