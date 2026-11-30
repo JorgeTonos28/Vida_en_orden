@@ -2,9 +2,9 @@
 
 ## Alcance y estado
 
-Esta política agrega autorización WebAuthn temporal del propietario para las operaciones R1/R2 y conserva la firma WebAuthn individual para R3. La migración `0015_married_butterfly.sql` añade exclusivamente dos tablas técnicas: desafíos y autorizaciones del propietario. La página `/approvals/authorization` puede emitir o revocar el permiso; `/api/mcp/authorization` no acepta SQL, no es una herramienta MCP y no modifica datos de negocio.
+PR #26 integró la autorización WebAuthn temporal del propietario para R1/R2 y conservó la firma WebAuthn individual para R3. La migración `0015_married_butterfly.sql` añade exclusivamente dos tablas técnicas: desafíos y autorizaciones del propietario. La página `/approvals/authorization` puede emitir o revocar el permiso; `/api/mcp/authorization` no acepta SQL, no es una herramienta MCP y no modifica datos de negocio.
 
-En la rama que prepara esta política, la ejecución sigue cerrada por `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`. Fusionar, publicar o fijar credenciales no abre esos controles. Para desplegar la primera vez se conserva la ejecución cerrada y se aplica la migración aditiva únicamente con autorización separada.
+Los valores compartidos de origen permanecen `false / false / null`. El runtime productivo solo queda listo cuando las dos variables privadas booleanas valen exactamente `true`, el SHA esperado coincide con el SHA de build embebido y hay credenciales WebAuthn válidas. Un release sin stamp, una compuerta parcial, un SHA mal formado o una discrepancia fallan cerrados. Este PR prepara esa resolución; no configura ni abre variables de ningún Site.
 
 ## Niveles de riesgo calculados en servidor
 
@@ -18,7 +18,7 @@ La clasificación se deriva de las acciones validadas, el delta real del staging
 
 Los umbrales son conservadores y están versionados en `lib/mcp/plans/risk-policy.ts`. Cualquier cambio futuro de umbral o de semántica de una acción debe pasar revisión y pruebas; el nivel presentado por la propuesta se vuelve a calcular al ejecutar y una discrepancia bloquea el commit.
 
-El umbral de RD$50,000 suma los importes de las acciones financieras dentro de **una propuesta**. La variación de liquidez también se compara contra el estado previo de esa propuesta. Esta versión no acumula el total de varias propuestas R2 realizadas durante los cinco días; el permiso limita los tipos de riesgo, pero no impone un techo financiero global para todo el período. Esa exposición debe revisarse antes de habilitar R2 productivo. Para un primer ensayo de una sola tarea R1, se debe cerrar la ejecución de negocio inmediatamente después de verificar su recibo y auditoría.
+El límite provisional de RD$50,000 suma los importes financieros dentro de **una propuesta**. La variación de liquidez también se compara contra el estado previo de esa propuesta. No se acumulan importes de propuestas distintas durante el permiso R1/R2 de cinco días y no existe un límite artificial de una operación por autorización. Por tanto, varias propuestas ordinarias pueden producir una exposición acumulada superior a RD$50,000. El propietario acepta provisionalmente este riesgo; debe revisarse después del uso inicial y antes de cambiar el umbral.
 
 ## Permiso temporal R1/R2
 
@@ -42,10 +42,15 @@ La ejecución R1/R2 no exige una firma biométrica repetida en cada propuesta mi
 
 ## Instalación y verificación por Site
 
-1. Aplicar `0015_married_butterfly.sql` o el manifiesto MCP generado desde esa migración mediante el flujo de esquema aprobado para esa instalación. No editar el ledger manualmente.
-2. Publicar el código con las tres compuertas cerradas y conservar identidad, origen, binding y datos.
-3. Configurar `MCP_PROPOSALS_ENABLED=true`, el origen HTTPS exacto y la credencial fijada por el propietario, mediante configuración privada del Site.
-4. Abrir `/approvals/authorization` solo cuando un release productivo haya sido aprobado y habilitado de forma independiente. La ruta no emite permisos mientras las compuertas estén cerradas o no haya release fijado.
-5. Verificar el estado y las auditorías en D1; luego probar en un entorno aislado. La firma sintética no demuestra intención humana.
-6. Cualquier habilitación productiva requiere autorización separada del propietario y revisión de código/CI. Revertir el código deja las tablas aditivas inactivas; no se recomienda borrarlas como rollback.
+El procedimiento completo de publicación, verificación del respaldo lógico de alcance limitado, autorización de las tres compuertas y recuperación está en [PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md](PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md).
+
+1. Verificar que la instalación tenga el manifiesto MCP v15 requerido. No editar el ledger ni aplicar SQL remoto improvisado.
+2. Para esta activación, el propietario aceptó expresamente operar con el respaldo lógico disponible. Verifica su hash, conteos y referencias dentro de su alcance; no lo describas como copia integral de D1. DDL, ledger, triggers, índices, metadatos del proveedor y filas excluidas pueden requerir reconstrucción independiente. Este riesgo residual no bloquea por sí solo la revisión del PR ni la futura activación.
+3. Preparar y revisar el artefacto del commit exacto. Durante el build, `MCP_BUILD_RELEASE_ID` debe coincidir con el commit de origen usado para guardar la versión; el build incorpora ese SHA al Worker. Verificar que la versión guardada de Sites devuelve el mismo `source.commit_sha`.
+4. Publicar con los tres cierres efectivos en `false / false / null`, manteniendo el Site, binding, permisos y credenciales. Cualquier publicación o cambio de D1 requiere autorización específica.
+5. En la configuración privada del Site, fijar `MCP_PROPOSALS_ENABLED=true`, el origen HTTPS exacto y la credencial WebAuthn del propietario. La compuerta de ejecución sigue cerrada.
+6. Solo después de la revisión final y autorización independiente, fijar privadamente `MCP_BUSINESS_WRITES_ENABLED=true`, `MCP_PRODUCTION_EXECUTION_ENABLED=true` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID` al mismo SHA embebido. Una discrepancia bloquea ejecución.
+7. El propietario inicia personalmente el permiso de cinco días en `/approvals/authorization` con su autenticador. Verificar propuestas y aprobaciones antes de probar cambios reales.
+8. Luego, solo siguiendo instrucciones específicas del propietario, probar crear, modificar y completar tareas reales, verificando persistencia, auditoría e idempotencia. Registrar un gasto pequeño únicamente con todos sus datos confirmados; nunca crear uno ficticio. Probar R3 solo con una operación real expresamente indicada y aprobación WebAuthn para esa propuesta.
+9. Tras cada paso comparar el estado persistido. No corregir balances automáticamente. Un fallo de integridad, dueño, release, autorización, auditoría o idempotencia detiene la secuencia: revocar permiso, cerrar compuertas a `false / false / null` y diagnosticar antes de reintentar.
 

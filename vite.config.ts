@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import vinext from "vinext";
 import { defineConfig } from "vite";
 import hostingConfig from "./.openai/hosting.json";
@@ -10,6 +11,26 @@ const VIDA_EN_ORDEN_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
 
 const { d1, r2 } = hostingConfig;
+
+const RELEASE_SHA = /^[a-f0-9]{40}$/;
+const requestedReleaseId = process.env.MCP_BUILD_RELEASE_ID?.trim() || null;
+if (requestedReleaseId && !RELEASE_SHA.test(requestedReleaseId)) {
+  throw new Error("MCP_BUILD_RELEASE_ID must be a full lowercase Git commit SHA.");
+}
+let sourceCommitId: string | null = null;
+try {
+  const value = execFileSync("git", ["rev-parse", "HEAD"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+  if (RELEASE_SHA.test(value)) sourceCommitId = value;
+} catch {
+  // A prepared Sites archive may not include Git metadata; its caller must stamp the verified source SHA.
+}
+if (requestedReleaseId && sourceCommitId && requestedReleaseId !== sourceCommitId) {
+  throw new Error("MCP_BUILD_RELEASE_ID must match the source commit used for this build.");
+}
+const mcpBuildReleaseId = requestedReleaseId ?? sourceCommitId;
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
@@ -44,6 +65,7 @@ export default defineConfig(async ({ command }) => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
+    define: { __MCP_BUILD_RELEASE_ID__: JSON.stringify(mcpBuildReleaseId) },
     server: {
       ...(managedLinux
         ? { host: "0.0.0.0", allowedHosts: ["terminal.local"] }

@@ -1,21 +1,28 @@
 ## No publicado
 
-### Autorización productiva proporcional al riesgo · 2026-11-29
+### Preparación de release productivo fail-closed · 2026-11-30
+
+- El runtime requiere ambas compuertas privadas exactamente en `true` y que el SHA esperado de release coincida con el commit SHA estampado en el Worker durante el build. La rama pública conserva defaults `false / false / null`.
+- No se añaden topes artificiales por número de acciones ni una caducidad adicional. R1/R2 mantienen cinco días y R3 su aprobación WebAuthn exacta.
+- El umbral provisional de RD$50,000 es por propuesta y no se acumula entre propuestas; la exposición acumulada queda documentada como riesgo aceptado temporalmente.
+- Antes de habilitar negocio se exige export integral D1 y restauración comprobada en una base aislada. No se modificó ni publicó ninguna instalación.
+
+### Autorización proporcional al riesgo integrada · 2026-11-29
 
 - Esta rama añade permiso WebAuthn temporal R1/R2 con vencimiento absoluto de cinco días, revocación, alcance de propietario/instalación/origen/release/catálogo y comprobación en el lote de ejecución.
 - R3 se calcula en servidor según acción, delta, alcance, importe e impacto de liquidez; conserva WebAuthn individual y ventana fija de 60 segundos desde `approved_at`.
 - La captura de propuestas expone campos recibidos, referencias verificadas e inferencias declaradas; los campos obligatorios faltantes y las inferencias que no coinciden bloquean la preparación.
-- Migración aditiva `0015_married_butterfly.sql` añade tablas de desafío y autorización. No se ha aplicado en Sites/D1 y las tres compuertas de escritura permanecen cerradas.
+- Migración aditiva `0015_married_butterfly.sql` agrega tablas de desafío/autorización. No se ejecuta como parte de esta preparación de release.
 - Pruebas focalizadas cubren vencimiento, revocación, bindings, clasificación de riesgo, captura ambigua y denegación de R3 sin firma específica.
 
 ### Instalador portable MCP para ChatGPT Sites · 2026-11-29
 
-- PR #25 está integrado en `main` `d0691fc`; CI aprobado. La ruta administrativa owner-only `/admin/mcp-schema` inspecciona y añade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.
+- PR #25 está integrado en `main`; el `main` actual incluye también PR #26 y CI posterior aprobado. La ruta administrativa owner-only `/admin/mcp-schema` inspecciona y añade el manifiesto fijo desde el binding D1, sin depender del ledger ni recibir SQL arbitrario.
 - Manifiesto versionado derivado de migraciones 0008–0014; comparación de definiciones/columnas, huella del esquema y del manifiesto, CSRF/origen y reintento idempotente.
 - DDL por lote D1, verificación posterior y marca/auditoría MCP; no toca registros de negocio, historial de migraciones ni compuertas de ejecución.
 - Siete regresiones focalizadas del instalador y 199 pruebas MCP pasaron antes de su integración; el CI de PR #25 aprobó. No hay instalación productiva verificada por esta evidencia.
 
-- PR #23 integró la autorización R3 ligada a la aprobación WebAuthn de la propuesta exacta. El PR #26 propone la autorización temporal R1/R2; los gates siguen desactivados y no hay migraciones ni escrituras productivas.
+- PR #23 integró la autorización R3 por propuesta y PR #26 la autorización temporal R1/R2. El PR actual prepara un SHA de build verificable y compuertas privadas estrictas; no modifica Sites/D1 ni activa negocio.
 
 # Historial de cambios
 

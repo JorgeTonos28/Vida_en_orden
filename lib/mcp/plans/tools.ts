@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { McpIdentity } from "../auth.ts";
-import { MCP_BUSINESS_WRITES_ENABLED } from "../future-contracts.ts";
 import { actionRegistry } from "./catalog.ts";
 import type { ProposalEngine } from "./engine.ts";
 import { PlanError } from "./types.ts";
@@ -53,7 +52,6 @@ export async function callProposalTool(name:string,input:Record<string,unknown>,
   case "prepare_non_financial_reversal":{const args=argumentsFor(schemas.prepare_non_financial_reversal,input);return engine.prepareReversal(args.proposal_id,args.revision);}
   case "commit_approved_change_plan":{
    const args=argumentsFor(schemas.commit_approved_change_plan,input);
-   if(!MCP_BUSINESS_WRITES_ENABLED)throw new PlanError("writes_disabled","Las escrituras MCP reales permanecen deshabilitadas.",403);
    return engine.commitFromMcp(args.proposal_id,args.revision,args.digest,args.idempotency_key);
   }
   case "get_approval_status":case "request_approval":break;
