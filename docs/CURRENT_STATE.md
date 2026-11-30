@@ -1,6 +1,14 @@
 # Estado actual reproducible
 
-## Corte auditado · 30 de noviembre de 2026
+## Actualización posterior al cierre técnico · 30 de noviembre de 2026
+
+- El PR #33 de estabilización MCP fue fusionado en GitHub; nuevo commit integrado `bd1c2a4be997303051e3455664ea9db051e08546`. Su CI del HEAD revisado pasó antes de fusionar; la publicación del Site sigue siendo una operación independiente.
+- Las correcciones de validación de categorías financieras y verificación de recibos WebAuthn R1/R2/R3 están **integradas en GitHub**, pero no se declaran publicadas ni probadas en la instalación original por esta fusión.
+- El proceso cotidiano **Sites-first** fue guardado anteriormente en la fuente interna de Sites; las instrucciones públicas de GitHub se están armonizando documentalmente para evitar PR por cada cambio pequeño. La fuente privada exacta de Sites y su manifiesto de sincronización no están disponibles en este checkout y no se declaran reconciliados archivo por archivo.
+- El Site conserva su última versión reportada v63 hasta que su propietario/entorno oficial confirme otra publicación. No copiar la fuente antigua ni modificar D1, permisos, release o WebAuthn para sincronizar documentación.
+- Para fusionar cambios futuros entre las dos fuentes seguir [SITES_GITHUB_SYNC](SITES_GITHUB_SYNC.md) y [SITES_FIRST_RECONCILIATION](SITES_FIRST_RECONCILIATION.md).
+
+## Corte auditado histórico · 30 de noviembre de 2026
 
 - GitHub `main`: `9250746205718dceea9cbb39a078838725e291e2`. PR #32 está integrado; su comprobación de CI asociada al HEAD aparece aprobada. El conector consultado no devolvió un workflow ni un status independiente para el SHA de merge, por lo que este documento no afirma haber observado una segunda ejecución de post-merge.
 - Site original: v63 según el registro privado de sincronización. La comparación de árboles confirmó que el código de aplicación compartido coincide con `main`; las diferencias existentes antes del sprint eran cinco documentos Sites-first y configuración privada de build. Esas diferencias se conservaron y no se copiaron al repositorio.

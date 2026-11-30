@@ -30,13 +30,21 @@ No incrustes valores personales como patrones de un auditor: usa reglas genéric
 
 Una retirada histórica requiere inventariar ramas, tags, PR, forks, Actions y cachés. Sigue `docs/HISTORY_SANITIZATION_PLAN.md`: prepara y prueba primero un candidato local sin red. Cualquier publicación de raíz nueva, reemplazo de historia, cambio de visibilidad o eliminación de repositorio/fork exige aprobación específica del objetivo y del procedimiento. No desactives ni omitas protecciones. No merges ni copies `.git` de clones anteriores a una distribución nueva.
 
+## Flujo de trabajo Sites-first y GitHub diferido
+
+Para cambios cotidianos del Site existente, **Sites es la fuente activa de trabajo**: el agente debe leer su fuente interna más reciente antes de editar, preservar todas las diferencias todavía no sincronizadas, aplicar pruebas proporcionales al riesgo y guardar/publicar solo mediante el mecanismo oficial de Sites. **No se exige rama, PR, CI o merge de GitHub por cada ajuste ordinario.** Si el propietario pide solo un ajuste visual o funcional habitual, no sincronices GitHub sin una orden expresa.
+
+GitHub `main` conserva la versión oficial estable y revisada del código compartido. Cuando el propietario ordene «Sincroniza GitHub», comparar el Site actual, la última base reconciliada y el `main` vigente; integrar con comparación de tres vías o equivalente trazable. No reemplazar cambios de Sites ni importar a GitHub secretos, variables, datos, respaldos, identificadores internos o el registro privado `.openai/sites-sync-state.json`. En GitHub sigue siendo obligatorio usar PR, CI y los controles de revisión para integrar cambios.
+
+Los cambios de migraciones, seguridad, WebAuthn, contratos MCP, permisos, finanzas o esquema requieren revisión y pruebas reforzadas; el flujo rápido no implica menos seguridad. Al publicar una nueva versión, verificar el SHA real de fuente y el `MCP_BUILD_RELEASE_ID` embebido; debe coincidir con el release privado esperado. Una autorización WebAuthn vinculada al release anterior no se reutiliza. Las escrituras deben fallar cerradas si hay desacuerdo y reanudarse solo mediante los mecanismos oficiales de actualización de release y autorización del propietario. Ver [procedimiento Sites-first](docs/SITES_GITHUB_SYNC.md).
+
 ## Ramas y pull requests
 
 `main` representa la última versión integrada, estable y verificada.
 
 La configuración deseada para `main` es: pull request obligatorio, CI obligatorio y satisfactorio, sin force-push ni eliminación de la rama, y revisión humana antes del merge. El estado efectivo de las reglas debe comprobarse en GitHub; si la cuenta no permite leer o modificar branch protection/rulesets, sigue el procedimiento manual de `docs/COLLABORATION.md` y no declares la protección aplicada.
 
-Para cada cambio posterior a la inicialización:
+Para cada cambio que se vaya a integrar en GitHub (incluidas sincronizaciones por lotes desde Sites):
 
 1. Sincroniza `main` con `git fetch origin` y `git pull --ff-only`.
 2. Crea una rama `feature/`, `fix/`, `docs/` o `chore/` con un alcance claro.
@@ -91,7 +99,7 @@ No declares aprobada una comprobación que no pudiste ejecutar. El script `scrip
 
 `verify:schema` ejecuta Drizzle en una copia temporal y exige cero migraciones nuevas; además comprueba que el manifiesto del instalador sigue derivando de las migraciones. `verify:worker`, después del build, arranca el Worker compilado sobre HTTPS loopback y D1 temporal, prueba las 31 lecturas, aprobación criptográfica sintética, denegaciones y QA de la interfaz. `verify:sites` usa una proyección sintética de la fase 2, siembra solo datos de prueba, ejecuta el diagnóstico/DDL/reintento por la ruta HTTP del Worker con binding D1 y compara lecturas financieras antes/después. Nunca usa un Site, D1 remota ni credencial real. `qa-v2.mjs` rechaza destinos que no sean loopback y redirecciones; conserva esa restricción.
 
-`npm run audit:public` inspecciona la fuente versionada, sin imprimir valores detectados. Su modo `-- --history` inspecciona todos los objetos locales, también los inalcanzables; no demuestra por sí solo la retirada de refs o cachés del servidor. Mientras el saneamiento remoto esté pendiente, CI verde no equivale a historial limpio. El mandato del responsable del 24 de noviembre de 2026 autoriza implementar secuencialmente las fases 3–7 en ramas dependientes. El riesgo histórico no bloquea ese desarrollo y no se continúa la sustitución del repositorio. Las escrituras reales MCP siguen deshabilitadas hasta demostrar aprobación humana en la plataforma.
+`npm run audit:public` inspecciona la fuente versionada, sin imprimir valores detectados. Su modo `-- --history` inspecciona todos los objetos locales, también los inalcanzables; no demuestra por sí solo la retirada de refs o cachés del servidor. Mientras el saneamiento remoto esté pendiente, CI verde no equivale a historial limpio. El mandato del responsable del 24 de noviembre de 2026 autoriza implementar secuencialmente las fases 3–7 en ramas dependientes. El riesgo histórico no bloquea ese desarrollo y no se continúa la sustitución del repositorio. Las escrituras MCP permanecen cerradas por defecto y solo pueden habilitarse en instalaciones autorizadas por mecanismos de release y WebAuthn comprobados; no deduzcas el estado operativo de los defaults compartidos.
 
 ## Datos, migraciones y compatibilidad
 
@@ -110,7 +118,7 @@ No declares aprobada una comprobación que no pudiste ejecutar. El script `scrip
 - Toda ejecución nueva exige autorización válida dentro de `ProposalEngine.commit()`, también por llamada directa; el transporte no sustituye esa guarda. Los fixtures positivos usan permisos sintéticos firmados mediante la política real, sin bypass de tests. Recuperar un recibo ya confirmado es lectura y no vuelve a ejecutar negocio.
 - El servidor debe fallar cerrado sin identidad o sin política de propietario.
 - Las consultas MCP deben permanecer tipadas, acotadas, paginadas y de solo lectura.
-- Las 31 lecturas conservan `readOnlyHint=true` y `destructiveHint=false`. Las herramientas opt-in de propuestas declaran sus efectos de metadatos con anotaciones correctas; no equivalen a escritura de negocio. Mantén `businessWritesEnabled=false` en fábrica y transporte hasta demostrar aprobación humana real en plataforma y revisión autorizada.
+- Las 31 lecturas conservan `readOnlyHint=true` y `destructiveHint=false`. Las herramientas opt-in de propuestas declaran sus efectos de metadatos con anotaciones correctas; no equivalen a escritura de negocio. Mantén la configuración compartida cerrada por defecto; el estado efectivo de escrituras productivas se valida con las compuertas privadas, el release y la autorización WebAuthn del propietario.
 - La distribución compartida conserva `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null`. Un perfil privado QA armado requiere revisión independiente del artefacto, autorización administrativa específica y permiso WebAuthn propio ligado a proyecto/origen/D1/owner/release/catálogo. Nunca portar ese overlay o permiso a main u otra instalación; cada propuesta necesita además su aprobación humana. Ver QA_EXECUTION_SECURITY_REVIEW. Las firmas sintéticas solo prueban aislamiento local, no intención humana ni ejecución alojada.
 - Reutiliza los servicios y cálculos de dominio existentes; no crees un segundo motor financiero.
 - Para la activación actual, el propietario aceptó el riesgo residual del respaldo lógico disponible. Documenta su alcance y exclusiones; no lo presentes como snapshot integral ni bloquees este trabajo solo por no tener export nativo. No restaures sobre la base viva.
