@@ -1,3 +1,5 @@
+export const PRODUCTION_R3_APPROVAL_WINDOW_MS = 60_000;
+
 export type ExecutionMode = "production" | "synthetic-qa";
 export type ExecutionGateEnvironment = {
   MCP_BUSINESS_WRITES_ENABLED?: string;
