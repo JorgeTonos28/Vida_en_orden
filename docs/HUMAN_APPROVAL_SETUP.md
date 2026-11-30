@@ -2,7 +2,7 @@
 
 ## Estado de seguridad
 
-El código integrado conserva las 31 herramientas de lectura y expone las herramientas de propuestas y aprobaciones mediante la configuración MCP correspondiente. La autorización productiva está preparada en código, pero sigue desarmada: `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID=null`. Ningún permiso `synthetic-qa`, argumento `confirmed: true` ni cambio aislado de configuración habilita escrituras de negocio. La fusión del código no configura credenciales ni acredita una aprobación humana alojada.
+El código integrado conserva las herramientas de lectura y expone propuestas/aprobaciones según la configuración MCP. En `main`, los valores por defecto siguen fail-closed (`false / false / null`). El runtime productivo solo queda armado cuando ambas variables booleanas privadas valen exactamente `true`, el SHA de release esperado coincide con el SHA que el build estampó en el Worker y existe una credencial WebAuthn válida. Un permiso `synthetic-qa`, `confirmed: true`, un build sin SHA o un cambio parcial de variables no habilita producción.
 
 Las propuestas caducan en diez minutos. La aprobación firma un desafío aleatorio vinculado en D1 al propietario, propuesta, revisión y digest. El endpoint humano exige identidad de Sites, política owner-only, origen HTTPS exacto, CSRF y WebAuthn con presencia/verificación de usuario. El modelo no dispone de herramienta approve ni de inscripción de claves de confianza.
 
@@ -38,7 +38,7 @@ Todavía **no autorizada por esta entrega**: las escrituras productivas no está
 
 La política de autorización proporcional al riesgo y el permiso de cinco días se documentan en [MCP_RISK_BASED_WRITE_AUTHORIZATION.md](MCP_RISK_BASED_WRITE_AUTHORIZATION.md). R1/R2 usan un permiso WebAuthn del propietario con alcance, instalación, origen, release y catálogo limitados; su vencimiento absoluto parte de `authorized_at`, admite revocación y se vuelve a validar por operación y dentro del lote atómico. R3 continúa con WebAuthn por propuesta y la caducidad fija de 60 segundos desde `approved_at`. El contrato de preparación muestra campos declarados como expresos, referencias del Site que se verificaron e inferencias declaradas; el servidor bloquea valores requeridos faltantes.
 
-Esta preparación no cambia las compuertas compartidas ni la configuración de ningún Site. El permiso temporal no puede emitirse mientras la ejecución productiva esté cerrada y no haya release aprobado.
+El PR de preparación no cambia variables, publica Sites ni habilita ejecución. El permiso temporal no puede emitirse mientras la configuración productiva no esté completa y aprobada.
 
 ### Autorización productiva R3 por propuesta
 
@@ -46,11 +46,15 @@ La política productiva vuelve a leer y verificar la aprobación WebAuthn exacta
 
 ### Condiciones para cualquier habilitación futura
 
-Antes de una futura habilitación se requiere un cambio de código explícito, revisado y con CI aprobado; configurar fuera del repositorio una credencial WebAuthn fijada para el propietario y el origen exacto del Site; identificar el release exacto revisado; validar el flujo en un entorno aislado; y obtener la autorización administrativa y del propietario para publicar y habilitarlo. Solo entonces podría fijarse un release productivo en código y abrirse el gate en un cambio posterior revisable. No hay activación alojada ni configuración productiva realizada por este PR.
+Antes de habilitar producción: CI y revisión deben estar aprobados; hay que demostrar un respaldo integral de D1 restaurado en aislamiento; publicar el artefacto de un commit exacto cuyo SHA se haya estampado durante el build; comprobar que Sites reporta ese mismo SHA; conservar la credencial y el origen fijados por el propietario; y obtener autorización específica para publicar y configurar las variables privadas. Las dos compuertas booleanas y el SHA se configuran fuera del repositorio, sin relajar WebAuthn ni los controles de ejecución. Este PR no publica, no cambia variables y no activa escrituras.
 
 Para R3, la autorización para ejecutar comienza en el `approved_at` de la misma fila de aprobación asociada a la evidencia WebAuthn y vence a los 60 segundos. Se exige `now >= approved_at` y `now < approved_at + 60_000`; el vencimiento entregado al motor es el mínimo entre la expiración de la propuesta y `approved_at + 60_000`. Cada comprobación vuelve a verificar la evidencia, pero no renueva ni desplaza ese plazo. El TTL propio de la propuesta (hasta diez minutos) no extiende la ventana posterior a la firma. R1/R2 usan la política temporal de cinco días y nunca pueden usarla para R3.
 
 Para retirar una credencial, quitarla de la configuración de esa instalación y cancelar propuestas pendientes/aprobadas antes de cualquier activación futura. No registrar claves nuevas a través de MCP. Ante pérdida/compromiso de una credencial, usar el control administrativo del Site y no publicar sus valores.
+
+## Release productivo
+
+La preparación reproducible y el orden exacto de respaldo, publicación, activación R1/R2 y aprobación R3 están en [PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md](PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md). El release ID de runtime debe coincidir con el SHA compilado en el Worker y con `source.commit_sha` de la versión guardada. No se debe derivar el ID únicamente de la variable de ejecución que se está validando.
 
 ## Migración y rollback
 

@@ -1,10 +1,11 @@
 /**
- * Contratos reservados para Fase 3. No están registrados como herramientas y
- * no contienen lógica capaz de escribir datos de negocio.
+ * Shared-build defaults are fail-closed. A Site runtime may honor private
+ * production gates only when its configured release SHA matches the SHA
+ * embedded in the built Worker.
  */
 export const MCP_BUSINESS_WRITES_ENABLED = false as const;
 
-/** Product-specific per-proposal WebAuthn authorization remains unarmed until a reviewed production activation. */
+/** Default-off production gates; per-Site values are validated in plans/runtime.ts. */
 export const MCP_PRODUCTION_EXECUTION_ENABLED = false as const;
 export const MCP_PRODUCTION_EXECUTION_RELEASE_ID: string | null = null;
 
