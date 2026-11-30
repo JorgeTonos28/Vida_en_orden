@@ -828,7 +828,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       const obligation = occurrence ? await database.prepare("SELECT * FROM finance_obligations WHERE id=? AND owner_id=?").bind(occurrence.obligation_id, ownerId).first<Row>() : null;
       if (!occurrence || !obligation) throw new DomainReferenceError("La obligación vinculada no existe");
       const paid = Math.max(0, Number(occurrence.paid_minor || 0) - oldAmount + amountMinor);
-      if (paid > Number(occurrence.expected_minor || 0)) throw new Error("El nuevo importe supera el saldo esperado de la obligación");
+      const variableMode = type === "income"
+        ? paymentMode(obligation.income_payment_mode) === "variable"
+        : paymentMode(obligation.expense_payment_mode) === "variable";
+      if (!variableMode && paid > Number(occurrence.expected_minor || 0)) throw new Error("El nuevo importe supera el saldo esperado de la obligación");
       const oldConsumed = Number(transaction.reservation_consumed_minor || 0);
       const availableBefore = Number(obligation.reserved_minor || 0) + oldConsumed;
       const consumed = String(transaction.type) === "expense" ? Math.min(availableBefore, amountMinor) : 0;

@@ -1,5 +1,11 @@
 ## No publicado
 
+### Cierre variable y edición de pagos vinculados · 2026-11-30
+
+- La edición de movimientos vinculados respeta la modalidad de la obligación: las variables admiten actualizar el método de pago cuando su cierre real supera el esperado; las fijas conservan la validación del tope esperado.
+- Se añaden regresiones sintéticas para transferencia al mismo banco en una obligación variable con cierre excedente y para conservar el rechazo en modalidad fija.
+- Sin cambios de esquema, migraciones ni datos productivos.
+
 ### Empaquetado compatible para Sites existente · 2026-11-30
 
 - El modo predeterminado `native` sigue copiando intactas las migraciones canónicas para un Site nuevo.

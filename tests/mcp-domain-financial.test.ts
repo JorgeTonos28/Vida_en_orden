@@ -76,6 +76,38 @@ test("pago parcial, recurrencia y anulación restauran ocurrencia/reserva sin du
  }finally{f.close();}
 });
 
+test("edición de pago variable conserva un cierre por encima del importe esperado",async()=>{
+ const f=domainFixture();try{
+  const [account,,category]=await setup(f);
+  const made=await f.run([a("o","finance.obligation.create",{title:"Synthetic variable once",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,nextDueDate:date,frequency:"once",expensePaymentMode:"variable"})]);
+  const obligation=made.receipt.results[0].entityId!;
+  const occurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(obligation)?.id);
+  const paid=await f.run([a("pay","finance.obligation.pay",{occurrenceId:occurrence,amountMinor:1100,occurredOn:date})]);
+  const transaction=paid.receipt.results[0].entityId!;
+  await f.run([a("edit","finance.transaction.update_amount",{id:transaction,amountMinor:1100,paymentMethod:"transfer",counterpartyBank:"Synthetic Bank",transferMode:"same_bank"})]);
+  const row=f.sqlite.prepare("SELECT amount_minor,payment_method,counterparty_bank,transfer_mode FROM finance_transactions WHERE id=?").get(transaction)!;
+  assert.equal(row.amount_minor,1100);
+  assert.equal(row.payment_method,"transfer");
+  assert.equal(row.counterparty_bank,"Synthetic Bank");
+  assert.equal(row.transfer_mode,"same_bank");
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=?").get(occurrence)?.n,1);
+  assert.deepEqual(f.sqlite.prepare("SELECT paid_minor,status FROM finance_obligation_occurrences WHERE id=?").get(occurrence),{paid_minor:1100,status:"paid"});
+ }finally{f.close();}
+});
+
+test("edición de pago fijo conserva el límite del importe esperado",async()=>{
+ const f=domainFixture();try{
+  const [account,,category]=await setup(f);
+  const made=await f.run([a("o","finance.obligation.create",{title:"Synthetic fixed once",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,nextDueDate:date,frequency:"once",expensePaymentMode:"fixed"})]);
+  const obligation=made.receipt.results[0].entityId!;
+  const occurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(obligation)?.id);
+  const paid=await f.run([a("pay","finance.obligation.pay",{occurrenceId:occurrence,amountMinor:1100,occurredOn:date})]);
+  const transaction=paid.receipt.results[0].entityId!;
+  await assert.rejects(()=>f.engine.prepare([a("edit","finance.transaction.update_amount",{id:transaction,amountMinor:1100,paymentMethod:"transfer",counterpartyBank:"Synthetic Bank",transferMode:"same_bank"})]),/El nuevo importe supera el saldo esperado de la obligación/);
+  assert.equal(f.sqlite.prepare("SELECT payment_method FROM finance_transactions WHERE id=?").get(transaction)?.payment_method,"standard");
+ }finally{f.close();}
+});
+
 test("concurrencia de pagos confirma una sola propuesta y reintentos devuelven el recibo",async()=>{
  const f=domainFixture();try{
   const [account,,category]=await setup(f);
