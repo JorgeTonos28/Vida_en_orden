@@ -81,7 +81,7 @@ Se actualizaron ROADMAP, CURRENT_STATE, MCP_CURRENT_STATE, MCP_PARITY_MATRIX, OP
 | Worker | `npm run verify:worker`: aprobado con Worker local, datos sintéticos y certificado de loopback. |
 | Sites | `npm run verify:sites`: aprobado con proyección de esquema Sites sintética; DDL MCP idempotente en la base local de prueba. No contactó el Site original. |
 | Upgrade / recuperación | `npm run verify:upgrade`: aprobado en fixture local sintético; rollback del fallo, restauración de ledger, repetición sin cambios y preservación de datos verificadas. El ledger nativo de Sites no es accesible desde esta prueba (`sitesLedgerVerified=false`, `sitesUpgradeVerified=false`). |
-| CI del PR final | Pendiente de push/creación del PR. No se fusionará automáticamente. |
+| CI completo del PR #33 | Aprobado en la revisión del commit de implementación `1a9e981644aadc73af810323b26f2dc896088f7d`, workflow `46487249878`; todas las etapas del job `verify` terminaron correctamente. El cierre documental posterior del PR dispara una nueva ejecución de CI antes de la revisión/fusión. |
 | QA sobre D1 productiva | Ninguna prueba de escritura ni migración. Solo lectura de salud, perfil, capacidades y referencias. |
 
 La instalación reproducible se ejecutó con `npm ci`. También hubo advertencias del entorno sobre `http-proxy` de npm, proxy de Wrangler y carga/esbuild de dependencias; no impidieron la instalación ni las pruebas. La CI del PR aún debe confirmar la matriz GitHub de `.github/workflows/ci.yml`.
