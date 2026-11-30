@@ -91,7 +91,9 @@ test("edición de pago variable conserva un cierre por encima del importe espera
   assert.equal(row.counterparty_bank,"Synthetic Bank");
   assert.equal(row.transfer_mode,"same_bank");
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=?").get(occurrence)?.n,1);
-  assert.deepEqual(f.sqlite.prepare("SELECT paid_minor,status FROM finance_obligation_occurrences WHERE id=?").get(occurrence),{paid_minor:1100,status:"paid"});
+  const closed=f.sqlite.prepare("SELECT paid_minor,status FROM finance_obligation_occurrences WHERE id=?").get(occurrence)!;
+  assert.equal(closed.paid_minor,1100);
+  assert.equal(closed.status,"paid");
  }finally{f.close();}
 });
 
