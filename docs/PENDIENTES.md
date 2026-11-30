@@ -4,6 +4,7 @@ Este archivo es el registro persistente de decisiones y mejoras pospuestas. No i
 
 ## Pendientes del cierre MCP · 30 de noviembre de 2026
 
+- El PR #33 ya se fusionó en GitHub. Sus correcciones de código **no se declaran publicadas en Sites**. La política Sites-first se está armonizando en la documentación pública; la comparación literal de los cinco documentos de la fuente interna y la actualización de su registro privado se harán exclusivamente con la herramienta oficial de Sites al solicitar la reconciliación. No sobrescribir ediciones posteriores ni copiar manifiesto privado.
 - Reconciliar, bajo orden explícita de sincronización Sites/GitHub, los cambios del PR de cierre con la fuente de Sites más reciente. Mantener su configuración privada, manifiesto de sincronización y modo `existing-site-code-only`; no publicar solo porque el PR se fusione.
 - Completar aceptación humana solo cuando aplique: validación visual del Site y uso móvil/voz según disponibilidad de la plataforma; pruebas de host/cuotas si Sites expone métricas. No marcar resultados sin evidencia.
 - Reservar cualquier prueba R3 productiva para una operación real que el propietario indique y apruebe mediante WebAuthn; no crear datos sintéticos en la D1 real.
