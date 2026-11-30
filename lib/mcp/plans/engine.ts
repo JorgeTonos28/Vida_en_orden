@@ -1,7 +1,7 @@
 import { financialImpact } from "./financial-impact.ts";
 import { initializeRuntimeMetadata, runtimeMetadata, requireRuntimeSchema, requireRuntimeMetadata, MCP_METADATA_VERSION } from "./metadata.ts";
 import { webAuthnVerifier } from "./approval.ts";
-import { DomainReferenceError } from "../../domain/errors.ts";
+import { DomainReferenceError, DomainValidationError } from "../../domain/errors.ts";
 import { executionCatalogDigest, MAX_QA_PERMIT_MS, qaExecutionAuthorizationSchema, type ExecutionAuthorization } from "./qa-execution-policy.ts";
 import { MAX_PRODUCTION_EXECUTION_WINDOW_MS } from "./production-execution-policy.ts";
 import { TEMPORARY_AUTHORIZATION_MS } from "./temporary-authorization.ts";
@@ -186,6 +186,7 @@ export class ProposalEngine {
         try { value = await runWithDomainDatabase(stage, () => definition.execute(this.options.actor, validated.data), () => now); }
         catch (error) {
           if (error instanceof DomainReferenceError) throw new PlanError("reference_not_found", "Una referencia no existe o no está disponible en el alcance autorizado.", 404);
+          if (error instanceof DomainValidationError && error.code === "category_type_mismatch") throw new PlanError("category_type_mismatch", error.message, 422);
           throw error; // Infrastructure and unknown failures must not be misclassified.
         }
         const tables = BUSINESS_TABLES.filter(table=>touched.has(table.name));
@@ -375,9 +376,40 @@ export class ProposalEngine {
     const stillMatches=proposal.payload.changes.every((change,index)=>canonicalize(rows[index].results[0]||null)===canonicalize(change.after));
     const revisionMatches=Number((rows.at(-1)?.results[0] as {business_revision:number})?.business_revision)===receipt.revisionAfter;
     const evidence=await this.database.prepare("SELECT challenge,credential_id,evidence FROM mcp_approval_evidence WHERE proposal_id=? AND revision=? AND owner_id=? AND digest=?").bind(proposalId,revision,this.owner(),receipt.digest).first<{challenge:string;credential_id:string;evidence:string}>();
-    let signatureVerified=false,channel="missing";
-    if(evidence){try{const archived=JSON.parse(evidence.evidence) as {channel:string;origin:string;publicKey:string;proof:unknown};channel=archived.channel;if(channel==="webauthn"){const verified=await webAuthnVerifier({origin:archived.origin,credentials:[{ownerId:this.owner(),id:evidence.credential_id,publicKey:archived.publicKey}]}).verify(archived.proof,evidence.challenge,this.options.actor);signatureVerified=verified.credentialId===evidence.credential_id;}}catch{signatureVerified=false;}}
-    return {receiptPresent:true,digestVerified,stillMatches,revisionMatches,checkedRows:proposal.payload.changes.length,approvalEvidence:{channel,signatureVerifiedAgainstRecordedKey:signatureVerified},note:revisionMatches?"Verificación actual del diff persistido.":"Hubo cambios posteriores; el recibo original conserva su estado histórico."};
+    let approvalEvidence:Record<string,unknown>;
+    if(evidence){
+      let signatureVerified=false,channel="unavailable";
+      try{const archived=JSON.parse(evidence.evidence) as {channel:string;origin:string;publicKey:string;proof:unknown};channel=archived.channel;if(channel==="webauthn"){const verified=await webAuthnVerifier({origin:archived.origin,credentials:[{ownerId:this.owner(),id:evidence.credential_id,publicKey:archived.publicKey}]}).verify(archived.proof,evidence.challenge,this.options.actor);signatureVerified=verified.credentialId===evidence.credential_id;}}catch{signatureVerified=false;}
+      approvalEvidence={mechanism:"proposal_webauthn",channel,verificationStatus:signatureVerified?"verified":"invalid_or_unavailable",signatureVerifiedAgainstRecordedKey:signatureVerified};
+    }else{
+      const use=await this.database.prepare("SELECT created_at,metrics FROM mcp_plan_audit WHERE proposal_id=? AND revision=? AND owner_id=? AND event='temporary_authorization_used' ORDER BY created_at DESC LIMIT 1").bind(proposalId,revision,this.owner()).first<{created_at:number;metrics:string}>();
+      if(use&&proposal.payload.risk!=="R3"){
+        let grantVerified=false,authorizationId:string|undefined;
+        let grantSummary:Record<string,unknown>={};
+        try{
+          const metrics=JSON.parse(use.metrics) as Record<string,unknown>;
+          authorizationId=typeof metrics.authorizationId==="string"?metrics.authorizationId:undefined;
+          if(!authorizationId||metrics.policy!=="temporary-owner")throw new Error("missing temporary authorization reference");
+          const grant=await this.database.prepare("SELECT authorization_id,owner_id,installation_id,origin,release_id,catalog_digest,risk_scope,credential_id,challenge,evidence,authorized_at,expires_at,revoked_at FROM mcp_owner_authorizations WHERE authorization_id=? AND owner_id=? AND installation_id=?").bind(authorizationId,this.owner(),proposal.payload.installationId).first<{authorization_id:string;owner_id:string;installation_id:string;origin:string;release_id:string;catalog_digest:string;risk_scope:string;credential_id:string;challenge:string;evidence:string;authorized_at:number;expires_at:number;revoked_at:number|null}>();
+          if(!grant)throw new Error("temporary authorization record unavailable");
+          const executedAt=Number(use.created_at),releaseId=proposal.payload.executionReleaseId,catalogDigest=proposal.payload.executionCatalogDigest;
+          const expectedPermitDigest=await digest({domain:"vida-en-orden/temporary-owner-authorization/v1",authorizationId:grant.authorization_id,ownerId:grant.owner_id,installationId:grant.installation_id,origin:grant.origin,releaseId:grant.release_id,catalogDigest:grant.catalog_digest,riskScope:grant.risk_scope,authorizedAt:grant.authorized_at,expiresAt:grant.expires_at,challenge:grant.challenge,credentialId:grant.credential_id});
+          const origin=new URL(grant.origin);
+          const bound=grant.owner_id===this.owner()&&grant.installation_id===proposal.payload.installationId&&grant.release_id===releaseId&&grant.catalog_digest===catalogDigest&&grant.risk_scope==="R1,R2"&&Number.isSafeInteger(executedAt)&&grant.authorized_at<=executedAt&&executedAt<grant.expires_at&&(grant.revoked_at===null||grant.revoked_at>=executedAt)&&grant.expires_at===grant.authorized_at+TEMPORARY_AUTHORIZATION_MS&&origin.protocol==="https:"&&origin.origin===grant.origin&&metrics.releaseId===grant.release_id&&metrics.expiresAt===grant.expires_at&&metrics.permitDigest===expectedPermitDigest&&(metrics.origin===undefined||metrics.origin===grant.origin)&&(metrics.catalogDigest===undefined||metrics.catalogDigest===grant.catalog_digest)&&(metrics.installationId===undefined||metrics.installationId===grant.installation_id)&&(metrics.authorizedAt===undefined||metrics.authorizedAt===grant.authorized_at)&&(metrics.riskScope===undefined||canonicalize(metrics.riskScope)==='["R1","R2"]');
+          if(!bound)throw new Error("temporary authorization binding mismatch");
+          const archived=JSON.parse(grant.evidence) as {channel:string;origin:string;publicKey:string;proof:unknown};
+          if(archived.channel!=="webauthn"||archived.origin!==grant.origin||!archived.publicKey||archived.proof===undefined)throw new Error("temporary authorization WebAuthn evidence unavailable");
+          const verified=await webAuthnVerifier({origin:grant.origin,credentials:[{ownerId:grant.owner_id,id:grant.credential_id,publicKey:archived.publicKey}]}).verify(archived.proof,grant.challenge,this.options.actor);
+          grantVerified=verified.credentialId===grant.credential_id;
+          if(!grantVerified)throw new Error("temporary authorization credential mismatch");
+          const challengeRecord=await this.database.prepare("SELECT used,owner_id,installation_id,origin,release_id,catalog_digest,created_at,expires_at FROM mcp_owner_authorization_challenges WHERE challenge=? AND owner_id=? AND installation_id=?").bind(grant.challenge,grant.owner_id,grant.installation_id).first<{used:number;owner_id:string;installation_id:string;origin:string;release_id:string;catalog_digest:string;created_at:number;expires_at:number}>();
+          if(!challengeRecord||Number(challengeRecord.used)!==1||challengeRecord.origin!==grant.origin||challengeRecord.release_id!==grant.release_id||challengeRecord.catalog_digest!==grant.catalog_digest||challengeRecord.expires_at<=grant.authorized_at||challengeRecord.created_at>grant.authorized_at)throw new Error("temporary authorization challenge binding mismatch");
+          grantSummary={authorizationId:grant.authorization_id,scope:["R1","R2"],releaseBound:true,catalogBound:true,ownerBound:true,installationBound:true,originBound:true,authorizedAt:grant.authorized_at,expiresAt:grant.expires_at,verifiedAt:executedAt};
+        }catch{grantVerified=false;grantSummary={...(authorizationId?{authorizationId}:{})};}
+        approvalEvidence={mechanism:"temporary_owner_webauthn",channel:"webauthn_temporary",verificationStatus:grantVerified?"verified":"invalid_or_unavailable",authorizationGrantVerified:grantVerified,signatureVerifiedAgainstRecordedKey:null,...grantSummary};
+      }else approvalEvidence={mechanism:"unavailable",channel:"missing",verificationStatus:"not_recorded",signatureVerifiedAgainstRecordedKey:null};
+    }
+    return {receiptPresent:true,digestVerified,stillMatches,revisionMatches,checkedRows:proposal.payload.changes.length,approvalEvidence,note:revisionMatches?"Verificación actual del diff persistido.":"Hubo cambios posteriores; el recibo original conserva su estado histórico."};
   }
   async commitFromMcp(proposalId:string,revision:number,fingerprint:string,key:string):Promise<ExecutionReceipt>{
     if(!this.executionEnabled()||!this.options.authorizeExecution)throw new PlanError("writes_disabled","Las escrituras MCP reales permanecen deshabilitadas.",403);
@@ -434,7 +466,7 @@ export class ProposalEngine {
     }
     const statements = [this.database.prepare(guardSql).bind(...guardBindings)];
     const authorizationEvent=executionAuthorization.policy==="production"?"production_execution_authorized":executionAuthorization.policy==="temporary-owner"?"temporary_authorization_used":"qa_execution_authorized";
-    statements.push(this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),this.owner(),proposalId,revision,authorizationEvent,this.now().getTime(),JSON.stringify({policy:executionAuthorization.policy??"synthetic-qa",expiresAt:executionAuthorization.expiresAt,releaseId:executionAuthorization.releaseId,permitDigest:executionAuthorization.permitDigest,...(executionAuthorization.authorizationId?{authorizationId:executionAuthorization.authorizationId}:{})})));
+    statements.push(this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),this.owner(),proposalId,revision,authorizationEvent,this.now().getTime(),JSON.stringify({policy:executionAuthorization.policy??"synthetic-qa",expiresAt:executionAuthorization.expiresAt,releaseId:executionAuthorization.releaseId,permitDigest:executionAuthorization.permitDigest,...(executionAuthorization.authorizationId?{authorizationId:executionAuthorization.authorizationId}:{}),...(executionAuthorization.origin?{origin:executionAuthorization.origin}:{}),...(executionAuthorization.catalogDigest?{catalogDigest:executionAuthorization.catalogDigest}:{}),...(executionAuthorization.authorizationId?{installationId:proposal.payload.installationId,riskScope:["R1","R2"]}:{}),...(executionAuthorization.authorizedAt?{authorizedAt:executionAuthorization.authorizedAt}:{})})));
     for (const change of proposal.payload.changes) {
       const table = BUSINESS_TABLES.find((entry) => entry.name === change.table);
       if (!table) throw new PlanError("invalid_delta", "Tabla no autorizada.", 403);

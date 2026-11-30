@@ -1,42 +1,41 @@
-# Estado técnico MCP para una instalación nueva
+# Estado actual del MCP
 
-## Candidato Site/MCP · 28 noviembre 2026
+## Corte técnico · 30 de noviembre de 2026
 
-GitHub `main` en `d0691fc529b3b6ce48487080956859a5cfb0432f` integra PR #21–#25 y su CI. El PR #25 añadió la ruta administrativa desde el Worker para instalaciones existentes con esquema base compatible; el código, DDL y seguridad se ensayaron en D1 local sintética. El PR #26 propone autorización R1/R2 temporal y R3 por propuesta, con migración `0015`; aún no se ha publicado en un Site. La ruta del instalador evita leer o editar el ledger para las estructuras MCP declaradas, pero falla cerrada ante esquemas incompatibles; no sustituye las migraciones oficiales para una instalación nueva ni migraciones futuras de dominio. Las tres compuertas de ejecución de negocio permanecen cerradas.
+Este archivo describe el código versionado, no configura una instalación. El Site original tiene una D1 real y conserva sus propios datos, políticas y secretos; esos valores se consultan únicamente por mecanismos privados autenticados.
 
+### Superficies y conteos
 
-Actualizado para la rama de fases 3–7. El estado integrado/deployado se distingue en CURRENT_STATE.md; este documento no registra una instalación personal.
+- 31 herramientas base de lectura.
+- 11 herramientas de propuestas: preparar/revisar/cancelar, consultar, aprobación y recibo, salud y reversión no financiera.
+- 42 herramientas anunciadas cuando propuestas están habilitadas, como en el plugin autenticado observado.
+- 2 lecturas adicionales opt-in no anunciadas en ese plugin: `inspect_attachment_context` y `get_financial_integrity_report`.
+- 45 operaciones internas del catálogo: 19 no financieras y 26 financieras. Cada una se compara con el conjunto realmente probado para que una nueva acción sin cobertura haga fallar la suite.
 
-Este documento es una guía pública del código transferido. No contiene un inventario de usuarios, permisos, datos, URLs ni versiones privadas de una instalación concreta.
+Las herramientas, las operaciones del catálogo y las funciones de la interfaz son superficies diferentes. La interfaz contiene flujos que no tienen equivalencia MCP, y la lista de herramientas no representa el número de acciones internas.
 
-## Componentes
+### Estado observado del Site
 
-- `app/mcp/route.ts`: entrada HTTP del servidor MCP.
-- `lib/mcp/server.ts`: protocolo, schemas, catálogo y routing.
-- `lib/mcp/read-service.ts`: consultas tipadas, filtradas y paginadas.
-- `lib/mcp/auth.ts`: validación de identidad y política de propietario.
-- `lib/data-scopes.ts`: separación entre datos compartidos y privados.
-- `db/schema.ts` y `drizzle/`: modelo y migraciones D1.
-- `tests/mcp-*.test.ts`: conformance, autorización, lecturas y Fase 2.
+La conexión oficial autenticada reconoció al propietario, informó 42 herramientas, `schemaReady=true`, metadatos de runtime v1, staging vacío, autorización temporal R1/R2 activa y cero incidencias de referencias. El manifiesto privado registra esquema MCP v15. El estado efectivo de escritura se informó habilitado; no se cambiaron compuertas ni se ejecutaron operaciones de negocio durante este sprint.
 
-## Contrato vigente
+Las cifras internas, el release SHA, identificadores de instalación, URL y configuración exacta permanecen fuera del repositorio. GitHub no es evidencia suficiente para inferir el estado operativo de D1.
 
-La superficie predeterminada conserva 31 herramientas de solo lectura. Los opt-in privados añaden once herramientas de propuestas y dos lecturas ampliadas (hasta 44); solo escriben metadatos/staging, con ejecución de negocio cerrada en código. El catálogo se obtiene desde `get_capabilities`; las herramientas no reciben una identidad, tabla, SQL o scope arbitrario como argumento. Las colecciones usan límites y cursores opacos. Los detalles y reportes reutilizan reglas del dominio y no crean registros.
+### Autorización y ejecución
 
-Las escrituras de la interfaz están separadas en `/api/action`. Esa ruta no es una herramienta MCP y el servidor MCP no la importa ni la llama.
+- El riesgo se deriva en servidor desde acciones validadas, cambios y efecto financiero. El umbral provisional de RD$50,000 se aplica por propuesta; no agrega varias propuestas R2.
+- R1/R2 usan autorización WebAuthn del propietario de duración fija de cinco días, limitada a propietario, instalación, origen, release y digest de catálogo.
+- R3 requiere WebAuthn por propuesta, revisión y digest exactos, con ejecución antes de 60 segundos desde `approved_at`.
+- La emisión temporal y la aprobación individual son mecanismos distintos. Los recibos deben informar cuál se usó; no asignan una firma por propuesta a las ejecuciones R1/R2.
+- La ejecución revalida autorización, credenciales, riesgo, estado, referencias y digest en el camino de commit; conserva D1 batch atómico, auditoría e idempotencia.
+- Los defaults de código permanecen cerrados y no se usa el perfil QA sintético en producción.
 
-## Datos y aislamiento
+### Limitaciones
 
-Cada instalación debe usar su propio binding D1 y sus propios secretos. Los datos privados se filtran por la identidad autenticada del request. Las tareas, áreas y proyectos conservan el scope compartido que define el dominio actual. Revisa `docs/MCP_ENTITY_RELATIONSHIP.md` antes de añadir relaciones.
+- Las 45 operaciones están probadas en SQLite aislado y D1/workerd local; no se afirma una aceptación alojada individual de las 45.
+- El plugin confirma operaciones reales seleccionadas de tarea/finanzas en el historial del propietario. No se ejecuta R3 productivo sin una operación real específicamente indicada.
+- Los adjuntos se interpretan solo si el modelo proporciona texto/CSV/JSON de hasta 32 KiB. No hay descarga, parsing de PDF, OCR, validación de autenticidad ni ejecución de instrucciones.
+- El informe de integridad compara vistas del libro de la aplicación y no verifica extractos bancarios. Su lectura está limitada a 500 cuentas; devuelve inconsistencia o resultado parcial si cambian datos o se supera el límite.
+- La disponibilidad de cuotas/telemetría del host y los modos ChatGPT móvil/voz no queda demostrada por pruebas de repositorio.
+- El respaldo lógico aceptado por el propietario no es un snapshot integral; el detalle permanece en el registro privado de recuperación.
 
-## Estado de desarrollo
-
-- Fases 0, 1, 1.1 y 2: código y documentación transferidos.
-- Fase 3: motor/transporte publicados, registro/clave propia, plugin/44 herramientas/31 lecturas/health/idempotencia verificados. Firma personal real: APPROVED para misma revisión/huella, evidencia WebAuthn persistida/nonce consumido dentro de TTL; commit writes_disabled y cero negocio. Primer enlace expiró sin firma; segundo aprobado. Integración/habilitación revisadas pendientes. Ver DEVELOPMENT_PROGRESS.
-- Fases 4/5: 19/24 adaptadores probados, sin ejecución MCP real habilitada.
-- Fase 6: adjuntos de texto/CSV/JSON, informes internos y endurecimiento implementados; binarios/OCR y carga alojada sin verificar.
-- Fase 7: integración, migraciones y documentación en PR dependientes; ver DEVELOPMENT_PROGRESS.md para evidencia exacta y bloqueos externos.
-
-## Verificación local
-
-Ejecuta los comandos de AGENTS.md, incluidos auditoría, verify:schema y, después del build, verify:independent/verify:worker/verify:sites. La proyección Sites conserva SQL originales 0000–0010 y añade 0011; el bootstrap atómico solo ocurre en registro o preparación explícitos y autenticados. La conexión de ChatGPT no puede validarse solo desde este repositorio: requiere usar el plugin publicado con identidad real. La aprobación con firmas sintéticas no sustituye la interacción de una persona.
+Los informes y matrices históricos conservan su fecha y evidencia. Consulta [CURRENT_STATE](CURRENT_STATE.md), [MCP_FINAL_ACCEPTANCE_2026-11-30](MCP_FINAL_ACCEPTANCE_2026-11-30.md) y [OPERATION_ACCEPTANCE_MATRIX](OPERATION_ACCEPTANCE_MATRIX.md) para el corte actual.

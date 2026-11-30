@@ -2,26 +2,29 @@
 
 ## Estado confirmado · 30 de noviembre de 2026
 
-GitHub `main` está en `c37d13147121066bc451fc7320b4944f25f63a73`. PR #21–#27 están integrados y el CI posterior al merge de #27 aprobó. Esta corrección prepara el empaquetado de actualizaciones existentes sin DDL y requiere revisión y CI antes de sincronizarse con Sites.
+El sprint de aceptación está en una rama final sobre GitHub `main` `9250746205718dceea9cbb39a078838725e291e2`. PR #32 está integrado; el Site original permanece en su versión publicada v63. No se publica ni se modifica producción desde esta rama. Las referencias operativas del Site permanecen en su manifiesto privado.
 
-La corrección no modifica datos ni esquemas. Una publicación futura requiere autorización específica; cualquier activación de escrituras requiere autorización independiente.
-
-| Fase | Alcance | Estado verificable | Siguiente criterio |
+| Fase | Alcance | Estado actual | Pendiente verificable |
 |---|---|---|---|
-| 0 | Auditoría, inventario, recuperación, paridad y amenazas | Procedimientos y regresiones locales integrados; cada instalación mantiene sus propios datos y respaldos. | Repetir inventario/respaldo sobre la instalación autorizada antes de cualquier cambio productivo. |
-| 1 | Servidor MCP, identidad, owner-only, transporte y lecturas iniciales | Completada. | Mantener compatibilidad y aislamiento de las 31 lecturas. |
-| 1.1 | Transporte moderno, headers, notificaciones, límites y conformidad | Implementada. | Suite MCP obligatoria en cada PR. |
-| 2 | Paridad de lecturas, relaciones, finanzas, agenda, bitácora y paginación | Código integrado; 31 lecturas preservadas y extendidas. | Verificar de nuevo en el Site después de una publicación autorizada. |
-| 3 | Propuestas, diff, huella, aprobación humana, caducidad e idempotencia | Motor integrado. R1/R2 usan autorización WebAuthn de propietario por cinco días; R3 conserva WebAuthn específica. Las escrituras productivas siguen cerradas. | Mantener la autorización proporcional al riesgo y sus cierres. |
-| 4 | Escrituras no financieras | Adaptadores cubiertos por pruebas sintéticas; ejecución productiva cerrada. | Prueba alojada inocua solo con autorización independiente posterior. |
-| 5 | Escrituras financieras y relaciones cruzadas | Adaptadores cubiertos sintéticamente; ninguna prueba ficticia sobre contabilidad real. | Mantener bloqueadas hasta aceptación y autorización específicas. |
-| 6 | Adjuntos, informes y endurecimiento | Componentes de texto/CSV/JSON, límites y recuperación implementados; cuotas del host requieren medición. | Aceptación operativa de capacidades de host antes de ampliar su uso. |
-| 7 | Publicación, conexión y cierre end-to-end | El instalador portable y la paridad de dominio/UI están en `main`; esta corrección conserva migraciones para instalaciones nuevas y prepara el TAR de código existente desde una raíz temporal sin `drizzle/`. | Completar revisión/CI y solicitar autorización antes de publicar. |
+| 0 | Auditoría, amenazas, recuperación y límites | Implementada; respaldo lógico existente aceptado con exclusiones documentadas. | Conservar el respaldo privado y el riesgo residual; no equivale a snapshot integral de D1. |
+| 1 | Identidad, acceso owner-only, servidor MCP y lecturas | Implementada y usada en el Site original; el propietario se reconoció y la herramienta de capacidades devolvió 42 herramientas. | Verificar de nuevo solo tras un cambio/publicación autorizados. |
+| 1.1 | Transporte MCP moderno, límites y conformidad | Implementada y cubierta por regresiones de protocolo y Worker. | Mantener suite de conformidad en cada PR. |
+| 2 | Lecturas, relaciones, finanzas, calendario, bitácora y paginación | Implementada; el conector autenticado validó referencias sin incidencias. | Las lecturas ampliadas siguen opt-in; no se anuncia conciliación bancaria externa. |
+| 3 | Propuestas, autorización humana, expiración e idempotencia | Implementada. R1/R2 requieren WebAuthn temporal de cinco días; R3 exige aprobación exacta de 60 segundos. La observación del Site indicó autorización R1/R2 activa. | Conservar identidad, release, catálogo, digest, nonce y revocación. No usar texto como aprobación. |
+| 4 | Acciones no financieras | 19 acciones cubiertas en la matriz sintética de SQLite y D1/workerd. Operaciones reales seleccionadas fueron confirmadas anteriormente por el propietario. | No afirmar aceptación productiva individual de todas las acciones. |
+| 5 | Acciones financieras | 26 acciones cubiertas en la matriz sintética; cálculos en centavos, comisiones, reservas, obligaciones y auditoría se ejercitan en regresiones. | No probar acciones ficticias en D1 productiva; las acciones R3 requieren una operación real instruida por el propietario. |
+| 6 | Lecturas ampliadas, adjuntos e integridad | Componentes implementados y probados. Solo acepta texto/CSV/JSON acotado; no descarga archivos ni hace OCR. Las dos herramientas ampliadas no están activas en el conector observado. | Medir cuotas/rendimiento del host si Sites expone métricas; el informe interno no concilia con bancos. |
+| 7 | Integración y aceptación | Código integrado y ejecutándose en el Site v63; 42 herramientas observadas, health listo y referencias válidas. CI local/candidato se completará en el PR de este sprint. | UAT individual de las 45 acciones, R3 productivo, dispositivos/modos de voz y límites del host no se infieren de CI. |
 
-## Instalador portable de esquema
+## Veredicto de cierre
 
-La rama actual prepara `/admin/mcp-schema`: inspección de la D1 mediante el binding del Worker, comparación contra manifiesto fijo derivado de las migraciones, confirmación owner-only ligada a la huella del esquema y del manifiesto, DDL aditivo por D1 `batch()`, verificación y reintento. No lee ni modifica el ledger, no acepta SQL, no toca datos de negocio y no habilita escritura MCP.
+La implementación actual puede declararse **lista con limitaciones aceptadas** cuando el PR de cierre tenga CI satisfactorio y revisión humana. La cobertura sintética de las 45 operaciones no sustituye pruebas productivas individuales; R3 no se prueba en datos reales sin una instrucción específica. La conciliación bancaria externa, OCR/binarios, rendimiento/cuotas no expuestos por Sites y compatibilidad de Voice quedan fuera de la aceptación automatizable actual.
 
-Las instalaciones nuevas siguen la cadena oficial completa de `drizzle/`. El instalador existente solo cubre el esquema base compatible y los objetos/columnas descritos por el manifiesto; no pretende sustituir migraciones de dominio futuras ni reparar una estructura personalizada.
+## Referencias
 
-Detalles del estado actual, compatibilidad, recuperación y procedimiento están en [CURRENT_STATE](CURRENT_STATE.md), [SITES_MCP_SCHEMA_INSTALL](SITES_MCP_SCHEMA_INSTALL.md), [UPGRADE_AND_ROLLBACK](UPGRADE_AND_ROLLBACK.md) y [NEW_INSTANCE_GUIDE](NEW_INSTANCE_GUIDE.md). La autorización y sus niveles están descritos en [MCP_RISK_BASED_WRITE_AUTHORIZATION](MCP_RISK_BASED_WRITE_AUTHORIZATION.md). Los informes anteriores conservan la evidencia correspondiente a sus commits.
+- [Informe de aceptación MCP](MCP_FINAL_ACCEPTANCE_2026-11-30.md)
+- [Estado reproducible](CURRENT_STATE.md)
+- [Matriz de paridad](MCP_PARITY_MATRIX.md)
+- [Matriz de aceptación por operación](OPERATION_ACCEPTANCE_MATRIX.md)
+- [Pendientes](PENDIENTES.md)
+- [Registro de reconciliación Sites/GitHub](SITES_FIRST_RECONCILIATION.md)

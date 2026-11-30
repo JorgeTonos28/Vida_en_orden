@@ -28,6 +28,7 @@ export const qaExecutionAuthorizationSchema = z.object({
   origin: z.string().url().optional(),
   catalogDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   authorizationId: z.string().uuid().optional(),
+  authorizedAt: z.number().int().nonnegative().safe().optional(),
   challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
   credentialId: z.string().min(1).max(2048).optional(),
   evidence: z.string().max(16 * 1024).optional(),

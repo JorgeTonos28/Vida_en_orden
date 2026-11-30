@@ -1,54 +1,56 @@
-# Matriz de ejecución de las 45 operaciones
+# Matriz de aceptación de las 45 operaciones · 30 de noviembre de 2026
 
-Ensayo con datos, identidades, permisos y WebAuthn exclusivamente sintéticos. El mismo escenario pasa en SQLite y en D1/workerd locales, con 57 ejecuciones para cubrir variantes. Nunca se presenta como aprobación humana o ejecución alojada. La comparación incluye delta exacto, una auditoría de commit obligatoria, recibo, lectura de filas, verificación de firma/referencias y reintento idempotente por cada paso.
+El catálogo actual se obtiene del registro en código: 19 acciones no financieras y 26 financieras. `tests/mcp-business-roundtrip.test.ts` verifica todas en SQLite aislado y D1/workerd local, con un total de 57 ejecuciones sintéticas y comparación del delta, persistencia, lectura, auditoría, recibo, verificación y replay idempotente. La cobertura no equivale a 57 pruebas productivas ni a aceptación individual alojada.
 
-| Operación | Fase | Riesgo | SQLite / D1 local | QA alojada |
+El propietario confirmó previamente operaciones reales seleccionadas de tareas y finanzas, pero no todas las operaciones de esta tabla. No se usó la D1 productiva para pruebas sintéticas. R3 no se probará en producción sin una operación real específicamente indicada por el propietario. La antigua etiqueta de “bloqueada” de esta tabla correspondía al periodo anterior a la activación productiva; ya no describe el runtime actual.
+
+| Operación | Fase | Riesgo | SQLite / D1 local | Producción, aceptación individual |
 |---|---|---|---|---|
-| task.create | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.update | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.duplicate | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.archive | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.complete | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.delete | 4 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.reorder | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| journal.create | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| journal.update | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| journal.delete | 4 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| workspace.update | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| area.create | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| area.update | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| project.create | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| project.update | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| event.create | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| event.update | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| event.cancel | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.context | 4 | R1 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.account.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.account.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.account.archive | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.category.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.category.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.category.delete | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.transaction.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.transaction.update_amount | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.transaction.void | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.budget.set | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.budget.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.budget.addition.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.budget.delete | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.obligation.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.obligation.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.obligation.stop | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.obligation.reactivate | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.obligation.pay | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.goal.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.goal.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.goal.contribute | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.goal.entry.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.goal.entry.revert | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| finance.settings.update | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.movement.create | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
-| task.movement.delete | 5 | R2 | Aprobada, WebAuthn sintético | Bloqueada por revisión/activación/canal humano |
+| task.create | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.update | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.duplicate | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.archive | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.complete | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.delete | 4 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.reorder | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| journal.create | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| journal.update | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| journal.delete | 4 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| workspace.update | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| area.create | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| area.update | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| project.create | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| project.update | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| event.create | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| event.update | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| event.cancel | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.context | 4 | R1 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.account.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.account.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.account.archive | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.category.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.category.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.category.delete | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.transaction.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.transaction.update_amount | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.transaction.void | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.budget.set | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.budget.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.budget.addition.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.budget.delete | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.obligation.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.obligation.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.obligation.stop | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.obligation.reactivate | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.obligation.pay | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.goal.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.goal.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.goal.contribute | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.goal.entry.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.goal.entry.revert | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| finance.settings.update | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.movement.create | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
+| task.movement.delete | 5 | R2 | Aprobada, WebAuthn sintético | No aceptada operación por operación; solo hay evidencia productiva parcial |
 
 Fuente reproducible: tests/helpers/business-roundtrip.ts y tests/mcp-business-roundtrip.test.ts. La cobertura compara el conjunto ejecutado con las claves reales del catálogo: una operación nueva sin escenario hace fallar CI. No hay operaciones bancarias externas.
 

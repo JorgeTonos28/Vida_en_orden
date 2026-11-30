@@ -9,6 +9,7 @@ import { credential } from "./helpers/webauthn.ts";
 import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
 import { digest } from "../lib/mcp/plans/canonical.ts";
 import { handleTemporaryAuthorizationRequest } from "../lib/mcp/plans/temporary-authorization-http.ts";
+import { authorizeProductionExecution } from "../lib/mcp/plans/production-execution-policy.ts";
 
 const actor={userId:"synthetic-temporary-owner",email:"owner@example.test",fullName:"Synthetic owner"};
 const origin="https://approval.example.test",releaseId="c".repeat(40),context={projectId:"synthetic-project",origin,releaseId};
@@ -51,13 +52,55 @@ test("one temporary authorization executes low-risk and ordinary financial propo
   const finance=await f.engine.prepare([{actionId:"expense",kind:"finance.transaction.create",input:{type:"expense",accountId:"synthetic-cash",amountMinor:85_000,occurredOn:date,description:"Synthetic ordinary expense"}}]);
   assert.equal(finance.payload.risk,"R2",JSON.stringify({impact:finance.payload.financialImpact,changes:finance.payload.changes}));
   assert.deepEqual(finance.payload.inputReview?.confirmedReferences,[{actionId:"expense",field:"accountId",id:"synthetic-cash"}]);
-  await f.grant();
+  const authorization=await f.grant();
   const receipt=await f.engine.commit(finance.proposalId,finance.revision,finance.digest,"temporary-finance");
   assert.equal(receipt.state,"COMMITTED");assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions").get()?.n,1);
+  assert.deepEqual(await f.engine.commit(finance.proposalId,finance.revision,finance.digest,"temporary-finance"),receipt);
+  const financeVerification=await f.engine.verifyExecution(finance.proposalId,finance.revision);
+  assert.equal(financeVerification.approvalEvidence?.mechanism,"temporary_owner_webauthn");
+  assert.equal(financeVerification.approvalEvidence?.verificationStatus,"verified");
+  assert.equal(financeVerification.approvalEvidence?.authorizationGrantVerified,true);
+  assert.equal(financeVerification.approvalEvidence?.signatureVerifiedAgainstRecordedKey,null);
+  assert.equal(financeVerification.approvalEvidence?.authorizationId,authorization.authorizationId);
+  assert.equal(financeVerification.approvalEvidence?.releaseBound,true);assert.equal(financeVerification.approvalEvidence?.catalogBound,true);
+  const authAudit=JSON.parse(String(f.db.sqlite.prepare("SELECT metrics FROM mcp_plan_audit WHERE proposal_id=? AND revision=? AND event='temporary_authorization_used'").get(finance.proposalId,finance.revision)?.metrics));
+  assert.equal(authAudit.origin,origin);assert.equal(authAudit.catalogDigest,finance.payload.executionCatalogDigest);assert.equal(authAudit.installationId,finance.payload.installationId);assert.deepEqual(authAudit.riskScope,["R1","R2"]);
+  assert.equal(Object.keys(authAudit).some((key)=>/challenge|credential|proof|publicKey/i.test(key)),false);
   const task=await f.engine.prepare([{actionId:"task",kind:"task.create",input:{title:"Synthetic low-risk task"}}]);assert.equal(task.payload.risk,"R1");
   await f.engine.commit(task.proposalId,task.revision,task.digest,"temporary-task");
   assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks WHERE title='Synthetic low-risk task'").get()?.n,1);
   assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE event='temporary_authorization_used'").get()?.n,2);
+  const revokedAt=f.getClock()+1000;await revokeTemporaryAuthorization({database:f.db.database,actor,authorizationId:authorization.authorizationId,now:revokedAt});
+  f.setClock(authorization.expiresAt+1000);
+  const historical=await f.engine.verifyExecution(finance.proposalId,finance.revision);
+  assert.equal(historical.approvalEvidence?.verificationStatus,"verified");assert.equal(historical.approvalEvidence?.authorizedAt,authorization.authorizedAt);
+  const nextReleaseEngine=new ProposalEngine(f.db.database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[f.key.pin]}),executionEnabled:true,executionAuthorizationMode:"production",executionReleaseId:"d".repeat(40),now:()=>new Date(f.getClock())});
+  const afterReleaseChange=await nextReleaseEngine.verifyExecution(finance.proposalId,finance.revision);
+  assert.equal(afterReleaseChange.approvalEvidence?.verificationStatus,"verified");
+  assert.equal(afterReleaseChange.approvalEvidence?.releaseBound,true);
+ }finally{f.db.close();}
+});
+
+test("R3 receipt verifies the proposal-specific WebAuthn proof and does not substitute a temporary grant",async()=>{
+ const f=fixture();try{
+  const date="2026-11-29";
+  f.db.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,created_at,updated_at) VALUES(?,?,?,?,?)").run("synthetic-r3-receipt",HOUSEHOLD_SCOPE,"Synthetic R3 receipt",date,date);
+  const engine=new ProposalEngine(f.db.database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[f.key.pin]}),executionEnabled:true,executionAuthorizationMode:"production",executionReleaseId:releaseId,now:()=>new Date(f.getClock()),authorizeExecution:async(request)=>{
+   if(!request)throw Error("proposal required");
+   return authorizeProductionExecution({database:f.db.database,actor,context,expectedReleaseId:releaseId,approvalOrigin:origin,credentials:[f.key.pin],registry:actionRegistry,proposal:request.proposal,now:f.getClock()});
+  }});
+  const plan=await engine.prepare([{actionId:"delete",kind:"task.delete",input:{id:"synthetic-r3-receipt"}}]);assert.equal(plan.payload.risk,"R3");
+  const challenge=await engine.requestApproval(plan.proposalId);await engine.approve(plan.proposalId,challenge.challenge,f.key.assertion(challenge.challenge));
+  const receipt=await engine.commit(plan.proposalId,plan.revision,plan.digest,"synthetic-r3-receipt");assert.equal(receipt.state,"COMMITTED");
+  const verification=await engine.verifyExecution(plan.proposalId,plan.revision);
+  assert.equal(verification.approvalEvidence?.mechanism,"proposal_webauthn");assert.equal(verification.approvalEvidence?.verificationStatus,"verified");
+  assert.equal(verification.approvalEvidence?.signatureVerifiedAgainstRecordedKey,true);
+  assert.equal(verification.approvalEvidence?.authorizationGrantVerified,undefined);
+  const evidence=f.db.sqlite.prepare("SELECT evidence FROM mcp_approval_evidence WHERE proposal_id=? AND revision=?").get(plan.proposalId,plan.revision) as {evidence:string};
+  const tampered=JSON.parse(evidence.evidence);tampered.proof.response.signature="AA";
+  f.db.sqlite.prepare("UPDATE mcp_approval_evidence SET evidence=? WHERE proposal_id=? AND revision=?").run(JSON.stringify(tampered),plan.proposalId,plan.revision);
+  const afterTamper=await engine.verifyExecution(plan.proposalId,plan.revision);
+  assert.equal(afterTamper.approvalEvidence?.verificationStatus,"invalid_or_unavailable");assert.equal(afterTamper.approvalEvidence?.signatureVerifiedAgainstRecordedKey,false);
  }finally{f.db.close();}
 });
 
