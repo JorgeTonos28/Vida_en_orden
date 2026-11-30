@@ -1,5 +1,13 @@
 # Reconciliación de este cierre con Sites-first
 
+## Seguimiento posterior al merge
+
+- PR #33 se fusionó en GitHub (`bd1c2a4be997303051e3455664ea9db051e08546`); el merge no se ha declarado publicación de Sites.
+- Se documentó en GitHub la política Sites-first en `AGENTS.md`, `docs/SITES_GITHUB_SYNC.md`, `docs/DEPLOYMENT.md` y `docs/UPGRADE_AND_ROLLBACK.md`, y el estado de cierre en `CURRENT_STATE.md`/`ROADMAP.md`.
+- Estos cambios públicos son una **alineación de políticas**, NO una copia literal ni una comparación de blobs de los cinco documentos editados anteriormente en la fuente interna de Sites. Esos archivos, así como el manifiesto privado `.openai/sites-sync-state.json`, deben leerse y compararse con su versión vigente desde la herramienta oficial de Sites antes de dar una sincronización total por terminada.
+- En la próxima reconciliación real se debe aplicar la política de merge por archivo, preservando ediciones más recientes de ambos lados. Tras comparar, registrar hashes/estado en el manifiesto privado sin enviar configuraciones o identificadores a GitHub.
+- Una documentación pública alineada no constituye nueva publicación funcional ni renovación de release WebAuthn. Ninguna variable productiva o fila de D1 se cambia por este seguimiento.
+
 ## Corte de comparación
 
 Antes de abrir el sprint se leyó la fuente interna actual de Sites y se comparó su árbol con GitHub `main` `9250746205718dceea9cbb39a078838725e291e2`. El código compartido de aplicación coincidía por contenido. Las diferencias preexistentes eran cinco documentos Sites-first (`AGENTS.md`, `docs/SITES_GITHUB_SYNC.md`, `docs/CURRENT_STATE.md`, `docs/DEPLOYMENT.md`, `docs/UPGRADE_AND_ROLLBACK.md`) y configuración privada de build/manifiesto. Se preservaron; no se incorporan automáticamente a este PR.
