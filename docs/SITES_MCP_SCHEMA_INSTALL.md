@@ -8,7 +8,7 @@ El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`
 
 ## Empaquetado de migraciones
 
-`.openai/site-build.json` controla si Sites recibe la cadena Drizzle durante el build. El valor predeterminado `native` conserva la secuencia completa para una instalación nueva. Para actualizar código sobre una D1 existente ya instalada, usa `existing-site-code-only`; el artefacto no incluirá `.openai/drizzle` y no pedirá a Sites reproducir DDL. Esto deja intacto el historial nativo y los objetos existentes. Las migraciones oficiales de GitHub permanecen sin cambios.
+`.openai/site-build.json` controla si el build incluye la cadena Drizzle. El valor predeterminado `native` conserva la secuencia completa para una instalación nueva. Para actualizar código sobre una D1 existente ya instalada, usa `existing-site-code-only` y genera el TAR con `scripts/package-existing-site-update.mjs`, indicando la ruta absoluta del `package-site.mjs` instalado por Sites. El empaquetador genérico de Sites copia incondicionalmente `drizzle/` desde la raíz; el script prepara una raíz temporal sin esa carpeta y llama al empaquetador oficial, por lo que el TAR no contiene DDL ni del dominio ni del esquema MCP. Esto deja intacto el historial nativo y los objetos existentes. Las migraciones oficiales de GitHub permanecen sin cambios.
 
 Una migración de dominio futura exige su propio ensayo y revisión. No cambies el modo de un Site existente a `native` como solución automática.
 
@@ -24,7 +24,7 @@ Una migración de dominio futura exige su propio ensayo y revisión. No cambies 
 
 La aplicación debe tener el esquema base de Vida en Orden que verifica `BUSINESS_TABLES`. Publica primero una versión revisada que contenga `/admin/mcp-schema`, manteniendo el mismo Site y binding `DB`. No publiques por medio de un Site nuevo ni uses `prepare:sites` sobre una base existente.
 
-Para una actualización solo de código, configura `.openai/site-build.json` con `{"d1Migrations":"existing-site-code-only"}`. El paquete omite la carpeta `drizzle/` completa, por lo que Sites conserva su ledger nativo sin intentar ejecutar migraciones de aplicación o MCP. El GET del panel solo inspecciona; no instala ni ejecuta DDL.
+Para una actualización solo de código, configura `.openai/site-build.json` con `{"d1Migrations":"existing-site-code-only"}` y usa el script de empaquetado descrito arriba. El TAR conserva el Worker y el binding configurado, pero omite la carpeta fuente `drizzle/`, por lo que Sites conserva su ledger nativo sin intentar ejecutar migraciones de aplicación o MCP. El GET del panel solo inspecciona; no instala ni ejecuta DDL.
 
 1. Inicia sesión como propietario del Site y abre `/admin/mcp-schema`.
 2. El diagnóstico consulta `sqlite_master`, `PRAGMA table_info` y las tablas requeridas por medio del binding D1 del Worker. Presenta nombres de objetos faltantes, conflictos y dos huellas: el manifiesto revisado y el esquema observado.

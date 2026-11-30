@@ -16,7 +16,7 @@ La corrección no modifica datos ni esquemas. Una publicación futura requiere a
 | 4 | Escrituras no financieras | Adaptadores cubiertos por pruebas sintéticas; ejecución productiva cerrada. | Prueba alojada inocua solo con autorización independiente posterior. |
 | 5 | Escrituras financieras y relaciones cruzadas | Adaptadores cubiertos sintéticamente; ninguna prueba ficticia sobre contabilidad real. | Mantener bloqueadas hasta aceptación y autorización específicas. |
 | 6 | Adjuntos, informes y endurecimiento | Componentes de texto/CSV/JSON, límites y recuperación implementados; cuotas del host requieren medición. | Aceptación operativa de capacidades de host antes de ampliar su uso. |
-| 7 | Publicación, conexión y cierre end-to-end | El instalador portable y la paridad de dominio/UI están en `main`; esta corrección añade empaquetado separado para instalaciones nuevas y actualizaciones existentes. | Completar revisión/CI y solicitar autorización antes de publicar. |
+| 7 | Publicación, conexión y cierre end-to-end | El instalador portable y la paridad de dominio/UI están en `main`; esta corrección conserva migraciones para instalaciones nuevas y prepara el TAR de código existente desde una raíz temporal sin `drizzle/`. | Completar revisión/CI y solicitar autorización antes de publicar. |
 
 ## Instalador portable de esquema
 

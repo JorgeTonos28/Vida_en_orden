@@ -4,7 +4,7 @@
 
 - `main` verificado: `c37d13147121066bc451fc7320b4944f25f63a73`. El PR #27 está integrado y su CI posterior al merge terminó aprobado.
 - El runtime conserva los defaults compartidos `false / false / null`. Acepta únicamente las dos variables booleanas exactas y un release SHA idéntico al SHA estampado en el build real; una configuración parcial queda cerrada y no puede usar `synthetic-qa`.
-- Esta corrección separa los artefactos para instalación nativa nueva y actualización de código de un Site existente. No altera migraciones canónicas ni crea DDL.
+- Esta corrección separa instalación nativa nueva de actualización existente. Como el empaquetador genérico de Sites reañade `drizzle/` desde la raíz, el TAR code-only se prepara desde una raíz temporal sin migraciones. No altera SQL canónico ni crea DDL.
 - No se agregan migraciones ni se modifican Sites, D1, permisos, credenciales o datos. El CI ejecutará fixtures sintéticos y las verificaciones obligatorias.
 - R1/R2 usan autorización WebAuthn del propietario por cinco días; R3 exige WebAuthn para la propuesta exacta durante 60 segundos desde `approved_at`. RD$50,000 por propuesta se acepta provisionalmente; no hay agregación entre propuestas ni límite de una sola operación.
 - El propietario acepta el respaldo lógico privado existente como recuperación principal para esta etapa. Su alcance y exclusiones están documentados; no equivale a un snapshot integral de D1.

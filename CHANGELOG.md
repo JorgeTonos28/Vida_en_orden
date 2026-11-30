@@ -3,8 +3,8 @@
 ### Empaquetado compatible para Sites existente · 2026-11-30
 
 - El modo predeterminado `native` sigue copiando intactas las migraciones canónicas para un Site nuevo.
-- El modo `existing-site-code-only` omite `.openai/drizzle` en actualizaciones sin cambio de esquema, conservando el ledger nativo y evitando repetir DDL MCP ya instalado.
-- Se añaden regresiones para ambos modos, archivos canónicos inalterados, esquema/ledger sintético preservado y política de build inválida.
+- El modo `existing-site-code-only` omite `.openai/drizzle` en el build y prepara el TAR final desde un proyecto temporal sin `drizzle/`. Esto evita que el empaquetador genérico de Sites vuelva a añadir la carpeta fuente.
+- Se añaden regresiones para instalación nativa, actualización existente, contenido del TAR final, archivos canónicos inalterados y esquema/ledger sintético preservado.
 - No se modifican D1, migraciones canónicas, datos de negocio ni compuertas productivas. Se conserva el riesgo residual aceptado del respaldo lógico existente sin añadir un requisito de export integral.
 
 ### Preparación de release productivo fail-closed · 2026-11-30

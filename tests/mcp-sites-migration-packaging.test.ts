@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -6,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { packageExistingSiteUpdate } from "../scripts/package-existing-site-update.mjs";
 import { packageSiteD1Migrations, readSiteD1MigrationMode } from "../scripts/vite/site-migration-packaging.ts";
 import { sites } from "../scripts/vite/sites-vite-plugin.ts";
 
@@ -85,6 +87,43 @@ test("un Site existente genera un artefacto de solo código sin volver a empaque
       assert.deepEqual(syntheticD1.prepare("SELECT id,value FROM business_rows ORDER BY id").all(), businessBefore);
       assert.equal(syntheticD1.prepare("SELECT COUNT(*) AS count FROM mcp_installation").get()?.count, 1);
     } finally { syntheticD1.close(); }
+  });
+});
+
+test("el TAR final de un Site existente no permite que el empaquetador nativo vuelva a añadir drizzle", async () => {
+  await withTempDirectory(async directory => {
+    const project = join(directory, "project");
+    const openAi = await makeOpenAi(project);
+    const builtOpenAi = join(project, "dist", ".openai");
+    await mkdir(builtOpenAi, { recursive: true });
+    await writeFile(join(openAi, "hosting.json"), JSON.stringify({ project_id: "synthetic-sites-project", d1: "DB", r2: null, capabilities: ["mcp"] }));
+    await writeFile(join(openAi, "site-build.json"), JSON.stringify({ d1Migrations: "existing-site-code-only" }));
+    await writeFile(join(builtOpenAi, "hosting.json"), JSON.stringify({ project_id: "synthetic-sites-project", d1: "DB", r2: null, capabilities: ["mcp"] }));
+    await mkdir(join(project, "dist", "server"), { recursive: true });
+    await writeFile(join(project, "dist", "server", "index.js"), "synthetic worker release");
+    await cp(sourceDrizzle, join(project, "drizzle"), { recursive: true });
+    const sourceHash = await treeDigest(join(project, "drizzle"));
+
+    const helper = join(directory, "sites-package-helper.mjs");
+    await writeFile(helper, [
+      'import { cpSync, existsSync, mkdirSync } from "node:fs";',
+      'import { execFileSync } from "node:child_process";',
+      'import { join } from "node:path";',
+      'const [projectRoot, archive] = process.argv.slice(2);',
+      'const migrations = join(projectRoot, "drizzle");',
+      'if (existsSync(migrations)) { mkdirSync(join(projectRoot, "dist/.openai"), { recursive: true }); cpSync(migrations, join(projectRoot, "dist/.openai/drizzle"), { recursive: true }); }',
+      'execFileSync("tar", ["-C", projectRoot, "-czf", archive, "dist"]);',
+    ].join("\n"));
+    const archive = join(directory, "existing-site-update.tar.gz");
+    await packageExistingSiteUpdate({ project, archive, sitesPackageHelper: helper });
+
+    const entries = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+    assert.ok(entries.includes("dist/server/index.js"));
+    assert.ok(entries.includes("dist/.openai/hosting.json"));
+    assert.equal(entries.some(entry => entry.includes("/drizzle/") || entry.endsWith(".sql")), false);
+    const manifest = JSON.parse(execFileSync("tar", ["-xOf", archive, "dist/.openai/hosting.json"], { encoding: "utf8" })) as { d1?: string };
+    assert.equal(manifest.d1, "DB");
+    assert.equal(await treeDigest(join(project, "drizzle")), sourceHash, "canonical migrations remain untouched");
   });
 });
 
