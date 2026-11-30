@@ -112,6 +112,7 @@ export async function authorizeTemporaryOwnerExecution(input: {
     if (evidence.origin !== input.approvalOrigin || (await webAuthnVerifier({ origin: input.approvalOrigin, credentials: input.credentials }).verify(evidence.proof, authorization.challenge, input.actor)).credentialId !== authorization.credential_id) throw denied();
     return {
       expiresAt: authorization.expires_at,
+      authorizedAt: authorization.authorized_at,
       releaseId: authorization.release_id,
       origin: authorization.origin,
       catalogDigest: authorization.catalog_digest,

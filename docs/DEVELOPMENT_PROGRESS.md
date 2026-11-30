@@ -1,5 +1,9 @@
 # Continuidad del desarrollo MCP: fases 3–7
 
+## Índice vigente · 30 de noviembre de 2026
+
+Las secciones de abajo conservan la bitácora histórica de commits, ramas y estados de QA de noviembre; sus afirmaciones de “no merge”, “escrituras cerradas” y herramientas 43/44 no son el estado actual. El corte de producción, la comparación Sites/GitHub, los hallazgos de cierre, la cobertura vigente y los pendientes humanos están en [MCP_FINAL_ACCEPTANCE_2026-11-30](MCP_FINAL_ACCEPTANCE_2026-11-30.md). El sprint final se desarrolla en una rama nueva sobre `9250746205718dceea9cbb39a078838725e291e2`; no modifica el Site ni sincroniza las diferencias privadas Sites-first.
+
 Corte: 24 de noviembre de 2026. Mandato: desarrollar todas las fases técnicamente viables en ramas/PR dependientes; no pedir permiso entre fases. Oficial/fork actuales son la fuente de desarrollo. La sustitución histórica está suspendida y la exposición pública anterior **no está resuelta**. No modificar instalaciones personales ni abrir negocio MCP sin aprobación humana demostrada y revisión autorizada.
 
 ## Situación para continuar

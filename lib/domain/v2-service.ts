@@ -1,6 +1,6 @@
 import { isCalendarDate } from "./validation.ts";
 import { domainDatabase, domainNow } from "./context.ts";
-import { DomainReferenceError } from "./errors.ts";
+import { DomainReferenceError, DomainValidationError } from "./errors.ts";
 import { HOUSEHOLD_SCOPE } from "../data-scopes.ts";
 import {
   calculateAccountBalance,
@@ -690,7 +690,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     let categoryId: string | null = null;
     if ((type === "income" || type === "expense") && body.categoryId) {
       const category = await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(String(body.categoryId), ownerId).first<Row>();
-      if (!category || String(category.kind) !== type) throw new Error("La categoría no corresponde al tipo de movimiento");
+      if (!category) throw new DomainReferenceError();
+      if (String(category.kind) !== type) throw new DomainValidationError("category_type_mismatch", "La categoría seleccionada no corresponde al tipo de movimiento.");
       categoryId = String(category.id);
     }
     const amountMinor = minor(body.amountMinor, "El importe", false);
@@ -759,7 +760,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       categoryId = body.categoryId ? text(body.categoryId, "La categoría", true) : null;
       if (categoryId) {
         const category = await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId, ownerId).first<Row>();
-        if (!category || String(category.kind) !== type) throw new Error("La categoría no corresponde al tipo de movimiento");
+        if (!category) throw new DomainReferenceError();
+        if (String(category.kind) !== type) throw new DomainValidationError("category_type_mismatch", "La categoría seleccionada no corresponde al tipo de movimiento.");
       }
     }
     let paymentMethod = String(transaction.payment_method || "standard");

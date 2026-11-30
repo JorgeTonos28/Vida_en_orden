@@ -4,7 +4,9 @@ Este documento define el procedimiento operativo. No contiene ni sustituye un re
 
 ## Estado actual
 
-Ensayo operativo de issue #13: dos capturas completas e iguales de las tablas de usuario del desarrollo propio se cifraron fuera de Git y restauraron en memoria, preservando identidad/evidencia;0012 no cambia filas. **No certifica snapshot nativo consistente, ledger, DDL alojado ni recuperación en D1 remoto.** Faltan exportación administrativa y copia separada: los dos archivos actuales comparten equipo y DPAPI depende del perfil Windows. Ver [informe](ISSUE13_ACCEPTANCE_REPORT.md); no cerrar el requisito de respaldo con esa copia lógica ni con el JSON de UI.
+El propietario conserva dos respaldos lógicos, con prioridad para el más reciente (v3), y acepta expresamente el riesgo residual de que el alcance lógico no cubra todas las filas/estructuras internas de D1. Los archivos y sus conteos se mantienen privados. No se investigará una exportación integral nueva ni se bloqueará este cierre exclusivamente por la ausencia de un snapshot integral. Esta limitación no convierte el JSON en una imagen completa de D1 ni garantiza recuperar ledger, DDL, índices, triggers o registros excluidos.
+
+El informe de issue #13 describe un ensayo de desarrollo histórico y no certifica una copia de la instalación productiva. Sus observaciones sobre herramientas administrativas corresponden a la fecha del informe. No vuelvas a investigar esas capacidades como gate de este sprint; sigue el procedimiento específico de Sites si el propietario autoriza en el futuro una restauración.
 
 - La interfaz descarga un JSON compuesto por el estado leído en el navegador.
 - La restauración valida versión, identificadores y algunas referencias, elimina datos existentes y vuelve a insertarlos mediante `database.batch`.

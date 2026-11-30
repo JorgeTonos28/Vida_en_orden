@@ -2,9 +2,9 @@
 
 ## Alcance y estado
 
-PR #26 integró la autorización WebAuthn temporal del propietario para R1/R2 y conservó la firma WebAuthn individual para R3. La migración `0015_married_butterfly.sql` añade exclusivamente dos tablas técnicas: desafíos y autorizaciones del propietario. La página `/approvals/authorization` puede emitir o revocar el permiso; `/api/mcp/authorization` no acepta SQL, no es una herramienta MCP y no modifica datos de negocio.
+El código vigente conserva la autorización WebAuthn temporal del propietario para R1/R2 y la firma WebAuthn individual para R3. La migración canónica `0015_married_butterfly.sql` define tablas técnicas de desafíos y autorizaciones del propietario. La página `/approvals/authorization` puede emitir o revocar el permiso; `/api/mcp/authorization` no acepta SQL, no es una herramienta MCP y no modifica datos de negocio.
 
-Los valores compartidos de origen permanecen `false / false / null`. El runtime productivo solo queda listo cuando las dos variables privadas booleanas valen exactamente `true`, el SHA esperado coincide con el SHA de build embebido y hay credenciales WebAuthn válidas. Un release sin stamp, una compuerta parcial, un SHA mal formado o una discrepancia fallan cerrados. Este PR prepara esa resolución; no configura ni abre variables de ningún Site.
+Los defaults compartidos permanecen cerrados. El runtime productivo solo queda listo cuando las dos variables privadas booleanas valen exactamente `true`, el SHA esperado coincide con el SHA de build embebido y hay credenciales WebAuthn válidas. Un release sin stamp, una compuerta parcial, un SHA mal formado o una discrepancia fallan cerrados. El health autenticado es la fuente para leer el estado efectivo de una instalación; GitHub no contiene sus valores privados.
 
 ## Niveles de riesgo calculados en servidor
 
@@ -39,6 +39,10 @@ El contrato de `prepare_change_plan` instruye al asistente a consultar primero l
 No se infiere una cuenta, un método de pago, un banco destino ni una comisión financiera cuando el contexto no permite determinarlo. El asistente debe preguntar solo lo que falte y presentar las inferencias y decisiones financieras pertinentes antes del commit. El servidor comprueba que los campos expresos declarados existan y que cada inferencia declarada coincida con el valor incluido, pero no puede probar la procedencia conversacional de esos datos: esas declaraciones del asistente son transparencia, no autenticación ni señal de riesgo. La aprobación WebAuthn y las guardas del servidor no se sustituyen por texto de chat.
 
 La ejecución R1/R2 no exige una firma biométrica repetida en cada propuesta mientras el permiso temporal siga vigente. Una confirmación conversacional cuando falte información es un control distinto; la firma WebAuthn solo se usa para renovar el permiso temporal o aprobar una propuesta R3.
+
+## Verificación de evidencia en recibos
+
+Los recibos distinguen `temporary_owner_webauthn` (R1/R2) de `proposal_webauthn` (R3). Para R1/R2 la verificación enlaza el evento auditado de autorización al registro temporal, propietario, instalación, origen, release, catálogo, alcance, ventana de cinco días y prueba WebAuthn archivada. `signatureVerifiedAgainstRecordedKey` es `null` porque no hubo firma WebAuthn individual para esa propuesta; no se informa falsamente como `true`. Para R3 se consulta evidencia individual ligada a propuesta, revisión y digest y se verifica la firma contra la clave pública registrada.
 
 ## Instalación y verificación por Site
 

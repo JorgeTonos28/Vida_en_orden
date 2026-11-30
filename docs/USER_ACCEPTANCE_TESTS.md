@@ -1,5 +1,11 @@
 # Pruebas funcionales del propietario
 
+## Corte vigente · 30 de noviembre de 2026
+
+Las instrucciones UAT que siguen describen QA y versiones anteriores a la activación del Site original. Sus etiquetas `bloqueada`/`writes_disabled` son evidencia histórica y no describen el runtime privado actual. El propietario reportó operaciones reales seleccionadas de tareas y finanzas; esta auditoría observó al propietario autenticado, 42 herramientas, salud lista, autorización R1/R2 activa, staging vacío y cero incidencias de referencias. La matriz de 45 acciones sigue siendo sintética: no se han aceptado individualmente todas las acciones en el Site. No se hicieron cambios ni operaciones de negocio durante este sprint. R3, móvil/voz y cuotas del host quedan como aceptación humana o externa, sin fabricar resultados.
+
+Usa [MCP_FINAL_ACCEPTANCE_2026-11-30](MCP_FINAL_ACCEPTANCE_2026-11-30.md) como índice vigente. No reutilices las secuencias antiguas de QA sobre el Site productivo ni ejecutes pruebas financieras ficticias allí.
+
 ## Siguiente aceptación mínima después de #18 → #19
 
 #17 ya integrado; la corrección del motor de #18 requiere nueva revisión. Seguir [QA_HOSTED_EXECUTION_RUNBOOK](QA_HOSTED_EXECUTION_RUNBOOK.md), sin crear otra QA ni repetir las 43 operaciones manualmente. Caso alojado todavía **bloqueado por revisión/autorización y canal humano propio**: una tarea y una cuenta/gasto ficticios, saldo esperado 8750 centavos; el agente prepara/valida/ejecuta/compara filas, auditoría, idempotencia y cierre. El propietario solo registra su credencial si falta y firma personalmente permiso/propuestas; administración revisa/publica/configura el artefacto exacto bajo autorización específica. Al cierre, comprobar writes_disabled con una propuesta nueva sin ejecutar, no con un recibo ya confirmado. No hay prueba alojada nueva en esta revisión.

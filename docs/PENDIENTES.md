@@ -2,6 +2,21 @@
 
 Este archivo es el registro persistente de decisiones y mejoras pospuestas. No implica que estén implementadas. Debe revisarse antes de iniciar una nueva fase para evitar perder acuerdos si el historial del chat no está disponible.
 
+## Pendientes del cierre MCP · 30 de noviembre de 2026
+
+- Reconciliar, bajo orden explícita de sincronización Sites/GitHub, los cambios del PR de cierre con la fuente de Sites más reciente. Mantener su configuración privada, manifiesto de sincronización y modo `existing-site-code-only`; no publicar solo porque el PR se fusione.
+- Completar aceptación humana solo cuando aplique: validación visual del Site y uso móvil/voz según disponibilidad de la plataforma; pruebas de host/cuotas si Sites expone métricas. No marcar resultados sin evidencia.
+- Reservar cualquier prueba R3 productiva para una operación real que el propietario indique y apruebe mediante WebAuthn; no crear datos sintéticos en la D1 real.
+- La limitación del respaldo lógico no integral permanece aceptada por el propietario y no bloquea por sí sola el cierre. No abrir otra investigación de exportación integral.
+
+## Issues GitHub futuros no implementados
+
+- [#29 — Evaluación de OpenAI Decisions API](https://github.com/JorgeTonos28/Vida_en_orden/issues/29): evaluar solo si existe beneficio medible en velocidad, precisión y costo; nunca sustituir reglas financieras deterministas ni aprobación humana.
+- [#30 — Sincronización Google Calendar y recordatorios](https://github.com/JorgeTonos28/Vida_en_orden/issues/30): requiere diseño posterior de OAuth, sincronización, recordatorios y deduplicación.
+- [#31 — Listas de supermercado](https://github.com/JorgeTonos28/Vida_en_orden/issues/31): alcance funcional pendiente de definición del propietario.
+
+Las issues #13 y #15 siguen abiertas. #15 tiene evidencia de QA nueva en un comentario de cierre, pero no se cerró; #13 corresponde a un ensayo de Site de desarrollo y migración anterior, no a una aprobación automática de la producción actual. PR #24 sigue abierto, no mergeable y basado en un SHA anterior; su contenido es documental y no se incluye ni se fusiona en este sprint.
+
 ## Metas de ahorro
 
 - Calcular automáticamente el aporte sugerido según monto faltante y fecha objetivo.

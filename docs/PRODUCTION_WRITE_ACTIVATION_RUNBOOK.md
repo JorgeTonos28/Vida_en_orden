@@ -4,6 +4,8 @@
 
 Este procedimiento cubre R1, R2 y R3 en el mismo Site y binding D1. El código no debe habilitarse mediante texto de chat ni usando permisos `synthetic-qa`. La preparación de este PR no publica Sites, cambia variables, ejecuta SQL ni modifica registros.
 
+Este documento conserva el procedimiento operativo; no representa un estado `writes_disabled` actual. La instalación original está activa con autorización productiva privada según el health autenticado observado el 30 de noviembre de 2026. Esta tarea no cambia su configuración. No repitas pasos de activación, revocación o despliegue desde este runbook sin una autorización específica del propietario.
+
 Los defaults compartidos son fail-closed. La ejecución solo puede quedar lista si:
 
 - `MCP_BUSINESS_WRITES_ENABLED` es exactamente `true`.
