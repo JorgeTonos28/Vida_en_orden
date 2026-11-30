@@ -1,10 +1,10 @@
 # Roadmap de Vida en Orden
 
-## Estado confirmado · 29 de noviembre de 2026
+## Estado confirmado · 30 de noviembre de 2026
 
-GitHub `main` está en `d0691fc529b3b6ce48487080956859a5cfb0432f`. PR #21–#25 están integrados y el CI posterior al merge aprobó. La rama actual prepara la política de autorización R1/R2/R3 con migración aditiva `0015`; requiere revisión y CI antes de integrarse.
+GitHub `main` está en `c37d13147121066bc451fc7320b4944f25f63a73`. PR #21–#27 están integrados y el CI posterior al merge de #27 aprobó. Esta corrección prepara el empaquetado de actualizaciones existentes sin DDL y requiere revisión y CI antes de sincronizarse con Sites.
 
-La instalación personal no se modifica en esta rama. El primer uso productivo del instalador requerirá autorización específica del propietario después de revisión.
+La corrección no modifica datos ni esquemas. Una publicación futura requiere autorización específica; cualquier activación de escrituras requiere autorización independiente.
 
 | Fase | Alcance | Estado verificable | Siguiente criterio |
 |---|---|---|---|
@@ -12,11 +12,11 @@ La instalación personal no se modifica en esta rama. El primer uso productivo d
 | 1 | Servidor MCP, identidad, owner-only, transporte y lecturas iniciales | Completada. | Mantener compatibilidad y aislamiento de las 31 lecturas. |
 | 1.1 | Transporte moderno, headers, notificaciones, límites y conformidad | Implementada. | Suite MCP obligatoria en cada PR. |
 | 2 | Paridad de lecturas, relaciones, finanzas, agenda, bitácora y paginación | Código integrado; 31 lecturas preservadas y extendidas. | Verificar de nuevo en el Site después de una publicación autorizada. |
-| 3 | Propuestas, diff, huella, aprobación humana, caducidad e idempotencia | Motor base integrado. Esta rama añade autorización temporal R1/R2 por cinco días y conserva WebAuthn específico R3; aún no se ha integrado ni desplegado. | Revisar/CI; después autorizar cada publicación o migración. |
+| 3 | Propuestas, diff, huella, aprobación humana, caducidad e idempotencia | Motor integrado. R1/R2 usan autorización WebAuthn de propietario por cinco días; R3 conserva WebAuthn específica. Las escrituras productivas siguen cerradas. | Mantener la autorización proporcional al riesgo y sus cierres. |
 | 4 | Escrituras no financieras | Adaptadores cubiertos por pruebas sintéticas; ejecución productiva cerrada. | Prueba alojada inocua solo con autorización independiente posterior. |
 | 5 | Escrituras financieras y relaciones cruzadas | Adaptadores cubiertos sintéticamente; ninguna prueba ficticia sobre contabilidad real. | Mantener bloqueadas hasta aceptación y autorización específicas. |
 | 6 | Adjuntos, informes y endurecimiento | Componentes de texto/CSV/JSON, límites y recuperación implementados; cuotas del host requieren medición. | Aceptación operativa de capacidades de host antes de ampliar su uso. |
-| 7 | Publicación, conexión y cierre end-to-end | La paridad de dominio/UI está en `main`; la actualización del Site actual y el instalador portable siguen pendientes. | Revisar/mergear el PR del instalador y solicitar autorización antes de publicar o instalar DDL. |
+| 7 | Publicación, conexión y cierre end-to-end | El instalador portable y la paridad de dominio/UI están en `main`; esta corrección añade empaquetado separado para instalaciones nuevas y actualizaciones existentes. | Completar revisión/CI y solicitar autorización antes de publicar. |
 
 ## Instalador portable de esquema
 
