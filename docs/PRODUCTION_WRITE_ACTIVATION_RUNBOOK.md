@@ -22,21 +22,13 @@ Un build sin SHA, una variable parcial, un formato inválido o cualquier discrep
 - Los importes financieros se suman dentro de una propuesta. El umbral R3 de RD$50,000 no agrega propuestas separadas durante los cinco días. El propietario acepta provisionalmente el riesgo de exposición acumulada por secuencia de operaciones R2; debe revisarse después del uso inicial.
 - No se registra gasto de prueba ficticio. Para cualquier gasto real hacen falta importe, cuenta, categoría/concepto, fecha y método de pago confirmados. No se realizan operaciones financieras o destructivas sin instrucción específica.
 
-## Respaldo integral y ensayo de recuperación
+## Respaldo lógico y riesgo aceptado
 
-El JSON lógico no contiene todo el esquema ni todo el estado interno de D1, por lo que no satisface este gate de activación. El conector de ChatGPT Sites de esta sesión no ofrece exportación SQL completa ni restauración en una D1 aislada.
+El propietario aceptó expresamente el respaldo lógico privado existente como mecanismo principal de recuperación para esta etapa. No se exige un export integral restaurable de D1 para continuar con revisión, publicación futura o activación, ni se vuelve a investigar Wrangler o accesos administrativos.
 
-Con acceso autenticado a la cuenta Cloudflare que contiene la base, la ruta soportada es:
+Antes de activar, verificar el archivo lógico acordado: legibilidad, SHA-256, conteos y relaciones cubiertos por su exportador, y saldos financieros de los registros incluidos, con la misma fecha de corte. Mantenerlo fuera de GitHub. No modificar registros de negocio para preparar el respaldo.
 
-1. En una ventana de baja actividad, exportar el D1 completo, no solo datos o tablas: `npx wrangler d1 export <DATABASE_NAME> --remote --output=./private/vida-en-orden-pre-release.sql`.
-2. Mantener el SQL fuera de GitHub, calcular SHA-256, comprobar que el archivo termina correctamente y que incluye DDL, índices, triggers y datos.
-3. Crear una D1 aislada bajo control del propietario e importar el SQL completo allí: `npx wrangler d1 execute <ISOLATED_DATABASE_NAME> --remote --file=./private/vida-en-orden-pre-release.sql`.
-4. Comparar en el origen y destino: estructura de `sqlite_master`, tablas/columnas, índices/triggers, `d1_migrations` visible, conteos de cada tabla, claves y relaciones, cuentas y saldos, liquidez, presupuesto, obligaciones, metas, tareas y auditoría. Ejecutar validación referencial y volver a leer los mismos cálculos con la misma fecha de corte.
-5. Guardar fuera del repositorio el export, el SHA-256, el manifiesto de conteos, el resultado del ensayo y la identidad de la D1 destino. No alterar ni probar restauración sobre la D1 productiva.
-
-La exportación D1 bloquea otras solicitudes mientras corre y puede tener límites de precisión para enteros mayores a 52 bits; programarla en una ventana tranquila y comprobar los valores importantes después de restaurar. Time Travel sirve para recuperar la misma D1 dentro de su retención, pero su restauración sobrescribe la base en el sitio y no permite ensayar un clon aislado; no es sustituto de la restauración de prueba.
-
-No se considera cumplido este requisito por la existencia de un JSON lógico. La activación debe permanecer bloqueada hasta que el responsable registre el hash y el resultado satisfactorio de la restauración aislada.
+Este respaldo no es una copia integral de D1. Puede omitir DDL, ledger de migraciones, índices, triggers, metadatos internos MCP/proveedor y filas excluidas del alcance de la exportación. La recuperación de esos elementos podría requerir reconstrucción técnica; no se garantiza una restauración exacta de todo el estado interno. El propietario acepta ese riesgo residual. No se debe afirmar que el JSON es un snapshot ni restaurarlo sobre la base viva.
 
 ## Preparación y publicación del release
 
@@ -45,7 +37,7 @@ No se considera cumplido este requisito por la existencia de un JSON lógico. La
 3. Construir ese commit con `MCP_BUILD_RELEASE_ID=<sha-del-commit>`. Si el build tiene Git metadata, Vite comprueba que el valor coincide con `git rev-parse HEAD`; sin Git metadata, solo debe sellarse el SHA verificado del código fuente usado en el archivo.
 4. Guardar la versión para el Site existente. Verificar antes de publicar que el SHA embebido, el `commit_sha` pasado a Sites y `source.commit_sha` de la versión guardada son idénticos. Confirmar URL, propietario, acceso, binding `DB`, credenciales WebAuthn y configuración existente.
 5. Publicar primero con `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y el release ID vacío/no configurado. Verificar interfaz, esquema MCP v15, identidad y el catálogo esperado. La publicación de una versión del Site necesita autorización específica; el merge de GitHub no la sustituye.
-6. Revisar el respaldo y el ensayo aislado, el artefacto exacto y el estado post-publicación. Solo con autorización separada cambiar privadamente las dos compuertas a `true` y fijar `MCP_PRODUCTION_EXECUTION_RELEASE_ID` al SHA exacto embebido. Mantener `MCP_PROPOSALS_ENABLED`, origen HTTPS y credencial de propietario configurados.
+6. Revisar el respaldo lógico y su alcance aceptado, el artefacto exacto y el estado post-publicación. Solo con autorización separada cambiar privadamente las dos compuertas a `true` y fijar `MCP_PRODUCTION_EXECUTION_RELEASE_ID` al SHA exacto embebido. Mantener `MCP_PROPOSALS_ENABLED`, origen HTTPS y credencial de propietario configurados.
 7. El propietario inicia personalmente el permiso temporal desde `/approvals/authorization` con su autenticador. La autorización de cinco días no contiene un token para el modelo.
 8. Verificar primero lecturas, owner-only, propuestas, aprobación, estado y evidencia. Después, solo siguiendo instrucciones específicas del propietario, probar crear, modificar y completar una tarea real, una por una y verificando persistencia/auditoría/idempotencia. Registrar un gasto pequeño únicamente con todos sus datos confirmados; nunca crear uno ficticio. Probar R3 solo con una operación real expresamente indicada y la aprobación WebAuthn de esa propuesta.
 9. Tras cada paso comparar el estado persistido. No corregir balances automáticamente. Un fallo de integridad, dueño, release, autorización, audit o idempotencia detiene la secuencia: revocar permiso, cerrar compuertas a `false / false / null` y diagnosticar antes de reintentar.
@@ -54,7 +46,7 @@ No se considera cumplido este requisito por la existencia de un JSON lógico. La
 
 - Cerrar inmediatamente configurando `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y eliminando `MCP_PRODUCTION_EXECUTION_RELEASE_ID`; revocar además el permiso R1/R2 y cualquier aprobación pendiente.
 - Volver únicamente al artefacto de código anterior si hace falta, con las escrituras cerradas. No restaurar D1 automáticamente. El rollback de Worker no deshace registros, DDL ni migraciones.
-- Para recuperar datos, usar únicamente el dump integral que pasó el ensayo aislado y seguir una decisión de restauración separada del propietario.
+- La restauración del respaldo lógico reconstruye solo los registros dentro de su alcance y no garantiza reconstruir todo el estado interno de D1. Cualquier restauración requiere un procedimiento separado y autorización del propietario.
 
 ## Referencias
 
@@ -62,5 +54,3 @@ No se considera cumplido este requisito por la existencia de un JSON lógico. La
 - [Política R1/R2/R3](MCP_RISK_BASED_WRITE_AUTHORIZATION.md)
 - [Actualización y rollback](UPGRADE_AND_ROLLBACK.md)
 - [Recuperación MCP](MCP_BACKUP_RECOVERY.md)
-- [Cloudflare D1: exportar e importar](https://developers.cloudflare.com/d1/best-practices/import-export-data/)
-- [Cloudflare D1: Time Travel y backups](https://developers.cloudflare.com/d1/reference/time-travel/)

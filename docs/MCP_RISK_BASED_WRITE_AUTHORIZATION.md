@@ -42,10 +42,10 @@ La ejecución R1/R2 no exige una firma biométrica repetida en cada propuesta mi
 
 ## Instalación y verificación por Site
 
-El procedimiento completo de publicación, respaldo, autorización de las tres compuertas y recuperación está en [PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md](PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md).
+El procedimiento completo de publicación, verificación del respaldo lógico de alcance limitado, autorización de las tres compuertas y recuperación está en [PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md](PRODUCTION_WRITE_ACTIVATION_RUNBOOK.md).
 
 1. Verificar que la instalación tenga el manifiesto MCP v15 requerido. No editar el ledger ni aplicar SQL remoto improvisado.
-2. Antes de habilitar negocio, obtener un export SQL completo de D1 por una capacidad administrativa autorizada, restaurarlo en una D1 aislada y comparar esquema, datos, relaciones, referencias y cálculos. El JSON lógico no reemplaza este respaldo integral.
+2. Para esta activación, el propietario aceptó expresamente operar con el respaldo lógico disponible. Verifica su hash, conteos y referencias dentro de su alcance; no lo describas como copia integral de D1. DDL, ledger, triggers, índices, metadatos del proveedor y filas excluidas pueden requerir reconstrucción independiente. Este riesgo residual no bloquea por sí solo la revisión del PR ni la futura activación.
 3. Preparar y revisar el artefacto del commit exacto. Durante el build, `MCP_BUILD_RELEASE_ID` debe coincidir con el commit de origen usado para guardar la versión; el build incorpora ese SHA al Worker. Verificar que la versión guardada de Sites devuelve el mismo `source.commit_sha`.
 4. Publicar con los tres cierres efectivos en `false / false / null`, manteniendo el Site, binding, permisos y credenciales. Cualquier publicación o cambio de D1 requiere autorización específica.
 5. En la configuración privada del Site, fijar `MCP_PROPOSALS_ENABLED=true`, el origen HTTPS exacto y la credencial WebAuthn del propietario. La compuerta de ejecución sigue cerrada.

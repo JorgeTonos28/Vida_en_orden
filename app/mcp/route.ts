@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
 import { handleMcpRequest } from "@/lib/mcp/server";
-import { productionExecutionConfiguration, runtimeProposalEngine, type ProposalEnvironment } from "@/lib/mcp/plans/runtime";
-import hosting from "@/.openai/hosting.json";
-import { QA_EXECUTION_RELEASE_ID } from "@/lib/mcp/plans/qa-execution-policy";
+import { approvalConfiguration, resolveProposalExecutionConfiguration, runtimeProposalEngine, type ProposalEnvironment } from "@/lib/mcp/plans/runtime";
+import { proposalExecutionRelease } from "@/lib/mcp/plans/execution-config";
 import { MCP_BUILD_RELEASE_ID } from "@/lib/mcp/plans/build-release";
+import { QA_EXECUTION_RELEASE_ID } from "@/lib/mcp/plans/qa-execution-policy";
+import hosting from "@/.openai/hosting.json";
 
 export const runtime = "edge";
 
@@ -15,12 +16,20 @@ type McpRuntimeEnvironment = ProposalEnvironment & {
 
 export async function POST(request: Request) {
   const runtimeEnv = env as unknown as McpRuntimeEnvironment;
-  const production = productionExecutionConfiguration(runtimeEnv);
   return handleMcpRequest(request, {
     database: runtimeEnv.DB,
     extendedReadsEnabled: runtimeEnv.MCP_EXTENDED_READS_ENABLED === "true",
     ...(runtimeEnv.MCP_PROPOSALS_ENABLED === "true" && runtimeEnv.DB ? {
-      createProposalEngine: (actor) => runtimeProposalEngine(runtimeEnv.DB!, actor, runtimeEnv, {projectId:hosting.project_id,origin:new URL(request.url).origin,releaseId:production.productionExecutionEnabled?MCP_BUILD_RELEASE_ID:QA_EXECUTION_RELEASE_ID}),
+      createProposalEngine: (actor) => {
+        const approval = approvalConfiguration(runtimeEnv);
+        const context = {
+          projectId: hosting.project_id,
+          origin: new URL(request.url).origin,
+          releaseId: proposalExecutionRelease(runtimeEnv, MCP_BUILD_RELEASE_ID, QA_EXECUTION_RELEASE_ID),
+        };
+        const execution = resolveProposalExecutionConfiguration(runtimeEnv, context, approval.credentials.length);
+        return runtimeProposalEngine(runtimeEnv.DB!, actor, runtimeEnv, context, execution);
+      },
       approvalOrigin: runtimeEnv.MCP_APPROVAL_ORIGIN,
     } : {}),
     ownerPolicy: {

@@ -6,12 +6,12 @@ import { executionCatalogDigest, MAX_QA_PERMIT_MS, qaExecutionAuthorizationSchem
 import { MAX_PRODUCTION_EXECUTION_WINDOW_MS } from "./production-execution-policy.ts";
 import { TEMPORARY_AUTHORIZATION_MS } from "./temporary-authorization.ts";
 import { classifyProposalRisk } from "./risk-policy.ts";
-import { MCP_BUSINESS_WRITES_ENABLED } from "../future-contracts.ts";
 import { queryBudget } from "./budget.ts";
 import { parseBoundedJson } from "./limits.ts";
 import { z } from "zod";
 import { HOUSEHOLD_SCOPE } from "../../data-scopes.ts";
 import { dateInTimeZone } from "../../finance-math.ts";
+import type { EffectiveExecutionConfiguration } from "./execution-config.ts";
 import { domainDatabase, runWithDomainDatabase, type DomainDatabase } from "../../domain/context.ts";
 import { createMcpReadService } from "../read-service.ts";
 import type { McpIdentity } from "../auth.ts";
@@ -30,7 +30,7 @@ const STATE_TABLES = BUSINESS_TABLES.filter(table=>table.name!=="audit_log");
 type RevisionBase = { proposalId:string; revision:number; expectedState:ProposalState; expectedDigest:string };
 type Stored = { proposal_id: string; revision: number; state: ProposalState; digest: string; payload: string; expires_at: number; base_revision: number };
 type ExecutionAuthorizationRequest = { proposal: Proposal; risk: "R1" | "R2" | "R3" };
-type EngineOptions = { actor: McpIdentity; registry: ActionRegistry; verifier: ApprovalVerifier; executionEnabled: boolean; executionAuthorizationMode?: "synthetic-qa" | "production"; executionReleaseId?: string | null; authorizeExecution?:(request?:ExecutionAuthorizationRequest)=>Promise<ExecutionAuthorization>; now?: () => Date; ttlMs?: number; queryLimit?: number };
+type EngineOptions = { actor: McpIdentity; registry: ActionRegistry; verifier: ApprovalVerifier; executionEnabled: boolean; effectiveExecutionConfiguration?: EffectiveExecutionConfiguration; executionAuthorizationMode?: "synthetic-qa" | "production"; executionReleaseId?: string | null; authorizeExecution?:(request?:ExecutionAuthorizationRequest)=>Promise<ExecutionAuthorization>; now?: () => Date; ttlMs?: number; queryLimit?: number };
 
 function changes(before: Snapshot, after: Snapshot, tables:ReadonlyArray<typeof BUSINESS_TABLES[number]> = BUSINESS_TABLES): RowChange[] {
   const result: RowChange[] = [];
@@ -73,6 +73,7 @@ export class ProposalEngine {
     this.options = options;
   }
   private now() { return this.options.now?.() ?? new Date(); }
+  private executionEnabled() { return this.options.effectiveExecutionConfiguration?.enabled ?? this.options.executionEnabled; }
   private owner() { return this.options.actor.userId; }
   private async audit(proposalId: string, revision: number, event: string, metrics: Record<string,number> = {}) {
     await this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) VALUES(?,?,?,?,?,?,?)")
@@ -348,7 +349,7 @@ export class ProposalEngine {
     }
   }
   async businessWritesEnabled():Promise<boolean>{
-    if(!MCP_BUSINESS_WRITES_ENABLED||!this.options.executionEnabled)return false;
+    if(!this.executionEnabled())return false;
     if(this.options.executionAuthorizationMode === "production"){
       try{const metadata=await runtimeMetadata(this.database);if(!metadata)return false;const now=this.now().getTime();return !!await this.database.prepare("SELECT 1 FROM mcp_owner_authorizations WHERE owner_id=? AND installation_id=? AND risk_scope='R1,R2' AND revoked_at IS NULL AND authorized_at<=? AND expires_at>? AND expires_at=authorized_at+432000000 LIMIT 1").bind(this.owner(),metadata.installation_id,now,now).first();}catch{return false;}
     }
@@ -379,7 +380,7 @@ export class ProposalEngine {
     return {receiptPresent:true,digestVerified,stillMatches,revisionMatches,checkedRows:proposal.payload.changes.length,approvalEvidence:{channel,signatureVerifiedAgainstRecordedKey:signatureVerified},note:revisionMatches?"Verificación actual del diff persistido.":"Hubo cambios posteriores; el recibo original conserva su estado histórico."};
   }
   async commitFromMcp(proposalId:string,revision:number,fingerprint:string,key:string):Promise<ExecutionReceipt>{
-    if(!MCP_BUSINESS_WRITES_ENABLED||!this.options.authorizeExecution)throw new PlanError("writes_disabled","Las escrituras MCP reales permanecen deshabilitadas.",403);
+    if(!this.executionEnabled()||!this.options.authorizeExecution)throw new PlanError("writes_disabled","Las escrituras MCP reales permanecen deshabilitadas.",403);
     return this.commit(proposalId,revision,fingerprint,key);
   }
   async commit(proposalId: string, revision: number, fingerprint: string, key: string): Promise<ExecutionReceipt> {
@@ -389,7 +390,7 @@ export class ProposalEngine {
     if (used && (used.proposal_id !== proposalId || used.revision !== revision)) throw new PlanError("idempotency_conflict", "La clave pertenece a otra propuesta.");
     const existing = await this.executionResult(proposalId, revision);
     if (existing) { if (existing.digest !== fingerprint) throw new PlanError("digest_mismatch", "La huella no coincide."); return existing; }
-    if (!this.options.executionEnabled) throw new PlanError("writes_disabled", "Las escrituras MCP reales permanecen deshabilitadas.", 403);
+    if (!this.executionEnabled()) throw new PlanError("writes_disabled", "Las escrituras MCP reales permanecen deshabilitadas.", 403);
     const proposal = await this.get(proposalId, revision);
     await requireRuntimeMetadata(this.database);
     if(proposal.payload.metadataVersion!==MCP_METADATA_VERSION)throw new PlanError("proposal_version_unsupported","Prepara una propuesta nueva con esta versión del motor.",403);

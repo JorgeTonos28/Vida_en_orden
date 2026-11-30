@@ -4,12 +4,14 @@ import { authenticateMcpRequest, McpAuthenticationError, type McpIdentity, type 
 import { randomChallenge } from "./canonical.ts";
 import type { ProposalEngine } from "./engine.ts";
 import { PlanError } from "./types.ts";
+import { MAX_PRODUCTION_EXECUTION_WINDOW_MS } from "./production-execution-policy.ts";
+import type { EffectiveExecutionConfiguration } from "./execution-config.ts";
 
 const cookieName="__Host-veo-approval-csrf";
 const headers={"cache-control":"no-store","x-content-type-options":"nosniff","x-frame-options":"DENY"};
 const csrfSchema=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const bodySchema=z.discriminatedUnion("action",[z.object({action:z.literal("challenge"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive()}).strict(),z.object({action:z.literal("approve"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive(),challenge:csrfSchema,proof:z.record(z.string(),z.unknown())}).strict()]);
-export type ApprovalHttpDependencies={ownerPolicy:McpOwnerPolicy;origin:string;credentials:readonly {ownerId:string;id:string}[];createEngine:(actor:McpIdentity)=>ProposalEngine};
+export type ApprovalHttpDependencies={ownerPolicy:McpOwnerPolicy;origin:string;credentials:readonly {ownerId:string;id:string}[];executionConfiguration?:EffectiveExecutionConfiguration;createEngine:(actor:McpIdentity)=>ProposalEngine};
 export function approvalSession(request:Request,policy:McpOwnerPolicy,origin:string){
  const actor=authenticateMcpRequest(request,policy);
  const url=new URL(origin);if(url.protocol!=="https:"||url.origin!==origin||new URL(request.url).origin!==origin)throw new PlanError("origin_mismatch","Origen de aprobación no autorizado.",403);
@@ -31,7 +33,7 @@ export async function handleApprovalRequest(request:Request,proposalId:string,de
   const {actor,token}=approvalSession(request,dependencies.ownerPolicy,dependencies.origin);
   if(!z.string().uuid().safeParse(proposalId).success)throw new PlanError("invalid_input","Propuesta inválida.",400);
   const engine=dependencies.createEngine(actor),credentials=dependencies.credentials.filter(c=>c.ownerId===actor.userId);
-  if(request.method==="GET")return approvalJson({owner:actor.email,proposal:await engine.get(proposalId),csrfToken:token,credentialConfigured:credentials.length>0,businessWritesEnabled:false},200,token);
+  if(request.method==="GET")return approvalJson({owner:actor.email,proposal:await engine.get(proposalId),csrfToken:token,credentialConfigured:credentials.length>0,businessWritesEnabled:await engine.businessWritesEnabled(),productionExecutionReady:dependencies.executionConfiguration?.productionReady===true,r3ApprovalWindowMs:MAX_PRODUCTION_EXECUTION_WINDOW_MS},200,token);
   const parsed=bodySchema.safeParse(await approvalBody(request));if(!parsed.success)throw new PlanError("invalid_input","Acción de aprobación inválida.",400);
   const shown=await engine.get(proposalId);
   if(shown.digest!==parsed.data.digest||shown.revision!==parsed.data.revision)throw new PlanError("stale_proposal","La propuesta cambió. Recarga y revisa el nuevo resumen.");

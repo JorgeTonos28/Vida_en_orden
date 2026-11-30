@@ -7,7 +7,8 @@ import { runtimeMetadata } from "./metadata.ts";
 import type { ActionRegistry, Proposal } from "./types.ts";
 import { PlanError } from "./types.ts";
 
-export const MAX_PRODUCTION_EXECUTION_WINDOW_MS = 60_000;
+import { PRODUCTION_R3_APPROVAL_WINDOW_MS } from "./execution-config.ts";
+export const MAX_PRODUCTION_EXECUTION_WINDOW_MS = PRODUCTION_R3_APPROVAL_WINDOW_MS;
 
 /**
  * Production execution is authorized by the owner's already-reviewed, exact

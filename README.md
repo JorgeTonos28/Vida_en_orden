@@ -99,7 +99,7 @@ El instalador:
 - Registra la versión y huella del manifiesto en metadatos MCP privados y una auditoría fija. No altera datos de negocio, migraciones históricas ni `d1_migrations`.
 - Se detiene si una estructura existente no coincide con una forma compatible.
 
-Antes de usarlo en un Site real, prepara un respaldo lógico privado y confirma que la versión desplegada del Worker incluye el instalador. El rollback revierte el código y conserva el esquema aditivo; no intenta eliminarlo ni restaurar D1. El instalador no es una copia integral de la base ni recupera metadatos internos del proveedor.
+Antes de usarlo en un Site real, conserva el respaldo lógico privado acordado y verifica su alcance. El propietario aceptó para esta etapa el riesgo residual de no contar con una exportación integral restaurable de D1. El JSON lógico no incluye todo el DDL, ledger, triggers, índices ni metadatos internos del proveedor. El rollback revierte el código y conserva el esquema aditivo; no intenta eliminarlo ni restaurar D1.
 
 No uses `migrate:fresh`, `DROP`, restauraciones destructivas, SQL enviado por el modelo ni edición manual del ledger. El instalador es compatible solo con el esquema base declarado en `BUSINESS_TABLES`; no es una reparación universal. Consulta la [guía portable](docs/SITES_MCP_SCHEMA_INSTALL.md), [actualización y rollback](docs/UPGRADE_AND_ROLLBACK.md) y [respaldo y recuperación](docs/MCP_BACKUP_RECOVERY.md).
 
