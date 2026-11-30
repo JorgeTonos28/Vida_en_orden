@@ -17,7 +17,15 @@ const ownerPolicy={ownerUserId:actor.userId,ownerEmail:actor.email};
 const origin="https://approval.example.test";
 const identity={"oai-authenticated-user-id":actor.userId,"oai-authenticated-user-email":actor.email};
 const actions=[{actionId:"t",kind:"task.create",input:{title:"Synthetic approval task"}}];
-function fixture(){const db=testDatabase();const key=credential(actor.userId);const engine=new ProposalEngine(db.database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),executionEnabled:true,authorizeExecution:syntheticQaAuthorizer(db.database,actor,actionRegistry)});return {...db,key,engine};}
+function fixture(mode:"runtime-closed"|"synthetic-qa"="runtime-closed"){
+ const db=testDatabase();const key=credential(actor.userId);
+ const engine=new ProposalEngine(db.database,{
+  actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),
+  executionEnabled:mode==="synthetic-qa",
+  ...(mode==="synthetic-qa"?{authorizeExecution:syntheticQaAuthorizer(db.database,actor,actionRegistry)}:{}),
+ });
+ return {...db,key,engine};
+}
 function rpc(name:string,args:unknown={},withIdentity=true){return new Request(origin+"/mcp",{method:"POST",headers:{"content-type":"application/json","MCP-Protocol-Version":MCP_PROTOCOL_VERSION,"Mcp-Method":"tools/call","Mcp-Name":name,...(withIdentity?identity:{})},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args,_meta:{"io.modelcontextprotocol/protocolVersion":MCP_PROTOCOL_VERSION,"io.modelcontextprotocol/clientInfo":{name:"isolated-test",version:"1"},"io.modelcontextprotocol/clientCapabilities":{}}}})});}
 const content=async<T>(response:Response)=>(await response.json() as {result:{structuredContent:T}}).result.structuredContent;
 
@@ -32,6 +40,24 @@ test("transporte opcional prepara sin negocio; MCP nunca ofrece aprobación ni h
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks").get()?.n,0);
   for(const [name,args] of [["approve",{confirmed:true}],["prepare_change_plan",{actions,confirmed:true}]] as const){const r=await handleMcpRequest(rpc(name,args),dependencies);const data=await r.json() as {error?:unknown;result?:{structuredContent:{error?:string}}};assert.ok(data.error||data.result?.structuredContent.error);}
   assert.equal((await handleMcpRequest(rpc("prepare_change_plan",{actions},false),dependencies)).status,401);
+ }finally{f.close();}
+});
+
+test("el runtime cerrado y la autorización sintética QA tienen resultados distintos",async()=>{
+ const f=fixture("synthetic-qa");try{
+  const dependencies={database:f.database,ownerPolicy,createProposalEngine:()=>f.engine,approvalOrigin:origin};
+  const p=await content<{proposalId:string;revision:number;digest:string}>(await handleMcpRequest(rpc("prepare_change_plan",{actions}),dependencies));
+  const capabilities=await content<{businessWritesEnabled:boolean}>(await handleMcpRequest(rpc("get_capabilities"),dependencies));
+  assert.equal(capabilities.businessWritesEnabled,true);
+  const challenge=await f.engine.requestApproval(p.proposalId);
+  await f.engine.approve(p.proposalId,challenge.challenge,f.key.assertion(challenge.challenge));
+  const result=await content<{state:string;executionId:string}>(await handleMcpRequest(rpc("commit_approved_change_plan",{
+   proposal_id:p.proposalId,revision:p.revision,digest:p.digest,idempotency_key:"synthetic-qa-commit",
+  }),dependencies));
+  assert.equal(result.state,"COMMITTED");
+  assert.ok(result.executionId);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks WHERE title='Synthetic approval task'").get()?.n,1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM mcp_executions").get()?.n,1);
  }finally{f.close();}
 });
 

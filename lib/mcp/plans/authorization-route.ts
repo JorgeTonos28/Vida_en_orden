@@ -16,6 +16,7 @@ export type McpAuthorizationRouteDependencies = {
   origin: string;
   buildReleaseId?: string | null;
   qaReleaseId?: string | null;
+  now?: () => number;
 };
 
 export async function handleMcpAuthorizationRoute(request: Request, dependencies: McpAuthorizationRouteDependencies) {
@@ -42,6 +43,7 @@ export async function handleMcpAuthorizationRoute(request: Request, dependencies
       registry: actionRegistry,
       releaseId: execution.mode === "production" ? execution.releaseId : null,
       enabled: execution.mode === "production" && execution.productionReady,
+      now: dependencies.now,
     });
   } catch (error) {
     await finishDeniedRequest(request);

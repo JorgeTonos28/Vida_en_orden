@@ -6,13 +6,14 @@ import { handleMcpRequest } from "../lib/mcp/server.ts";
 import { MCP_CLIENT_CAPABILITIES_META, MCP_CLIENT_INFO_META, MCP_HEADER_METHOD, MCP_HEADER_NAME, MCP_HEADER_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_META } from "../lib/mcp/protocol.ts";
 import { handleMcpAuthorizationRoute } from "../lib/mcp/plans/authorization-route.ts";
 import { handleApprovalRequest } from "../lib/mcp/plans/approval-http.ts";
+import { handleEnrollmentRequest } from "../lib/mcp/plans/enrollment-http.ts";
 import { approvalConfiguration, runtimeProposalEngine } from "../lib/mcp/plans/runtime.ts";
 import { resolveEffectiveExecutionConfiguration } from "../lib/mcp/plans/execution-config.ts";
 import { dateInTimeZone } from "../lib/finance-math.ts";
 import { TEMPORARY_AUTHORIZATION_MS } from "../lib/mcp/plans/temporary-authorization.ts";
 import { approvalExecutionMessage, R3_APPROVAL_WINDOW_MS } from "../lib/mcp/plans/approval-ui-status.ts";
 
-const owner = { userId: "synthetic-production-owner", email: "owner@example.test", fullName: "Synthetic owner" };
+const owner: { userId: string; email: string; fullName: string | null } = { userId: "synthetic-production-owner", email: "owner@example.test", fullName: "Synthetic owner" };
 const origin = "https://approval.example.test";
 const releaseId = "c".repeat(40);
 const projectId = "synthetic-project";
@@ -107,6 +108,39 @@ function fixture(overrides: Record<string, string> = {}) {
       qaReleaseId: releaseId,
       now,
     });
+  const initializeSyntheticMetadata = async () => {
+    const before = db.sqlite.prepare("SELECT metadata_version FROM mcp_installation WHERE id=1").get() as { metadata_version: number };
+    assert.equal(before.metadata_version, 0);
+
+    // Reads must leave a fresh D1 untouched. The owner-only, CSRF-protected
+    // enrollment POST is the explicit bootstrap action used on a new Site.
+    const read = await authorizationRequest("GET");
+    assert.equal(read.status, 200);
+    assert.equal((db.sqlite.prepare("SELECT metadata_version FROM mcp_installation WHERE id=1").get() as { metadata_version: number }).metadata_version, 0);
+
+    const enrollmentUrl = origin + "/api/mcp/enrollment";
+    const enrollmentDependencies = { database: db.database, ownerPolicy: policy, origin };
+    const page = await handleEnrollmentRequest(new Request(enrollmentUrl, {
+      headers: { "oai-authenticated-user-id": owner.userId, "oai-authenticated-user-email": owner.email },
+    }), enrollmentDependencies);
+    assert.equal(page.status, 200);
+    const bootstrap = await page.json() as { csrfToken: string };
+    const cookie = page.headers.get("set-cookie")?.split(";")[0] || "";
+    const options = await handleEnrollmentRequest(new Request(enrollmentUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", origin,
+        cookie, "x-veo-csrf": bootstrap.csrfToken,
+        "oai-authenticated-user-id": owner.userId,
+        "oai-authenticated-user-email": owner.email,
+      },
+      body: JSON.stringify({ action: "options" }),
+    }), enrollmentDependencies);
+    const optionsBody = await options.text();
+    assert.equal(options.status, 200, `synthetic enrollment bootstrap response: ${optionsBody}`);
+    assert.ok((JSON.parse(optionsBody) as { publicKey?: { challenge?: string } }).publicKey?.challenge);
+    assert.equal((db.sqlite.prepare("SELECT metadata_version FROM mcp_installation WHERE id=1").get() as { metadata_version: number }).metadata_version, 1);
+  };
   const startAuthorizationSession = async (runtimeEnv = env, now?: () => number) => {
     const response = await authorizationRequest("GET", undefined, owner, runtimeEnv, now);
     const state = await response.json() as { csrfToken: string; armed: boolean };
@@ -127,11 +161,13 @@ function fixture(overrides: Record<string, string> = {}) {
     return { response, state, post };
   };
   const grantTemporary = async (runtimeEnv = env, now?: () => number) => {
+    await initializeSyntheticMetadata();
     const session = await startAuthorizationSession(runtimeEnv, now);
     assert.equal(session.state.armed, true);
     const challengeResponse = await session.post({ action: "challenge" });
-    assert.equal(challengeResponse.status, 200);
-    const challengeBody = await challengeResponse.json() as { publicKey: { challenge: string } };
+    const challengeText = await challengeResponse.text();
+    assert.equal(challengeResponse.status, 200, `authorization challenge response: ${challengeText}`);
+    const challengeBody = JSON.parse(challengeText) as { publicKey: { challenge: string } };
     const grantResponse = await session.post({ action: "grant", challenge: challengeBody.publicKey.challenge, proof: key.assertion(challengeBody.publicKey.challenge) });
     assert.equal(grantResponse.status, 200);
     return { ...(await grantResponse.json() as { authorization: { authorizationId: string; expiresAt: number } }), session };
@@ -205,7 +241,7 @@ test("una autorización temporal revocada o vencida es rechazada por commit MCP"
       const result = await f.mcpCall("commit_approved_change_plan", {
         proposal_id: plan.proposalId, revision: plan.revision, digest: plan.digest, idempotency_key: "deny-" + mode,
       });
-      assert.equal(result.error, "writes_disabled");
+      assert.equal(result.error, "writes_disabled", `${mode}: ${JSON.stringify(result)}`);
       assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks WHERE title=?").get("Must not persist " + mode)?.n, 0);
       if (mode === "revoked") assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE event='temporary_authorization_revoked'").get()?.n, 1);
     } finally { f.close(); }
