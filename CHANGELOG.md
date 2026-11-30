@@ -1,11 +1,18 @@
 ## No publicado
 
+### Empaquetado compatible para Sites existente · 2026-11-30
+
+- El modo predeterminado `native` sigue copiando intactas las migraciones canónicas para un Site nuevo.
+- El modo `existing-site-code-only` omite `.openai/drizzle` en el build y prepara el TAR final desde un proyecto temporal sin `drizzle/`. Esto evita que el empaquetador genérico de Sites vuelva a añadir la carpeta fuente.
+- Se añaden regresiones para instalación nativa, actualización existente, contenido del TAR final, archivos canónicos inalterados y esquema/ledger sintético preservado.
+- No se modifican D1, migraciones canónicas, datos de negocio ni compuertas productivas. Se conserva el riesgo residual aceptado del respaldo lógico existente sin añadir un requisito de export integral.
+
 ### Preparación de release productivo fail-closed · 2026-11-30
 
 - El runtime requiere ambas compuertas privadas exactamente en `true` y que el SHA esperado de release coincida con el commit SHA estampado en el Worker durante el build. La rama pública conserva defaults `false / false / null`.
 - No se añaden topes artificiales por número de acciones ni una caducidad adicional. R1/R2 mantienen cinco días y R3 su aprobación WebAuthn exacta.
 - El umbral provisional de RD$50,000 es por propuesta y no se acumula entre propuestas; la exposición acumulada queda documentada como riesgo aceptado temporalmente.
-- Antes de habilitar negocio se exige export integral D1 y restauración comprobada en una base aislada. No se modificó ni publicó ninguna instalación.
+- El propietario aceptó el riesgo residual del respaldo lógico disponible para esta etapa; no se requiere nueva investigación de exportación integral para esta corrección.
 
 ### Autorización proporcional al riesgo integrada · 2026-11-29
 

@@ -2,14 +2,20 @@
 
 ## Alcance y versión
 
-GitHub `main` `d0691fc529b3b6ce48487080956859a5cfb0432f` ya incluye el instalador portable `/admin/mcp-schema` del PR #25. El PR #26 agrega `0015` para autorización temporal. El instalador prepara únicamente las estructuras MCP y las seis columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
+GitHub `main` `c37d13147121066bc451fc7320b4944f25f63a73` incluye el instalador portable `/admin/mcp-schema` y las estructuras MCP de autorización temporal. El instalador prepara únicamente las estructuras MCP y las columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
 
-El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`0014`; este PR agrega `0015` para la autorización temporal y conserva la generación con `npm run generate:mcp-schema-manifest`. Su verificación reproducible es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
+El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`0015` y se mantiene reproducible con `npm run generate:mcp-schema-manifest`. Su verificación es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
+
+## Empaquetado de migraciones
+
+`.openai/site-build.json` controla si el build incluye la cadena Drizzle. El valor predeterminado `native` conserva la secuencia completa para una instalación nueva. Para actualizar código sobre una D1 existente ya instalada, usa `existing-site-code-only` y genera el TAR con `scripts/package-existing-site-update.mjs`, indicando la ruta absoluta del `package-site.mjs` instalado por Sites. El empaquetador genérico de Sites copia incondicionalmente `drizzle/` desde la raíz; el script prepara una raíz temporal sin esa carpeta y llama al empaquetador oficial, por lo que el TAR no contiene DDL ni del dominio ni del esquema MCP. Esto deja intacto el historial nativo y los objetos existentes. Las migraciones oficiales de GitHub permanecen sin cambios.
+
+Una migración de dominio futura exige su propio ensayo y revisión. No cambies el modo de un Site existente a `native` como solución automática.
 
 ## Instalación nueva
 
 1. Crea una D1 propia y vincúlala como `DB` al Worker del Site.
-2. Prepara la fuente con el procedimiento oficial de Sites. `prepare:sites` es para una instalación nueva, no para actualizar una D1 existente.
+2. Mantén `d1Migrations: "native"` o deja el modo predeterminado. `prepare:sites` es para una instalación nueva, no para actualizar una D1 existente.
 3. Aplica las migraciones oficiales de `drizzle/` en orden hasta la versión del commit seleccionado, usando el mecanismo de migraciones de Sites.
 4. Configura la identidad owner-only y las variables privadas de esa instalación.
 5. Mantén `MCP_BUSINESS_WRITES_ENABLED=false`, `MCP_PRODUCTION_EXECUTION_ENABLED=false` y `MCP_PRODUCTION_EXECUTION_RELEASE_ID` sin valor. El registro WebAuthn y el bootstrap de metadatos son pasos explícitos posteriores.
@@ -18,6 +24,8 @@ El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`
 
 La aplicación debe tener el esquema base de Vida en Orden que verifica `BUSINESS_TABLES`. Publica primero una versión revisada que contenga `/admin/mcp-schema`, manteniendo el mismo Site y binding `DB`. No publiques por medio de un Site nuevo ni uses `prepare:sites` sobre una base existente.
 
+Para una actualización solo de código, configura `.openai/site-build.json` con `{"d1Migrations":"existing-site-code-only"}` y usa el script de empaquetado descrito arriba. El TAR conserva el Worker y el binding configurado, pero omite la carpeta fuente `drizzle/`, por lo que Sites conserva su ledger nativo sin intentar ejecutar migraciones de aplicación o MCP. El GET del panel solo inspecciona; no instala ni ejecuta DDL.
+
 1. Inicia sesión como propietario del Site y abre `/admin/mcp-schema`.
 2. El diagnóstico consulta `sqlite_master`, `PRAGMA table_info` y las tablas requeridas por medio del binding D1 del Worker. Presenta nombres de objetos faltantes, conflictos y dos huellas: el manifiesto revisado y el esquema observado.
 3. Revisa el plan visible. Si aparece cualquier conflicto, no se instala: actualiza el diagnóstico y resuelve la incompatibilidad mediante un cambio revisado. No fuerces ni edites estructuras productivas manualmente.
@@ -25,7 +33,7 @@ La aplicación debe tener el esquema base de Vida en Orden que verifica `BUSINES
 5. El Worker aplica solo sentencias DDL fijas del manifiesto versionado mediante un lote D1. Al final de ese mismo lote inserta el singleton de instalación MCP, de modo que los triggers de revisión nunca se ejecuten antes de que exista su fila base. El request no acepta SQL, nombres de objetos ni migraciones proporcionados por el navegador o el modelo.
 6. El instalador vuelve a inspeccionar objetos y columnas, guarda un marcador en `mcp_schema_installation` y una fila de auditoría MCP en un segundo lote fijo, y presenta `ready=true` únicamente al verificar todo el manifiesto.
 
-En `main`, la aplicación reconoce 109 objetos MCP entre tablas, índices y triggers, más las columnas declaradas para obligaciones y staging; el manifiesto tiene 117 pasos. Este PR proyecta 113 objetos y 121 pasos al agregar la tabla de autorización y sus desafíos. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
+En `main`, la aplicación reconoce 113 objetos MCP entre tablas, índices y triggers, más las columnas declaradas para obligaciones y staging; el manifiesto tiene 121 pasos. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
 
 ## Seguridad, atomicidad y reintento
 
