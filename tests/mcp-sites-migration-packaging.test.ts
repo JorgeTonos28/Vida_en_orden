@@ -43,9 +43,10 @@ test("una instalación nueva conserva byte a byte la cadena nativa completa", as
     assert.equal(await treeDigest(output), sourceHash);
 
     const journal = JSON.parse(await readFile(join(output, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
-    assert.equal(journal.entries.length, 16);
+    assert.equal(journal.entries.length, 17);
     assert.ok(journal.entries.some(entry => entry.tag === "0008_mcp_proposal_engine"));
     assert.ok(journal.entries.some(entry => entry.tag === "0015_married_butterfly"));
+    assert.ok(journal.entries.some(entry => entry.tag.startsWith("0016_")));
   });
 });
 

@@ -8,7 +8,7 @@ Vida en Orden es una aplicación de tareas, planificación, áreas, proyectos, f
 - Para el Site original, su repositorio privado interno de Sites es la fuente de trabajo activa durante las iteraciones solicitadas por el propietario. Los cambios Sites-first se acumulan allí hasta que el propietario ordene sincronizarlos con GitHub.
 - Cada instalación es la fuente de verdad de sus propios datos, usuarios, secretos, permisos y configuración de Sites.
 - Nunca uses datos financieros, tareas, eventos, respaldos, logs o credenciales de otra instalación para desarrollar o probar.
-- Al comenzar una sesión lee `AGENTS.md`, `docs/CURRENT_STATE.md`, `docs/ROADMAP.md` y la documentación específica del cambio.
+- Al comenzar una tarea Sites-first lee este archivo, abre la fuente interna más reciente y revisa `.openai/sites-sync-state.json`, el estado de Git y solo los archivos/documentos afectados. Lee `docs/CURRENT_STATE.md` si el cambio depende del estado operativo; `docs/ROADMAP.md` solo para alcance, prioridades o backlog; y el runbook del área cuando el diff toque ese riesgo. No releas documentación ajena a un ajuste visual.
 - Inspecciona el código real, las migraciones y las pruebas antes de asumir que una función existe.
 - No confundas fase funcional, commit GitHub, versión de Sites, deployment o release.
 
@@ -16,11 +16,13 @@ Vida en Orden es una aplicación de tareas, planificación, áreas, proyectos, f
 
 ### Sites-first, modo habitual para el Site original
 
-1. Abre el repositorio interno del Site original con el helper oficial de Sites y parte de su última fuente remota. No reconstruyas desde GitHub ni descartes cambios locales; si el helper detecta divergencia, detente y reconcilia.
-2. Implementa el cambio mínimo y clasifícalo por riesgo. Ejecuta comprobaciones proporcionales y revisa el diff para descartar cambios colaterales.
-3. Distingue código local, vista previa, fuente guardada, versión de Sites y deployment. Publica solo mediante el flujo oficial cuando corresponda y respeta cualquier confirmación técnica de la plataforma.
-4. No crees rama, commit, PR ni sincronización de GitHub por defecto. No republiques código idéntico.
-5. Conserva la versión anterior y anota el cambio en `.openai/sites-sync-state.json`. Este registro y `.openai/hosting.json` son privados: nunca los exportes a GitHub.
+1. Abre la fuente remota más reciente con el helper oficial; revisa el estado local, el registro privado y los archivos del cambio. No reconstruyas desde GitHub ni descartes cambios internos. Si hay divergencia, detente y reconcilia.
+2. Clasifica por impacto real y dependencias del diff, no por su tamaño. Usa la matriz de `docs/SITES_GITHUB_SYNC.md`: ligero, funcional o crítico. La matriz de riesgo prevalece sobre cualquier lista genérica de pruebas; la suite completa corresponde a una sincronización GitHub o a riesgos críticos justificados.
+3. Por defecto, una solicitud de cambio permite editar, guardar la fuente interna y ejecutar comprobaciones proporcionales. Vista previa, nueva versión/publicación y sincronización GitHub son acciones distintas: no las encadenes automáticamente. Publica solo cuando se solicite o esté claramente autorizado en el alcance; respeta la confirmación técnica de Sites.
+4. Para cambios ligeros no ejecutes suites financieras, recuperación, upgrade, auditorías ni sondeos exhaustivos MCP si el diff no los afecta. Para cambios funcionales ejecuta pruebas dirigidas. Para cambios críticos detén el flujo rápido y usa revisión y pruebas reforzadas aisladas.
+5. Agrupa cambios cotidianos antes de publicar. Para un candidato Worker final, compila una vez desde la fuente comprometida exacta y reutiliza esa salida para el paquete seguro; no reconstruyas si no cambió ningún archivo de entrada.
+6. Todo código publicado que cambie el Worker debe conservar SHA exacto entre fuente, `MCP_BUILD_RELEASE_ID`, artefacto y pin privado. Un release nuevo no reutiliza WebAuthn anterior; R1/R2 queda cerrado hasta la nueva firma del propietario. No cambies esa validación para acelerar.
+7. Registra cada cambio en `.openai/sites-sync-state.json` con una entrada compacta y solo los estados aplicables. Actualiza únicamente los campos que cambiaron; no dupliques snapshots MCP/financieros ni reformatees el historial completo. Conserva la versión anterior antes de publicar. El registro y `.openai/hosting.json` son privados: nunca los exportes a GitHub.
 
 Una solicitud expresa de un ajuste ordinario autoriza el trabajo y el flujo normal permitido por Sites sin pedir una aprobación conversacional redundante. No autoriza cambios de D1, secretos, permisos, compuertas o políticas críticas que no estén incluidos en la solicitud. La autorización del propietario no sustituye una confirmación que Sites exija técnicamente.
 
@@ -72,7 +74,7 @@ No hagas pushes directos a `main` después de la inicialización. No fusiones un
 
 ## Calidad y pruebas
 
-Para una actualización ordinaria de Sites, selecciona pruebas según riesgo: comprobación visual/build para textos y estilos; pruebas dirigidas y regresiones de dominio para cambios funcionales; suite amplia y revisión reforzada para cambios críticos. No ejecutes pruebas que escriban en D1 productiva. Al preparar un PR de sincronización, ejecuta como mínimo:
+Para una actualización ordinaria de Sites, selecciona pruebas según riesgo: comprobación visual y diff para textos/estilos; pruebas dirigidas y regresiones pertinentes para cambios funcionales; suite amplia y revisión reforzada para cambios críticos. No ejecutes pruebas que escriban en D1 productiva. La lista completa siguiente rige la preparación de un PR de sincronización con GitHub; no la ejecutes por defecto para un ajuste cotidiano Sites-first. Al preparar ese PR, ejecuta como mínimo:
 
 ```sh
 npm ci

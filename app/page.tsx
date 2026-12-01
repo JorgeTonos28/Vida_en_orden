@@ -4,7 +4,9 @@ import { FormEvent, ReactNode, useEffect, useState } from "react";
 import type { ActionFn, AppData, Area, Project, Task } from "@/lib/app-types";
 import { emptyData } from "@/lib/app-types";
 import { latestChildCompletionDate, taskDateIssuesForTask } from "@/lib/task-date-rules";
+import { calculateRemainingIncomeForMonth } from "@/lib/finance-math";
 import { Icon, type IconName } from "@/components/icons";
+import { AuthorizationShortcut } from "@/components/authorization-shortcut";
 import {
   ActivityModule, CalendarModule, FinanceModule, Modal, ProjectsModule, SettingsModule,
   dateLabel, eventOccursOn, legacyMoney, localToday, money,
@@ -71,6 +73,7 @@ export default function Home() {
   const counts = { total: tasks.length, done: tasks.filter((x) => x.done).length, open: tasks.filter((x) => !x.done).length, late: tasks.filter((x) => !x.done && x.dueDate && x.dueDate < today).length };
   const planned = tasks.reduce((s, x) => s + (x.estimate || 0), 0);
   const confirmedSpendMinor = Object.values(data.finance.taskSpend).reduce((s, x) => s + x, 0);
+  const availableAfterIncome = data.finance.summary.uncommittedMinor + calculateRemainingIncomeForMonth(data.finance.incomeBudgets, today.slice(0, 7));
 
   const taskAncestors = (value: Task) => {
     const ancestors: string[] = [];
@@ -102,7 +105,7 @@ export default function Home() {
     <aside className="sidebar">
       <button className="brand" onClick={() => changeView("summary")}><b>V</b><span>Vida en Orden<small>ORGANIZACIÓN INTEGRAL</small></span></button>
       <nav>{nav.map(([id, icon, label]) => <button key={id} className={view === id ? "active" : ""} onClick={() => changeView(id)}><i><Icon name={icon} /></i>{label}</button>)}</nav>
-      <div className="sideSummary"><span>Disponible sin comprometer</span><b className={data.finance.summary.uncommittedMinor < 0 ? "negative" : ""}>{money(data.finance.summary.uncommittedMinor)}</b><small>Saldo menos presupuesto, reservas y colchón</small></div>
+      <div className="sideSummary"><span>Disponible sin comprometer</span><b className={data.finance.summary.uncommittedMinor < 0 ? "negative" : ""}>{money(data.finance.summary.uncommittedMinor)}</b><small className="sideSummaryAfterIncome">Después de ingresos <b>{money(availableAfterIncome)}</b></small><small>Saldo menos presupuesto, reservas y colchón</small></div>
     </aside>
     <main>
       <header><div><em>PANEL DE ORGANIZACIÓN PERSONAL</em><h1>{view === "tasks" && tasksSubview === "projects" ? "Áreas y proyectos" : viewInfo[view][0]}</h1><p>{view === "tasks" && tasksSubview === "projects" ? "Organiza tus tareas por ámbitos y proyectos" : viewInfo[view][1]}</p></div><div className="headerRight"><span>{new Date().toLocaleDateString("es-DO", { weekday: "long", day: "numeric", month: "long" })}</span><button className="iconButton" title="Configuración" aria-label="Configuración" onClick={() => changeView("settings")}><Icon name="settings" /></button></div></header>
@@ -135,6 +138,7 @@ function Summary({ data, tasks, counts, planned, spentMinor, openTask, go }: { d
   const context = (task: Task) => { const area = data.areas.find((x) => x.id === task.areaId), project = data.projects.find((x) => x.id === task.projectId); return <span className="summaryContexts">{area && <span className="contextBadge areaContext"><i style={{ background: area.color }} />{area.name}</span>}{project && <span className="contextBadge projectContext"><Icon name="folder" size={11} />{project.name}</span>}</span>; };
   return <>
     <section className="hero v2hero"><div><em>VIDA EN ORDEN</em><h2>Decide qué hacer, cuándo hacerlo y cómo financiarlo.</h2><p>Tareas, calendario, proyectos y dinero conectados en una sola fuente de verdad.</p><div className="heroActions"><button onClick={() => go("tasks")}>Ver tareas</button><button onClick={() => go("calendar")}>Abrir planificación</button><button onClick={() => go("finance")}>Abrir finanzas</button></div></div><div className="heroProgress"><strong>{pct}%</strong><small>avance de tareas</small><div className="ring" style={{ "--progress": `${pct * 3.6}deg` } as React.CSSProperties}><span>{counts.done}/{counts.total}</span></div></div></section>
+    <AuthorizationShortcut placement="summary" />
     <div className="metrics"><Metric label="Pendientes" value={counts.open} help={`${counts.late} fuera de plazo`} tone={counts.late ? "warningMetric" : ""} /><Metric label="Agenda de hoy" value={todayTasks.length + todayEvents.length} help={`${todayTasks.length} tareas · ${todayEvents.length} eventos`} /><Metric label="Gasto real vinculado" value={money(spentMinor)} help={`Estimado de tareas: ${legacyMoney(planned)}`} /><Metric label="Libre para decidir" value={money(data.finance.summary.uncommittedMinor)} help={`${money(commitments)} comprometido`} tone={data.finance.summary.uncommittedMinor < 0 ? "dangerMetric" : "successMetric"} /></div>
     <div className="dashboardGrid"><div>
       <section className="panel"><div className="panelHead"><div><h2>Hoy</h2><p className="soft">Acciones y eventos en una sola agenda</p></div><button onClick={() => go("calendar")}>Planificar →</button></div>{todayTasks.length || todayEvents.length ? <>{todayTasks.map((x) => <button className="summaryItem" onClick={() => openTask(x)} key={x.id}><span className="summaryType taskType">Tarea</span><b>{x.title}</b><small>{x.scheduledStartTime || "Todo el día"}{context(x)}</small></button>)}{todayEvents.map((x) => <div className="summaryItem" key={x.id}><span className="summaryType eventType">Evento</span><b>{x.title}</b><small>{x.startTime || "Todo el día"}</small></div>)}</> : <div className="empty compactEmpty">No hay actividades para hoy.</div>}</section>

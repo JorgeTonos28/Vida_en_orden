@@ -274,6 +274,7 @@ export const mcp_stage_finance_obligations = sqliteTable("mcp_stage_finance_obli
   concept: text("concept").notNull().default(sql.raw("''")),
   income_payment_mode: text("income_payment_mode").notNull().default(sql.raw("'fixed'")),
   expense_payment_mode: text("expense_payment_mode").notNull().default(sql.raw("'fixed'")),
+  income_reliable: integer("income_reliable", { mode: "boolean" }),
   stopped_from_month: text("stopped_from_month")
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_finance_obligations_partition").on(table.proposal_id)]);
 

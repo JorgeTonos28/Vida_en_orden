@@ -11,9 +11,11 @@ const safeRepeatableColumns = new Set([
   "finance_obligations.income_payment_mode",
   "finance_obligations.expense_payment_mode",
   "finance_obligations.stopped_from_month",
+  "finance_obligations.income_reliable",
   "mcp_stage_finance_obligations.income_payment_mode",
   "mcp_stage_finance_obligations.expense_payment_mode",
   "mcp_stage_finance_obligations.stopped_from_month",
+  "mcp_stage_finance_obligations.income_reliable",
 ]);
 
 export function filterVerifiedAdditions(sql, columns) {

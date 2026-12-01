@@ -82,7 +82,9 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
     const info = await tableColumns(database, table.name);
     columnSnapshots.set(table.name, info);
     const actual = new Set(info.map(column => column.name));
-    for (const column of table.columns) if (!actual.has(column)) conflicts.push({ name: `${table.name}.${column}`, reason: "required_application_column_missing" });
+    const target = MCP_SCHEMA_MANIFEST.columnTargets.find(item => item.table === table.name);
+    const additive = new Set<string>(target?.columns.filter(column => column.additive).map(column => String(column.name)) || []);
+    for (const column of table.columns) if (!actual.has(column) && !additive.has(column)) conflicts.push({ name: `${table.name}.${column}`, reason: "required_application_column_missing" });
     const primaryKey = info.filter(column => Number(column.pk) > 0).sort((left, right) => Number(left.pk) - Number(right.pk)).map(column => column.name);
     if (primaryKey.length !== 1 || primaryKey[0] !== table.primaryKey) conflicts.push({ name: table.name, reason: "required_application_primary_key_mismatch" });
     const scopeColumn = info.find(column => column.name === table.scopeColumn);

@@ -24,6 +24,7 @@ function sitePhase2Database(transform?: (file: string, sql: string) => string) {
   fixture.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("synthetic-category", actor.userId, "Synthetic category", "expense", createdAt, createdAt);
   fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run("synthetic-budget", actor.userId, "2026-11", "synthetic-category", 5000, createdAt, createdAt);
   fixture.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run("synthetic-transaction", actor.userId, "expense", "synthetic-account", 1000, "2026-11-24", "confirmed", "synthetic-category", "Synthetic expense", createdAt, createdAt);
+  fixture.sqlite.prepare("INSERT INTO finance_obligations(id,owner_id,title,kind,expected_amount_minor,reserved_minor,account_id,frequency,next_due_date,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run("synthetic-legacy-income", actor.userId, "Synthetic legacy income", "income", 2000, 0, "synthetic-account", "monthly", "2026-11-25", 1, createdAt, createdAt);
   fixture.sqlite.prepare("INSERT INTO audit_log(id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES(?,?,?,?,?,?,?)").run("synthetic-audit", actor.userId, "finance_transaction", "synthetic-transaction", "created", "{}", createdAt);
   return fixture;
 }
@@ -32,7 +33,7 @@ async function businessSnapshot(fixture: ReturnType<typeof sitePhase2Database>) 
   const result: Record<string, unknown[]> = {};
   for (const table of BUSINESS_TABLES) {
     const available = new Set((await fixture.database.prepare(`PRAGMA table_info("${table.name}")`).all<{ name: string }>()).results.map(row => row.name));
-    const columns = table.columns.filter(column => available.has(column));
+    const columns = table.columns.filter(column => available.has(column) && column !== "income_reliable");
     const rows = (await fixture.database.prepare(`SELECT ${columns.join(",")} FROM ${table.name} ORDER BY ${table.primaryKey}`).all()).results;
     result[table.name] = rows.map(row => JSON.parse(canonicalize(row)) as unknown);
   }
@@ -59,9 +60,16 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
     assert.equal(initial.compatible, true, JSON.stringify(initial.conflicts));
     assert.equal(initial.ready, false);
     assert.ok(initial.missing.length > 100);
+    assert.ok(initial.missing.some(item => item.name === "finance_obligations.income_reliable"));
+    assert.ok(initial.missing.some(item => item.name === "mcp_stage_finance_obligations.income_reliable"));
     const installed = await installMcpSchema(fixture.database, actor, 1_795_000_000_000);
     assert.equal(installed.status, "installed");
     assert.equal(installed.inspection.ready, true);
+    for (const table of ["finance_obligations", "mcp_stage_finance_obligations"]) {
+      const columns = new Set(fixture.sqlite.prepare(`PRAGMA table_info(${table})`).all().map(row => String(row.name)));
+      assert.ok(columns.has("income_reliable"), `${table} receives the nullable confidence column.`);
+    }
+    assert.equal(fixture.sqlite.prepare("SELECT income_reliable FROM finance_obligations WHERE id='synthetic-legacy-income'").get()?.income_reliable, null, "The migration leaves existing income unclassified.");
     assert.equal(await businessSnapshot(fixture), beforeRows);
     assert.equal(await financialViews(fixture), beforeViews);
     assert.equal(fixture.sqlite.prepare("SELECT business_revision FROM mcp_installation WHERE id=1").get()?.business_revision, beforeBusinessRevision);
@@ -204,7 +212,7 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     const response = await post(headers, { action: "install", manifestVersion: refreshedPlan.manifestVersion, manifestDigest: refreshedPlan.manifestDigest, schemaDigest: refreshedPlan.schemaDigest });
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     assert.equal((await response.json() as { ready: boolean }).ready, true);
-    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 121);
+    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 123);
     assert.equal(MCP_BUSINESS_WRITES_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID, null);

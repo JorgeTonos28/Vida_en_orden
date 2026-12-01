@@ -63,6 +63,13 @@ function boolean(value: unknown) {
   return value === true || value === 1 || value === "1";
 }
 
+function nullableBoolean(value: unknown, label: string) {
+  if (value === null || value === undefined) return null;
+  if (value === true || value === 1 || value === "1") return true;
+  if (value === false || value === 0 || value === "0") return false;
+  throw new Error(`${label} debe ser confiable, incierto o quedar por clasificar`);
+}
+
 function transferProfiles(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {} as Record<string, { achRateBps: number; lbtrSurchargeMinor: number }>;
   const result: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }> = {};
@@ -242,6 +249,10 @@ async function prepareObligationUpdate(
   const kind = String(body.kind) === "income" ? "income" : "expense";
   const incomeMode = Object.prototype.hasOwnProperty.call(body, "incomePaymentMode") ? paymentMode(body.incomePaymentMode) : paymentMode(existing.income_payment_mode);
   const expenseMode = Object.prototype.hasOwnProperty.call(body, "expensePaymentMode") ? paymentMode(body.expensePaymentMode) : paymentMode(existing.expense_payment_mode);
+  const incomeReliable = kind !== "income" ? null : Object.prototype.hasOwnProperty.call(body, "incomeReliable")
+    ? nullableBoolean(body.incomeReliable, "La certeza del ingreso")
+    : nullableBoolean(existing.income_reliable, "La certeza del ingreso");
+  const incomeReliableValue = incomeReliable === null ? null : Number(incomeReliable);
   const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
   if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
   if (body.accountId) await owned("finance_accounts", String(body.accountId), ownerId);
@@ -267,8 +278,8 @@ async function prepareObligationUpdate(
   const coveredByBudget = kind === "expense" ? 1 : 0;
   const reserveMonth = reserved ? today().slice(0, 7) : "";
   const statements: D1PreparedStatement[] = [
-    database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
-      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, due, stamp, id, ownerId),
+    database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
+      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId),
   ];
   if (pending) {
     const paidMinor = Number(pending.paid_minor || 0);
@@ -288,6 +299,7 @@ async function prepareObligationUpdate(
     reserved,
     incomeMode,
     expenseMode,
+    incomeReliable,
     accountId: body.accountId || null,
     categoryId: categoryId || null,
   };
@@ -483,7 +495,7 @@ export async function v2StateFor(ownerId: string) {
       budgets: computedBudgets,
       budgetAllocations: budgets.results.map((r) => ({ id: String(r.id), month: String(r.month), categoryId: String(r.category_id), assignedMinor: Number(r.assigned_minor), concept: String(r.concept || "Asignación base"), allocationType: String(r.allocation_type || "base") === "additional" ? "additional" : "base" })),
       incomeBudgets: incomeBudgetRows,
-      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null })),
+      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null })),
       occurrences: occurrences.results.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null })),
       goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status) })),
       goalEntries: goalEntries.results.map((r) => ({ id: String(r.id), goalId: String(r.goal_id), amountMinor: Number(r.amount_minor), occurredOn: String(r.occurred_on), concept: String(r.concept || ""), note: String(r.note || ""), voidedAt: r.voided_at ? String(r.voided_at) : null })),
@@ -1020,6 +1032,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       frequency: update.frequency,
       incomePaymentMode: update.incomeMode,
       expensePaymentMode: update.expenseMode,
+      incomeReliable: update.incomeReliable,
     });
     return;
   }
@@ -1032,6 +1045,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const kind = String(body.kind) === "income" ? "income" : "expense";
     const incomeMode = paymentMode(body.incomePaymentMode);
     const expenseMode = paymentMode(body.expensePaymentMode);
+    const incomeReliable = kind === "income" ? nullableBoolean(body.incomeReliable, "La certeza del ingreso") : null;
+    const incomeReliableValue = incomeReliable === null ? null : Number(incomeReliable);
     const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
     if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
     const occurrenceId = uid();
@@ -1048,13 +1063,13 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (kind === "expense" && !categoryId) throw new Error("Toda obligación de gasto necesita una categoría presupuestaria");
     const coveredByBudget = kind === "expense";
     await database.batch([
-      database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, due, 1, null, stamp, stamp),
+      database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp),
       database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(occurrenceId, ownerId, id, due, amount, 0, "pending", null, stamp, stamp),
     ]);
     await rememberConcept(ownerId, concept);
-    await audit(ownerId, "obligation", id, "created", { incomePaymentMode: incomeMode, expensePaymentMode: expenseMode });
+    await audit(ownerId, "obligation", id, "created", { incomePaymentMode: incomeMode, expensePaymentMode: expenseMode, incomeReliable });
     return { id: id };
   }
   if (action === "finance.obligation.update") {
@@ -1064,7 +1079,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const update = await prepareObligationUpdate(ownerId, stamp, body, existing);
     await database.batch(update.statements);
     await rememberConcept(ownerId, update.concept);
-    await audit(ownerId, "obligation", id, "updated", { kind: update.kind, amount: update.amount, due: update.due, frequency: update.frequency, incomePaymentMode: update.incomeMode, expensePaymentMode: update.expenseMode });
+    await audit(ownerId, "obligation", id, "updated", { kind: update.kind, amount: update.amount, due: update.due, frequency: update.frequency, incomePaymentMode: update.incomeMode, expensePaymentMode: update.expenseMode, incomeReliable: update.incomeReliable });
     return;
   }
   if (action === "finance.obligation.pay") {

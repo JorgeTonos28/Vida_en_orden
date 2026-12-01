@@ -10,26 +10,25 @@ El estado inicial verificado y los cambios acumulados se registran en `.openai/s
 
 Este es el modo habitual para solicitudes sobre el Site original.
 
-1. Lee `AGENTS.md`, `docs/CURRENT_STATE.md`, `.openai/sites-sync-state.json` y el runbook aplicable.
-2. Abre la última fuente remota del Site con el helper oficial de Sites. No ejecutes `git fetch` de GitHub para reconstruir el trabajo. Si la fuente remota avanzó o el historial local diverge, conserva ambos estados y reconcilia antes de editar.
-3. Revisa el diff actual, identifica el módulo afectado y clasifica el riesgo. No sobrescribas cambios no sincronizados.
-4. Implementa el cambio mínimo, ejecuta pruebas proporcionales y revisa el diff para detectar efectos colaterales.
-5. Distingue claramente el cambio local, la vista previa, la fuente interna guardada, la versión guardada de Sites y el deployment productivo. La vista previa no es una publicación.
-6. No crees ramas remotas, commits, PR o sincronizaciones de GitHub. Guarda/persiste la fuente únicamente por el mecanismo oficial de Sites. Publica solo cuando corresponda y respeta la confirmación técnica que Sites exija.
-7. Antes de una publicación, conserva la versión anterior, verifica proyecto, owner-only, binding `DB`, origen HTTPS, permisos, variables privadas, esquema, release, herramientas y autorización WebAuthn. Verifica el SHA del build contra el commit fuente exacto.
-8. Actualiza `.openai/sites-sync-state.json` con el cambio, estado, pruebas, fuente, artefacto y versión. Si la publicación no se hizo, déjalo expresamente como pendiente.
+1. Abre la última fuente remota con el helper oficial y revisa `git status`, el registro privado y solo los documentos pertinentes. No reconstruyas desde GitHub. Ante divergencia, conserva ambos estados y reconcilia antes de editar.
+2. Clasifica el impacto mirando archivos, importaciones, flujos y dependencias tocados; el número de líneas no decide el riesgo. Usa esta tabla como regla operativa.
+
+| Nivel | Alcance | Verificaciones de rutina |
+|---|---|---|
+| A — Ligero | Texto, CSS, espaciado, etiquetas o presentación; sin cambio de comportamiento, API, datos ni autorización. | Diff mínimo, `git diff --check` y revisión visual/preview cuando aporte evidencia. Corre solo el validador pertinente al archivo. No ejecutes suites financieras, MCP completas, migraciones, recuperación, upgrade ni auditorías sin una dependencia real del diff. |
+| B — Funcional | Formulario, componente, navegación o comportamiento ordinario existente. | Pruebas del módulo y regresiones directas; TypeScript/build solo si el cambio afecta código compilado o lo necesita la vista previa/publicación. Revisa efectos colaterales de las dependencias tocadas. |
+| C — Crítico | D1/DDL, autenticación, WebAuthn, MCP, permisos, finanzas, auditoría/idempotencia, contratos, operaciones sensibles o cambios destructivos. | Detén la vía rápida. Revisión de seguridad, pruebas amplias y aisladas, compatibilidad, rollback y autorización específica del efecto. Las pruebas nunca escriben en la D1 productiva. |
+
+3. Trata como operaciones distintas: **editar/guardar fuente interna**, **vista previa**, **crear y desplegar versión**, **sincronizar GitHub**. Una petición de cambio ordinario permite editar, validar proporcionalmente y guardar en Sites; no implica automáticamente las otras operaciones. Publícalo solo cuando el propietario lo pida o el alcance lo autorice claramente. Sincroniza GitHub solo por orden expresa.
+4. Agrupa varios cambios cotidianos antes de solicitar una publicación. Los documentos o el registro privado, sin cambio de runtime, no requieren build, TAR, versión Sites, deployment, cambio de pin ni nueva WebAuthn.
+5. Para un release de código, fija primero el commit privado final, luego compila una vez desde ese `HEAD` y reutiliza esa salida. `scripts/package-existing-site-update.mjs` empaqueta el `dist` existente en modo `existing-site-code-only`; no vuelve a compilar. Nunca reconstruyas si no cambiaron entradas del build.
+6. El helper oficial `site-workflow.mjs` en modo publicación corre sus comandos antes de crear un commit si quedan cambios pendientes, y luego combina el guardado/push con un empaquetado genérico. Por eso finaliza el commit local de la fuente privada antes del build; pasa al helper ese checkout y confirma que el `commit_sha` que devuelve no cambió. Vite inyecta por defecto el SHA de `HEAD`, así el build queda ligado al commit ya fijado. Si el helper genera otro commit, rechaza el artefacto y vuelve a construir desde el SHA final. El empaquetador genérico copia `drizzle/`, por lo que su TAR se descarta; publica solo el TAR validado por `scripts/package-existing-site-update.mjs`. El helper no ofrece un modo source-only y puede hacer una pasada de empaquetado redundante. No manejes credenciales ni pushes por una ruta propia; si no puedes demostrar el SHA exacto, detén la publicación y reporta el límite del helper.
+7. Un cambio de código que produzca un nuevo Worker requiere nuevo SHA exacto, pin y release. La autorización WebAuthn previa no se transfiere: hasta la nueva firma personal R1/R2 queda fail-closed. Por eso conviene agrupar cambios antes de publicar; no conserves un SHA antiguo ni alteres la criptografía para reducir ese paso.
+8. Actualiza `.openai/sites-sync-state.json` con una entrada compacta de archivos, riesgo, comprobaciones y estados separados (`implemented`, `tested`, `saved`, `previewed`, `published`, `githubSynced`). Modifica solo campos que cambiaron; no repitas snapshots MCP/financieros ni reserialices el historial completo en cada ajuste. Si no hubo publicación, registra `published: false`. La fuente guardada no es una versión de Sites.
 
 Una solicitud explícita de un cambio ordinario autoriza desarrollarlo y avanzar por el flujo normal de Sites sin pedir una aprobación conversacional redundante. Esto no autoriza cambios no solicitados en D1, secretos, permisos, compuertas productivas o políticas de seguridad. Sites puede exigir una confirmación técnica adicional; nunca la eludas.
 
-### Riesgo y pruebas proporcionales
-
-| Clase | Ejemplos | Comprobaciones mínimas |
-|---|---|---|
-| Ligero | Textos, etiquetas, estilos y diseño | Diff acotado, vista previa visual, comprobación de build/typecheck pertinente y ausencia de cambios ajenos. No exige CI completo de GitHub. |
-| Funcional | Formularios, validaciones, componentes, reglas ya existentes y cálculos mostrados | Pruebas dirigidas del módulo, regresiones del dominio afectado, build y verificación de que no cambió el esquema ni otro módulo. |
-| Crítico | D1/DDL, autenticación, WebAuthn, compuertas MCP, contratos/herramientas, auditoría, idempotencia, finanzas/saldos/reservas/transferencias, permisos, acceso o cambios destructivos | Detén el flujo rápido. Revisión reforzada, pruebas amplias y aisladas, verificación de seguridad, compatibilidad, respaldo/rollback y autorización explícita para el efecto crítico. Migraciones requieren su proceso separado. |
-
-Las comprobaciones nunca apuntan a la D1 productiva ni crean datos de negocio de prueba.
+La suite completa de CI descrita abajo pertenece a una sincronización/PR de GitHub. No se ejecuta por costumbre en niveles A o B. No se hacen escrituras de prueba sobre la D1 productiva.
 
 ### Identidad y autorización MCP antes de publicar
 
@@ -39,6 +38,12 @@ Las comprobaciones nunca apuntan a la D1 productiva ni crean datos de negocio de
 - La autorización WebAuthn existente está ligada al propietario, instalación, origen, release y catálogo. Un nuevo release no hereda la autorización previa. R1/R2 requieren una nueva firma del propietario por cinco días; R3 conserva aprobación WebAuthn específica por propuesta y su ventana de 60 segundos. No simules ni reemplaces WebAuthn por texto.
 - Si no se puede verificar el SHA exacto o preparar la configuración por el mecanismo oficial, detén la publicación. Si un nuevo deployment deja el MCP en `writes_disabled`, reporta la causa y solicita la autorización/acción del propietario que falte; no inventes una excepción.
 - No cambies el catálogo, permisos, credenciales, llaves, umbral provisional de RD$50,000 ni la clasificación de riesgo del servidor como parte de una actualización visual.
+
+### Acoplamiento actual entre UI, Worker y WebAuthn
+
+`vite.config.ts` inyecta el SHA de `HEAD` en el Worker como `MCP_BUILD_RELEASE_ID`; la UI y el servidor MCP se publican en el mismo Worker. Por eso incluso un cambio solo visual que genere otro Worker cambia el release ligado al grant. No es seguro conservar el pin anterior ni afirmar que la autorización previa cubre el código nuevo. Agrupar ajustes visuales reduce despliegues y renovaciones, pero no las elimina.
+
+Separar la distribución de assets visuales del Worker MCP podría evitar renovar WebAuthn cuando solo cambie el frontend, pero no está implementado ni se asume seguro por defecto. Requeriría un Worker MCP inmutable con hash propio, compatibilidad explícita entre versiones de UI/API, origen y cookies correctos, CSP, integridad/procedencia de assets y evidencia de que la UI no controla decisiones de autorización. Cualquier cambio de servidor, contratos, catálogo o flujo de aprobación seguiría requiriendo release nuevo y WebAuthn propia. Trátalo como propuesta arquitectónica futura con revisión de seguridad; no alteres el modelo actual para acelerar una publicación.
 
 ### Semántica de los indicadores
 

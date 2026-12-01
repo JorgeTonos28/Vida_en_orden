@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
 
 const decode=(value:string)=>Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")),character=>character.charCodeAt(0));
@@ -16,6 +17,7 @@ export default function TemporaryAuthorizationPage(){
  async function revoke(){if(!state?.authorization)return;setBusy(true);try{const result=await post<{temporaryAuthorizationActive:boolean;renewalRequired:boolean;businessWritesEnabled:boolean}>({action:"revoke",authorizationId:state.authorization.authorizationId});setState({...state,authorization:null,temporaryAuthorizationActive:result.temporaryAuthorizationActive,renewalRequired:result.renewalRequired,businessWritesEnabled:result.businessWritesEnabled});setMessage("Autorización revocada.");}catch(error){setMessage(error instanceof Error?error.message:"No se revocó.");}finally{setBusy(false);}}
  const expires=state?.authorization?.expiresAt;
  return <main className="mx-auto max-w-2xl space-y-5 p-6">
+  <Link href="/" className="authorizationBack">Volver al resumen</Link>
   <h1 className="text-2xl font-semibold">Autorización temporal de Vida en Orden</h1>
   <p>Sesión autenticada: {state?.owner||"pendiente"}</p>
   <p>R1/R2 utilizan WebAuthn durante cinco días exactos. R3 requiere WebAuthn para cada propuesta dentro de su ventana de 60 segundos. El ejecutor revalida propietario, instalación, origen, release, catálogo, alcance y caducidad.</p>

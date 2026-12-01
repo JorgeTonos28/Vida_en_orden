@@ -189,7 +189,8 @@ export const BUSINESS_TABLES = [
       "concept",
       "income_payment_mode",
       "expense_payment_mode",
-      "stopped_from_month"
+      "stopped_from_month",
+      "income_reliable"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
