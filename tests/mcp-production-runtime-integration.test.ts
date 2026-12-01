@@ -190,7 +190,7 @@ function fixture(overrides: Record<string, string> = {}) {
       createEngine: () => engine,
     });
     const page = await route("GET");
-    const bootstrap = await page.json() as { csrfToken: string };
+    const bootstrap = await page.json() as { csrfToken: string; operationAuthorization:{ready:boolean;requiredAuthorization:string} };
     const cookie = page.headers.get("set-cookie")?.split(";")[0] || "";
     const challengeResponse = await route("POST", { action: "challenge", digest, revision }, cookie, bootstrap.csrfToken);
     assert.equal(challengeResponse.status, 200);
@@ -200,7 +200,7 @@ function fixture(overrides: Record<string, string> = {}) {
       proof: key.assertion(challenge.publicKey.challenge),
     }, cookie, bootstrap.csrfToken);
     assert.equal(approveResponse.status, 200);
-    return await approveResponse.json();
+    return { beforeApproval:bootstrap.operationAuthorization, afterApproval:await approveResponse.json() as {operationAuthorization:{ready:boolean;requiredAuthorization:string}} };
   };
   return { db, key, env, mcpCall, authorizationRequest, startAuthorizationSession, grantTemporary, createEngine, proposalApproval, close: db.close };
 }
@@ -319,7 +319,10 @@ test("R3 sin aprobación específica se rechaza; la firma WebAuthn exacta permit
     const rejected = await f.mcpCall("commit_approved_change_plan", commitArgs);
     assert.equal(rejected.error, "approval_required");
     assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions").get()?.n, 0);
-    await f.proposalApproval(plan.proposalId, plan.revision, plan.digest);
+    const approval = await f.proposalApproval(plan.proposalId, plan.revision, plan.digest);
+    assert.equal(approval.beforeApproval.ready,false);
+    assert.equal(approval.beforeApproval.requiredAuthorization,"proposal-webauthn");
+    assert.equal(approval.afterApproval.operationAuthorization.ready,true);
     const committed = await f.mcpCall("commit_approved_change_plan", commitArgs);
     assert.equal(committed.state, "COMMITTED");
     assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions").get()?.n, 1);
@@ -331,6 +334,8 @@ test("R3 sin aprobación específica se rechaza; la firma WebAuthn exacta permit
 test("la UI refleja los gates reales y siempre explica la ventana fija R3 de 60 segundos", () => {
   assert.match(approvalExecutionMessage("R3", true, false), /60 segundos/);
   assert.match(approvalExecutionMessage("R3", false, false), /compuertas productivas están cerradas/);
+  assert.match(approvalExecutionMessage("R3", true, false, true), /no se ejecutará automáticamente/);
   assert.match(approvalExecutionMessage("R1", false, false), /deshabilitada/);
   assert.match(approvalExecutionMessage("R1", true, true), /autorización temporal vigente/);
+  assert.match(approvalExecutionMessage("R1", true, true, true), /pasa las comprobaciones actuales/);
 });

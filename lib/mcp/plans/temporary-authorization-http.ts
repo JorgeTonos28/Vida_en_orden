@@ -9,6 +9,7 @@ import { currentTemporaryAuthorization, createTemporaryAuthorizationChallenge, g
 import { runtimeMetadata } from "./metadata.ts";
 import type { QaBuildContext } from "./qa-execution-policy.ts";
 import { PlanError } from "./types.ts";
+import type { EffectiveExecutionConfiguration } from "./execution-config.ts";
 
 const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("challenge") }).strict(),
@@ -18,7 +19,7 @@ const bodySchema = z.discriminatedUnion("action", [
 
 export type TemporaryAuthorizationHttpDependencies = {
   database: DomainDatabase; ownerPolicy: McpOwnerPolicy; context: QaBuildContext; origin: string;
-  credentials: readonly PinnedCredential[]; registry: ActionRegistry; releaseId: string | null; enabled: boolean; now?: () => number;
+  credentials: readonly PinnedCredential[]; registry: ActionRegistry; releaseId: string | null; enabled: boolean; executionConfiguration?:EffectiveExecutionConfiguration; now?: () => number;
 };
 
 export async function handleTemporaryAuthorizationRequest(request: Request, dependencies: TemporaryAuthorizationHttpDependencies) {
@@ -28,30 +29,48 @@ export async function handleTemporaryAuthorizationRequest(request: Request, depe
     const credentials = dependencies.credentials.filter((credential) => credential.ownerId === actor.userId);
     const now = dependencies.now?.();
     const installation = await runtimeMetadata(dependencies.database);
-    const active = installation ? await currentTemporaryAuthorization({ database: dependencies.database, actor, installationId: installation.installation_id, now }) : null;
+    const currentReleaseId=dependencies.context.releaseId;
+    const active = installation ? await currentTemporaryAuthorization({ database: dependencies.database, actor, context:dependencies.context, expectedReleaseId:currentReleaseId, approvalOrigin:dependencies.origin, credentials:dependencies.credentials, registry:dependencies.registry, now }) : null;
+    const config=dependencies.executionConfiguration;
+    const productionExecutionReady=config?.productionReady??dependencies.enabled;
+    const businessWritesGateEnabled=config?.businessWritesEnabled??dependencies.enabled;
+    const productionExecutionGateEnabled=config?.productionExecutionEnabled??dependencies.enabled;
+    const releaseMatches=config?.releaseMatches??(dependencies.enabled&&dependencies.releaseId===currentReleaseId);
+    const temporaryAuthorizationActive=!!active;
     if (request.method === "GET") return approvalJson({
       owner: actor.email,
       csrfToken: token,
-      armed: dependencies.enabled && !!dependencies.releaseId,
+      productionConfigured:config?.productionConfigured??dependencies.enabled,
+      businessWritesGateEnabled,
+      productionExecutionGateEnabled,
+      releaseMatches,
+      armed:productionExecutionReady,
+      productionExecutionReady,
+      authorizationCanBeRenewed:productionExecutionReady&&!!dependencies.releaseId&&dependencies.releaseId===currentReleaseId&&credentials.length>0,
+      renewalRequired:productionExecutionReady&&!!currentReleaseId&&!temporaryAuthorizationActive,
       credentialConfigured: credentials.length > 0,
       authorization: active ? { authorizationId: active.authorization_id, authorizedAt: active.authorized_at, expiresAt: active.expires_at, riskScope: ["R1", "R2"], revoked: false } : null,
+      temporaryAuthorizationActive,
       durationMs: TEMPORARY_AUTHORIZATION_MS,
-      businessWritesEnabled: dependencies.enabled && !!active,
+      businessWritesEnabled: productionExecutionReady&&temporaryAuthorizationActive,
     }, 200, token);
     const parsed = bodySchema.safeParse(await approvalBody(request));
     if (!parsed.success) throw new PlanError("invalid_input", "Solicitud de autorización inválida.", 400);
     if (parsed.data.action === "revoke") {
       const result = await revokeTemporaryAuthorization({ database: dependencies.database, actor, authorizationId: parsed.data.authorizationId, now });
-      return approvalJson({ ...result, businessWritesEnabled: false });
+      const remaining=await currentTemporaryAuthorization({database:dependencies.database,actor,context:dependencies.context,expectedReleaseId:currentReleaseId,approvalOrigin:dependencies.origin,credentials:dependencies.credentials,registry:dependencies.registry,now});
+      const stillActive=!!remaining;
+      const renewalRequired=productionExecutionReady&&!!currentReleaseId&&!stillActive;
+      return approvalJson({ ...result, temporaryAuthorizationActive:stillActive, renewalRequired, productionExecutionReady, businessWritesEnabled:productionExecutionReady&&stillActive });
     }
-    if (!dependencies.enabled || !dependencies.releaseId) throw new PlanError("writes_disabled", "La autorización temporal solo puede emitirse desde una versión productiva activada explícitamente.", 403);
+    if (!productionExecutionReady || !releaseMatches || !dependencies.releaseId || dependencies.releaseId!==currentReleaseId) throw new PlanError("writes_disabled", "La autorización temporal solo puede emitirse cuando las compuertas y el release productivo coinciden.", 403);
     if (!credentials.length) throw new PlanError("credential_required", "Fija primero una credencial WebAuthn del propietario.", 503);
     if (parsed.data.action === "challenge") {
       const challenge = await createTemporaryAuthorizationChallenge({ database: dependencies.database, actor, context: dependencies.context, expectedReleaseId: dependencies.releaseId, approvalOrigin: dependencies.origin, credentials, registry: dependencies.registry, now });
       return approvalJson({ publicKey: challenge.publicKey, expiresAt: challenge.expiresAt, scope: ["R1", "R2"], durationMs: TEMPORARY_AUTHORIZATION_MS });
     }
     const authorization = await grantTemporaryAuthorization({ database: dependencies.database, actor, context: dependencies.context, expectedReleaseId: dependencies.releaseId, approvalOrigin: dependencies.origin, credentials, registry: dependencies.registry, challenge: parsed.data.challenge, proof: parsed.data.proof, now });
-    return approvalJson({ authorization, businessWritesEnabled: dependencies.enabled });
+    return approvalJson({ authorization, temporaryAuthorizationActive:true, renewalRequired:false, productionExecutionReady:true, businessWritesEnabled:true });
   } catch (error) {
     await finishDeniedRequest(request);
     return approvalError(error);

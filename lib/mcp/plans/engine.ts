@@ -30,7 +30,7 @@ const STATE_TABLES = BUSINESS_TABLES.filter(table=>table.name!=="audit_log");
 type RevisionBase = { proposalId:string; revision:number; expectedState:ProposalState; expectedDigest:string };
 type Stored = { proposal_id: string; revision: number; state: ProposalState; digest: string; payload: string; expires_at: number; base_revision: number };
 type ExecutionAuthorizationRequest = { proposal: Proposal; risk: "R1" | "R2" | "R3" };
-type EngineOptions = { actor: McpIdentity; registry: ActionRegistry; verifier: ApprovalVerifier; executionEnabled: boolean; effectiveExecutionConfiguration?: EffectiveExecutionConfiguration; executionAuthorizationMode?: "synthetic-qa" | "production"; executionReleaseId?: string | null; authorizeExecution?:(request?:ExecutionAuthorizationRequest)=>Promise<ExecutionAuthorization>; now?: () => Date; ttlMs?: number; queryLimit?: number };
+type EngineOptions = { actor: McpIdentity; registry: ActionRegistry; verifier: ApprovalVerifier; executionEnabled: boolean; effectiveExecutionConfiguration?: EffectiveExecutionConfiguration; executionAuthorizationMode?: "synthetic-qa" | "production"; executionReleaseId?: string | null; authorizeExecution?:(request?:ExecutionAuthorizationRequest)=>Promise<ExecutionAuthorization>; readTemporaryAuthorization?:()=>Promise<{authorization_id:string;authorized_at:number;expires_at:number;risk_scope:string}|null>; now?: () => Date; ttlMs?: number; queryLimit?: number };
 
 function changes(before: Snapshot, after: Snapshot, tables:ReadonlyArray<typeof BUSINESS_TABLES[number]> = BUSINESS_TABLES): RowChange[] {
   const result: RowChange[] = [];
@@ -349,21 +349,61 @@ export class ProposalEngine {
       throw new PlanError("writes_disabled", this.options.executionAuthorizationMode === "production" ? "La ejecución productiva no tiene una autorización válida y vigente." : "La ejecución QA no tiene una autorización válida y vigente.", 403);
     }
   }
+  private async currentTemporaryAuthorization(){
+    if(this.options.executionAuthorizationMode!=="production"||!this.options.readTemporaryAuthorization)return null;
+    try{return await this.options.readTemporaryAuthorization();}catch{return null;}
+  }
   async businessWritesEnabled():Promise<boolean>{
     if(!this.executionEnabled())return false;
-    if(this.options.executionAuthorizationMode === "production"){
-      try{const metadata=await runtimeMetadata(this.database);if(!metadata)return false;const now=this.now().getTime();return !!await this.database.prepare("SELECT 1 FROM mcp_owner_authorizations WHERE owner_id=? AND installation_id=? AND risk_scope='R1,R2' AND revoked_at IS NULL AND authorized_at<=? AND expires_at>? AND expires_at=authorized_at+432000000 LIMIT 1").bind(this.owner(),metadata.installation_id,now,now).first();}catch{return false;}
-    }
+    if(this.options.executionAuthorizationMode==="production")return this.options.effectiveExecutionConfiguration?.productionReady===true&&!!await this.currentTemporaryAuthorization();
     try{await this.requireExecutionAuthorization();return true;}catch{return false;}
+  }
+  async executionReadiness(proposal:Proposal){
+    const risk=proposal.payload.risk;
+    const requiredAuthorization=this.options.executionAuthorizationMode==="production"?(risk==="R3"?"proposal-webauthn":"temporary-owner-r1-r2"):"synthetic-qa-permit";
+    const denied=(reason:string)=>({ready:false,requiredAuthorization,reason});
+    if(!this.executionEnabled())return denied("execution_disabled");
+    if(this.options.executionAuthorizationMode==="production"&&this.options.effectiveExecutionConfiguration?.productionReady!==true)return denied("production_configuration_unavailable");
+    if(proposal.state==="EXPIRED"||proposal.payload.expiresAt<=this.now().getTime())return denied("proposal_expired");
+    if(proposal.state==="COMMITTED")return denied("already_committed");
+    if(this.options.executionAuthorizationMode==="production"){
+      if(!["VALIDATED","APPROVED"].includes(proposal.state))return denied("proposal_not_executable");
+      if(risk==="R3"&&proposal.state!=="APPROVED")return denied("proposal_webauthn_required");
+    }else if(proposal.state!=="APPROVED")return denied("approval_required");
+    try{
+      if(proposal.payload.metadataVersion!==MCP_METADATA_VERSION||proposal.digest!==await digest({domain:"vida-en-orden/proposal/v1",payload:proposal.payload}))return denied("proposal_integrity_failed");
+      const serverRisk=classifyProposalRisk({actions:proposal.payload.actions,changes:proposal.payload.changes,financialImpact:proposal.payload.financialImpact,registryRisk:proposal.payload.actions.map(action=>this.options.registry.get(action.kind)?.risk??"R3")});
+      if(serverRisk!==risk)return denied("risk_classification_changed");
+      await this.requireExecutionAuthorization({proposal,risk});
+      return {ready:true,requiredAuthorization,reason:null};
+    }catch{return denied(risk==="R3"?"proposal_webauthn_required":this.options.executionAuthorizationMode==="production"?"temporary_authorization_required":"authorization_required");}
+  }
+  async executionStatus(){
+    const config=this.options.effectiveExecutionConfiguration;
+    const productionConfigured=config?.productionConfigured??this.options.executionAuthorizationMode==="production";
+    const temporaryAuthorization=await this.currentTemporaryAuthorization();
+    const businessWritesEnabled=this.options.executionAuthorizationMode==="production"
+      ? config?.productionReady===true&&!!temporaryAuthorization
+      : await this.businessWritesEnabled();
+    return {
+      executionMode:this.options.executionAuthorizationMode??"synthetic-qa",
+      productionConfigured,
+      businessWritesGateEnabled:config?.businessWritesEnabled??false,
+      productionExecutionGateEnabled:config?.productionExecutionEnabled??false,
+      releaseMatches:config?.releaseMatches??false,
+      productionExecutionReady:config?.productionReady===true,
+      temporaryAuthorization:temporaryAuthorization?{active:true,authorizedAt:temporaryAuthorization.authorized_at,expiresAt:temporaryAuthorization.expires_at,riskScope:["R1","R2"]}:{active:false},
+      renewalRequired:productionConfigured&&config?.productionReady===true&&!!this.options.executionReleaseId&&!temporaryAuthorization,
+      businessWritesEnabled,
+    };
   }
   async health() {
     await this.infrastructure();
     const metadata=await runtimeMetadata(this.database);
     const counts = await this.database.prepare("SELECT CASE WHEN p.expires_at<=? AND p.state IN ('VALIDATED','PENDING_APPROVAL','APPROVED') THEN 'EXPIRED' ELSE p.state END state,COUNT(*) total FROM mcp_proposals p JOIN mcp_proposal_heads h ON h.proposal_id=p.proposal_id AND h.revision=p.revision WHERE p.owner_id=? GROUP BY 1").bind(this.now().getTime(),this.owner()).all<{state:string;total:number}>();
     const leases = await this.database.prepare("SELECT COUNT(*) total,COALESCE(SUM(CASE WHEN expires_at<=? THEN 1 ELSE 0 END),0) expired FROM mcp_stage_leases WHERE owner_id=?").bind(this.now().getTime(),this.owner()).first<{total:number;expired:number}>();
-    let temporaryAuthorization:{authorized_at:number;expires_at:number;risk_scope:string}|null=null;
-    if(metadata){try{temporaryAuthorization=await this.database.prepare("SELECT authorized_at,expires_at,risk_scope FROM mcp_owner_authorizations WHERE owner_id=? AND installation_id=? AND risk_scope='R1,R2' AND revoked_at IS NULL AND authorized_at<=? AND expires_at>? AND expires_at=authorized_at+432000000 ORDER BY authorized_at DESC LIMIT 1").bind(this.owner(),metadata.installation_id,this.now().getTime(),this.now().getTime()).first<{authorized_at:number;expires_at:number;risk_scope:string}>();}catch{/* Older schema versions do not have temporary-auth tables yet. */}}
-    return {schemaReady:true,metadataReady:metadata?.metadata_version===MCP_METADATA_VERSION,metadataVersion:metadata?.metadata_version??0,proposalsByState:counts.results,staging:leases,temporaryAuthorization:temporaryAuthorization?{active:true,authorizedAt:temporaryAuthorization.authorized_at,expiresAt:temporaryAuthorization.expires_at,riskScope:["R1","R2"]}:{active:false},businessWritesEnabled:await this.businessWritesEnabled(),limits:{actions:20,rows:MAX_SNAPSHOT_ROWS,rowLimitScope:"non_audit_source_rows",auditContextRows:1,auditHistoryIncluded:false,snapshotBytes:MAX_SNAPSHOT_BYTES,diffRows:MAX_CHANGED_ROWS,diffBytes:MAX_DIFF_BYTES,domainQueries:400,prepareMilliseconds:60000}};
+    const authorization=await this.executionStatus();
+    return {schemaReady:true,metadataReady:metadata?.metadata_version===MCP_METADATA_VERSION,metadataVersion:metadata?.metadata_version??0,proposalsByState:counts.results,staging:leases,...authorization,limits:{actions:20,rows:MAX_SNAPSHOT_ROWS,rowLimitScope:"non_audit_source_rows",auditContextRows:1,auditHistoryIncluded:false,snapshotBytes:MAX_SNAPSHOT_BYTES,diffRows:MAX_CHANGED_ROWS,diffBytes:MAX_DIFF_BYTES,domainQueries:400,prepareMilliseconds:60000}};
   }
   async verifyExecution(proposalId:string,revision:number) {
     const receipt = await this.executionResult(proposalId,revision);if(!receipt)return {receiptPresent:false};

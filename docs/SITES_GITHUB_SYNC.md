@@ -1,91 +1,88 @@
-# Sincronización operativa entre Sites y GitHub
+# Flujo de trabajo Sites-first y sincronización diferida con GitHub
 
-GitHub y ChatGPT Sites son sistemas relacionados pero distintos. GitHub contiene el código público aprobado; cada Site conserva su propio `project_id`, D1, secretos, audiencia, versión guardada y despliegue. Un commit de GitHub no prueba que un Site lo esté ejecutando, y una versión interna de Sites no es un commit integrado hasta que se compare explícitamente.
+GitHub `main` conserva el código oficial estable. Para el Site original, el repositorio privado interno de Sites es la fuente activa de trabajo entre sincronizaciones. Las versiones de GitHub, la fuente de Sites, el artefacto guardado y el deployment son objetos separados; registra cada uno por su identidad propia.
 
-## Modalidad predeterminada: iteraciones Sites-first
+Para una conciliación con diferencias entre ambas fuentes, aplica también [la guía de reconciliación Sites-first](SITES_FIRST_RECONCILIATION.md). La declaración de que un archivo público está actualizado no certifica por sí sola que el blob privado de Sites sea idéntico; coteja el contenido y registra el resultado en el manifiesto privado.
 
-El flujo cotidiano del Site existente es **Sites-first**. La copia interna más reciente de Sites es la base de trabajo para cambios de textos, estilos y ajustes funcionales ordinarios. El agente inspecciona esa copia, aplica el cambio mínimo, ejecuta verificaciones proporcionadas (diff y preview para estilos; pruebas dirigidas, regresiones y build para cambios funcionales) y, si hay autorización de publicación y el mecanismo oficial lo permite, publica y verifica el Site. **No crea automáticamente PR, rama remota ni sincronización de GitHub.**
+El estado inicial verificado y los cambios acumulados se registran en `.openai/sites-sync-state.json`. Ese archivo es privado del Site. No lo exportes a GitHub ni al TAR publicado. Tampoco exportes `.openai/hosting.json`, valores privados de configuración, datos reales, respaldos, logs o identificadores específicos de la instalación.
 
-GitHub continúa siendo la **versión estable compartida**, no un requisito por cada cambio menor. El registro de correspondencias en la fuente privada de Sites conserva la base de GitHub, la versión/código de Sites, las modificaciones pendientes y su estado (guardado, probado, publicado, sincronizado), sin exponer secretos o datos reales. No copies a GitHub `.openai/sites-sync-state.json` ni identificadores del Site. Una versión de trabajo guardada no equivale a una publicación; una publicación tampoco equivale a un merge.
+## Modo A: modificaciones cotidianas en Sites
 
-**Cambios críticos** (D1/migraciones, seguridad, WebAuthn, identidad/release, contratos MCP, permisos, reglas contables/saldos) requieren revisión reforzada, pruebas amplias y cualquier aprobación adicional que exijan la plataforma y el dominio. No usar un atajo Sites-first para evitar controles.
+Este es el modo habitual para solicitudes sobre el Site original.
 
-**Nuevos releases y MCP:** cada versión de código tiene su propio SHA, y el build estampado debe concordar exactamente con el release privado esperado. Los permisos WebAuthn R1/R2 están ligados al release y no se reutilizan entre releases. Antes de publicar, evaluar si se interrumpirían las escrituras; tras el despliegue, actualizar por canal oficial el release privado y renovar WebAuthn con intervención del propietario. Si no puede verificarse la identidad del nuevo artefacto, detener la publicación. No desactivar permanentemente las comprobaciones criptográficas para ahorrar tiempo.
+1. Lee `AGENTS.md`, `docs/CURRENT_STATE.md`, `.openai/sites-sync-state.json` y el runbook aplicable.
+2. Abre la última fuente remota del Site con el helper oficial de Sites. No ejecutes `git fetch` de GitHub para reconstruir el trabajo. Si la fuente remota avanzó o el historial local diverge, conserva ambos estados y reconcilia antes de editar.
+3. Revisa el diff actual, identifica el módulo afectado y clasifica el riesgo. No sobrescribas cambios no sincronizados.
+4. Implementa el cambio mínimo, ejecuta pruebas proporcionales y revisa el diff para detectar efectos colaterales.
+5. Distingue claramente el cambio local, la vista previa, la fuente interna guardada, la versión guardada de Sites y el deployment productivo. La vista previa no es una publicación.
+6. No crees ramas remotas, commits, PR o sincronizaciones de GitHub. Guarda/persiste la fuente únicamente por el mecanismo oficial de Sites. Publica solo cuando corresponda y respeta la confirmación técnica que Sites exija.
+7. Antes de una publicación, conserva la versión anterior, verifica proyecto, owner-only, binding `DB`, origen HTTPS, permisos, variables privadas, esquema, release, herramientas y autorización WebAuthn. Verifica el SHA del build contra el commit fuente exacto.
+8. Actualiza `.openai/sites-sync-state.json` con el cambio, estado, pruebas, fuente, artefacto y versión. Si la publicación no se hizo, déjalo expresamente como pendiente.
 
-**Modo GitHub por lotes:** solo cuando el propietario lo pida expresamente. Comparar el `main` vigente, la base reconciliada anterior y el código más reciente de Sites. Conservar cambios de ambos lados y resolver divergencias por comparación de tres vías o equivalente con evidencia de archivos/hashes. Exportar únicamente fuente saneada. Abrir un único PR, ejecutar toda la suite obligatoria, esperar revisión/CI y fusionar solo con autorización. **No volver a publicar Sites solo por fusionar código equivalente al ya desplegado.** Documentar diferencias restantes y actualizar el registro privado de correspondencia.
+Una solicitud explícita de un cambio ordinario autoriza desarrollarlo y avanzar por el flujo normal de Sites sin pedir una aprobación conversacional redundante. Esto no autoriza cambios no solicitados en D1, secretos, permisos, compuertas productivas o políticas de seguridad. Sites puede exigir una confirmación técnica adicional; nunca la eludas.
 
-**Compatibilidad de empaquetado:** si el Site existente no requiere DDL, usar `existing-site-code-only` y el paquete temporal sin `drizzle/`, respetando binding D1, propietario, configuración y registros. Las migraciones del dominio requieren un flujo separado, no el procedimiento rápido. Un rollback de código no deshace modificaciones de D1.
+### Riesgo y pruebas proporcionales
 
-La sincronización documental tiene que preservar la fuente exacta de Sites: este repositorio puede describir la política sin certificar que los cinco documentos privados de Sites sean idénticos. Para declarar reconciliación completa hace falta comparar sus blobs reales desde Sites y registrar el resultado en el manifiesto privado. Ver [reconciliación de cambios de código](SITES_FIRST_RECONCILIATION.md).
+| Clase | Ejemplos | Comprobaciones mínimas |
+|---|---|---|
+| Ligero | Textos, etiquetas, estilos y diseño | Diff acotado, vista previa visual, comprobación de build/typecheck pertinente y ausencia de cambios ajenos. No exige CI completo de GitHub. |
+| Funcional | Formularios, validaciones, componentes, reglas ya existentes y cálculos mostrados | Pruebas dirigidas del módulo, regresiones del dominio afectado, build y verificación de que no cambió el esquema ni otro módulo. |
+| Crítico | D1/DDL, autenticación, WebAuthn, compuertas MCP, contratos/herramientas, auditoría, idempotencia, finanzas/saldos/reservas/transferencias, permisos, acceso o cambios destructivos | Detén el flujo rápido. Revisión reforzada, pruebas amplias y aisladas, verificación de seguridad, compatibilidad, respaldo/rollback y autorización explícita para el efecto crítico. Migraciones requieren su proceso separado. |
 
-## Regla de seguridad
+Las comprobaciones nunca apuntan a la D1 productiva ni crean datos de negocio de prueba.
 
-No conectar el merge de `main` con el despliegue de un Site personal. No copiar a GitHub bases, respaldos, `.env`, logs, cookies, identificadores de Site ni datos reales. No usar un token de Sites como credencial permanente del repositorio.
+### Identidad y autorización MCP antes de publicar
 
-Antes de publicar, además de audit:dependencies y la suite, seguir SITES_METADATA_BOOTSTRAP.md y ejecutar verify:hosting en el checkout privado proyectado. Debe aprobar sin instrucciones fuera de esquema; los SQL originales se conservan y los metadatos se inicializan una vez desde registro o preparación explícitos y autenticados. El PR #12 ya publicó ese flujo en una instancia nueva de desarrollo. No transferir el historial GitHub al repositorio privado de publicación: prepare:sites exporta el commit verificado mediante git archive, con hashes e identidad propia configurada después. Usar el helper oficial para publicar. Esa copia es un artefacto de despliegue, no otra fuente pública de desarrollo.
+- El release debe identificar el código real. Obtén el SHA del commit interno guardado y confirma que el artefacto se construyó desde él; el SHA de GitHub puede ser distinto.
+- El build debe estampar ese SHA en `MCP_BUILD_RELEASE_ID`. La configuración privada `MCP_PRODUCTION_EXECUTION_RELEASE_ID` debe coincidir exactamente con ese nuevo SHA antes de desplegar. Nunca reutilices un SHA antiguo para código diferente.
+- Los valores compartidos siguen fail-closed. No relajes comprobaciones de release, instalación, owner, origen, catálogo, credencial o política para evitar una interrupción.
+- La autorización WebAuthn existente está ligada al propietario, instalación, origen, release y catálogo. Un nuevo release no hereda la autorización previa. R1/R2 requieren una nueva firma del propietario por cinco días; R3 conserva aprobación WebAuthn específica por propuesta y su ventana de 60 segundos. No simules ni reemplaces WebAuthn por texto.
+- Si no se puede verificar el SHA exacto o preparar la configuración por el mecanismo oficial, detén la publicación. Si un nuevo deployment deja el MCP en `writes_disabled`, reporta la causa y solicita la autorización/acción del propietario que falte; no inventes una excepción.
+- No cambies el catálogo, permisos, credenciales, llaves, umbral provisional de RD$50,000 ni la clasificación de riesgo del servidor como parte de una actualización visual.
 
-## Flujo cuando corresponda preparar GitHub
+### Semántica de los indicadores
 
-1. Leer `AGENTS.md`, `docs/CURRENT_STATE.md`, `docs/ROADMAP.md` y la documentación del cambio.
-2. Actualizar `main` localmente:
+El health MCP, las capacidades, los endpoints de autorización y las páginas deben comunicar por separado: estado de cada compuerta productiva; coincidencia entre pin y build; disponibilidad global de ejecución; existencia de autorización R1/R2 válida para el release actual; necesidad y posibilidad de renovar WebAuthn; y preparación de una propuesta concreta. `renewalRequired` solo es verdadero cuando la configuración productiva/release ya está lista y falta el grant actual; `authorizationCanBeRenewed` requiere además una credencial WebAuthn confiable. `businessWritesEnabled` solo es verdadero cuando la configuración productiva completa coincide y el grant actual pasa sus comprobaciones. Una autorización anterior no cuenta aunque su fila siga almacenada.
 
-   ```sh
-   git fetch origin
-   git switch main
-   git pull --ff-only
-   ```
+La preparación por operación vuelve a validar el estado, el vencimiento y la autorización aplicable. R1/R2 requiere el grant temporal del propietario; R3 requiere la aprobación WebAuthn individual de esa propuesta. Una señal global de escrituras habilitadas no significa que toda propuesta pueda ejecutarse.
 
-3. Revisar PR abiertos y el commit que declara `CURRENT_STATE.md`.
-4. Desde el propietario del Site, consultar la versión guardada de Sites y su `source.commit_sha`; no registrar en el repositorio ningún secreto, URL privada, audiencia ni dato de D1.
-5. Si el Site y `main` no coinciden, decidir cuál es la fuente del cambio. No sobreescribir silenciosamente una versión más nueva.
-6. Crear una rama `feature/`, `fix/`, `docs/` o `chore/` desde el `main` actualizado.
+En `get_capabilities`, `phase: 3` indica que el motor de propuestas está disponible. `extendedReadsEnabled: false` deja ocultas las dos herramientas de lectura opt-in. `platformHumanApprovalVerified: false` indica que no se declara verificación nativa de aprobación humana por el host; la aprobación WebAuthn de la aplicación se informa y valida aparte. No alteres estos indicadores para aparentar una capacidad distinta.
 
-## Flujo de desarrollo y PR en GitHub
+### D1 y empaquetado
 
-1. Implementar el alcance mínimo en la rama.
-2. Si el cambio procede de Sites, exportar únicamente código y documentación saneados; revisar `git diff --stat`, `git diff`, `git ls-files` y el escaneo de secretos antes de crear blobs.
-3. Ejecutar:
+- Para cambios de código en el Site existente sin cambios de esquema, conserva `existing-site-code-only` y genera el TAR con `scripts/package-existing-site-update.mjs`. Comprueba que el artefacto no contiene `drizzle/` ni archivos `.sql`.
+- No uses el empaquetador genérico que copia `drizzle/` al artefacto de una instalación existente.
+- Una instalación nueva conserva las migraciones canónicas completas y el mecanismo legítimo de creación de esquema.
+- No apliques migraciones automáticamente, no alteres el ledger de Sites y no ejecutes `migrate:fresh`, restauraciones o DDL en el Site existente.
 
-   ```sh
-   npm ci
-   npm run test:finance
-   npm run test:mcp
-   npx tsc --noEmit
-   npm run lint
-   npm run build
-   npm run verify:independent
-   ```
+### Reversión
 
-4. Actualizar `CURRENT_STATE.md`, `ROADMAP.md`, `CHANGELOG.md` y contratos afectados.
-5. Publicar la rama y abrir el PR hacia `main`.
-6. Esperar CI, revisión humana y resolución de comentarios.
-7. Fusionar solo el PR autorizado. Registrar el commit integrado.
+Conserva la versión anterior de Sites y sus metadatos de artefacto. Si el cambio falla, restaura la versión de código conocida como sana mediante el rollback oficial y verifica interfaz, herramientas, identidad y lecturas. El rollback de código no revierte D1. Ante discrepancias de integridad, autorización o saldo, detén nuevas ejecuciones y sigue el runbook de incidente; no corrijas registros a ciegas.
 
-## Publicación opcional en Sites después del merge
+## Modo B: sincronizar GitHub solo por orden expresa
 
-La publicación es una operación separada del merge y solo procede si el Site aún no ejecuta ese código o hay diferencias verificadas; la autoriza el propietario de cada instalación:
+Activa este modo cuando el propietario pida, por ejemplo, “sincroniza GitHub”, “sube los cambios”, “actualiza el repositorio oficial” o “prepara un release estable”. No lo actives por una simple solicitud de cambio en Sites.
 
-1. confirmar el commit integrado en GitHub;
-2. comparar ese commit con el checkout/repositorio interno de Sites;
-3. resolver diferencias en una rama o revisión local antes de publicar;
-4. verificar que el `project_id` local, el binding `DB`, la audiencia y los secretos sigan siendo propios;
-5. preparar respaldo y rollback si el cambio afecta esquema o datos;
-6. guardar una nueva versión de Sites basada exactamente en el commit aprobado;
-7. desplegar solo esa versión, si el propietario lo autoriza;
-8. verificar número de versión, `source.commit_sha`, deployment, salud de la interfaz y herramientas MCP;
-9. registrar por separado el commit de GitHub, la versión de Sites y el deployment.
+1. Lee `lastReconciledMain` y los cambios pendientes del registro privado. Comprueba la última fuente remota de Sites, el `main` actual y la procedencia de cada cambio. La base registrada sirve para comparar; nunca es una instrucción para sobrescribir.
+2. Reúne las modificaciones acumuladas desde esa base. Usa `merge-base` y comparación de tres vías si hay ancestro común; de lo contrario compara por archivo, contenido y procedencia. Conserva cambios de ambos lados y detente ante conflictos incompatibles o equivalencia no demostrable.
+3. Exporta solo código y documentación pública pertinentes. Excluye `.openai/sites-sync-state.json`, `.openai/hosting.json`, variables, secretos, configuración de instalación, datos, respaldos, logs, artefactos e identificadores privados de infraestructura.
+4. Actualiza pruebas y documentación segura. Antes de publicar la rama revisa `git diff --check`, `git diff --stat`, la lista de archivos, el contenido y la auditoría de secretos.
+5. Ejecuta la suite completa obligatoria descrita en `AGENTS.md`. Crea una rama desde el `main` vigente y abre un único PR con los cambios acumulados; no hagas push directo a `main`.
+6. Espera CI, revisión humana y resolución de comentarios. Fusiona solo con la autorización exigida y registra el commit integrado, PR y CI.
+7. Después del merge, compara contenido integrado con la fuente actual de Sites y actualiza el registro privado. Si el Site ya ejecuta el mismo código, no guardes ni despliegues otra versión; reporta cualquier diferencia real antes de proponer una publicación.
 
-Si el Site no permite importar automáticamente un commit de GitHub, realizar el paso manual indicado por Sites. No simular un push ni afirmar que GitHub y Sites quedaron sincronizados solo porque ambos compilen.
+Al sincronizar, registra los cambios incluidos, commit de GitHub, PR/CI, base de Sites y modificaciones que permanecen pendientes. GitHub no recibe secretos, D1 ni estado operativo de la instalación.
 
-## Evitar sobrescrituras y migraciones incompatibles
+La automatización del repositorio cubre pruebas, build y auditorías; no publica automáticamente la instalación personal en Sites. El merge y el deployment son acciones distintas.
 
-- Antes de traer cambios de otro colaborador, comparar commits, dependencias, migraciones y contratos MCP.
-- Nunca hacer force-push sobre una rama compartida.
-- Una migración nueva debe ser aditiva, aplicarse en orden y probarse en una D1 independiente.
-- No ejecutar `migrate:fresh`, restauraciones ni SQL destructivo en producción.
-- Un cambio que solo actualiza documentación no debe cambiar la versión funcional del MCP.
-- Si un Site ejecuta una versión distinta de `main`, documentarlo como divergencia hasta verificar el deployment.
+### Preparación y validación de la proyección Sites
 
-## Automatización disponible
+Cuando un cambio de Sites deba entrar en GitHub, genera la proyección privada desde un commit público limpio mediante `prepare:sites` y sigue `SITES_METADATA_BOOTSTRAP.md`. Ejecuta `verify:hosting` en el checkout proyectado; debe aprobar sin instrucciones fuera de esquema. Conserva los SQL canónicos y no retires triggers ni omitas la validación. El bootstrap de metadatos ocurre solo durante registro o preparación explícita y autenticada, nunca durante GET, lecturas o denegaciones.
 
-El repositorio automatiza la parte segura y reproducible: CI ejecuta pruebas, build, escaneo de secretos y `verify:independent`. La conexión de una cuenta ChatGPT, la configuración de audiencia, la creación de D1, los secretos y el despliegue de cada Site permanecen deliberadamente bajo control manual del propietario. No hay un workflow que despliegue Sites al fusionar `main`.
+`prepare:sites` exporta el commit revisado con `git archive` y hashes; no copia el historial de GitHub al repositorio privado de publicación. Esa proyección sirve para desplegar, no crea una segunda fuente pública de desarrollo. Audita el diff y los archivos antes de abrir el PR, y conserva manualmente bajo control del propietario la audiencia, binding, D1 y secretos de cada Site.
+
+## Registro y términos
+
+El manifiesto privado `.openai/sites-sync-state.json` es la ficha compacta que sobrevive a las conversaciones. Actualiza el estado de cada cambio con `implemented`, `tested`, `saved`, `published` y `githubSynced`, además de rutas, SHAs, pruebas y versión cuando aplique. Registra artefacto y release MCP efectivos solo allí y evita secretos o datos personales.
+
+“Guardado en la fuente de Sites” no significa “versión publicada”; “versión guardada” no significa “deployment activo”; “commit fusionado” no significa que Site se haya actualizado. Mantén esos estados separados en cada entrega.

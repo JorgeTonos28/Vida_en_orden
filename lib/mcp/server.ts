@@ -92,7 +92,22 @@ export async function handleMcpRequest(request: Request, dependencies: ServerDep
     else if (dependencies.createProposalEngine && PROPOSAL_TOOL_DEFINITIONS.some((tool) => tool.name === name)) value = await callProposalTool(name, argsOf(body.params), dependencies.createProposalEngine(identity), dependencies.approvalOrigin || "");
     else {
       value = await callTool(name, argsOf(body.params), identity, service, client);
-      if (name === "get_capabilities" && (dependencies.createProposalEngine || dependencies.extendedReadsEnabled)) value = { ...(value as Record<string, unknown>), phase: dependencies.createProposalEngine?3:2, readOnly: !dependencies.createProposalEngine, proposalsEnabled: !!dependencies.createProposalEngine, extendedReadsEnabled: !!dependencies.extendedReadsEnabled, businessWritesEnabled: dependencies.createProposalEngine?await dependencies.createProposalEngine(identity).businessWritesEnabled():false, platformHumanApprovalVerified: false, tools: definitions.map((entry) => entry.name) };
+      if (name === "get_capabilities" && (dependencies.createProposalEngine || dependencies.extendedReadsEnabled)) {
+        const proposalEngine=dependencies.createProposalEngine?.(identity);
+        const executionStatus=proposalEngine?await proposalEngine.executionStatus():null;
+        value = {
+          ...(value as Record<string, unknown>),
+          // Phase 3 identifies the proposal/approval engine capability; it is not a claim that business writes are currently authorized.
+          phase: proposalEngine?3:2,
+          readOnly: !proposalEngine,
+          proposalsEnabled: !!proposalEngine,
+          extendedReadsEnabled: !!dependencies.extendedReadsEnabled,
+          ...(executionStatus??{businessWritesEnabled:false,productionExecutionReady:false,temporaryAuthorization:{active:false},renewalRequired:false}),
+          platformHumanApprovalVerified: false,
+          platformHumanApprovalMeaning: "Host-native human approval is not asserted; application WebAuthn grants and proposal approvals are verified separately.",
+          tools: definitions.map((entry) => entry.name),
+        };
+      }
     } return jsonRpc(body.id, completeResult(toolResult(value)), 200, notification);
   } catch (error) { if (error instanceof McpProtocolError) return deny(body.id, error.code, error.message, error.status, error.data); const message = error instanceof McpReadError || error instanceof PlanError ? error.message : "No se pudo completar la herramienta; consulta su estado antes de reintentar."; const code = error instanceof McpReadError || error instanceof PlanError ? error.code : "internal_error"; return jsonRpc(body.id, completeResult(toolResult({ error: code, message }, true)), 200, notification); }
 }

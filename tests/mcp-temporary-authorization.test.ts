@@ -3,7 +3,7 @@ import test from "node:test";
 import { ProposalEngine } from "../lib/mcp/plans/engine.ts";
 import { actionRegistry } from "../lib/mcp/plans/catalog.ts";
 import { webAuthnVerifier } from "../lib/mcp/plans/approval.ts";
-import { createTemporaryAuthorizationChallenge, grantTemporaryAuthorization, authorizeTemporaryOwnerExecution, revokeTemporaryAuthorization, TEMPORARY_AUTHORIZATION_MS } from "../lib/mcp/plans/temporary-authorization.ts";
+import { createTemporaryAuthorizationChallenge, grantTemporaryAuthorization, currentTemporaryAuthorization, authorizeTemporaryOwnerExecution, revokeTemporaryAuthorization, TEMPORARY_AUTHORIZATION_MS } from "../lib/mcp/plans/temporary-authorization.ts";
 import { testDatabase } from "./helpers/d1.ts";
 import { credential } from "./helpers/webauthn.ts";
 import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
@@ -129,6 +129,49 @@ test("temporary authorization rejects changed owner, installation, release, orig
   await assert.rejects(()=>authorizeTemporaryOwnerExecution({...args,risk:"R3"}),{code:"writes_disabled"});
   f.db.sqlite.prepare("UPDATE mcp_installation SET installation_id=? WHERE id=1").run("synthetic-replaced-installation");
   await assert.rejects(()=>authorizeTemporaryOwnerExecution(args),{code:"writes_disabled"});
+ }finally{f.db.close();}
+});
+
+test("authorization status verifies owner, installation, origin, release, catalog, scope, proof, and absolute expiry",async()=>{
+ const f=fixture();try{
+  await f.engine.prepare([{actionId:"initialize",kind:"task.create",input:{title:"Synthetic authorization status"}}]);
+  const authorization=await f.grant();
+  const query={database:f.db.database,actor,context,expectedReleaseId:releaseId,approvalOrigin:origin,credentials:[f.key.pin],registry:actionRegistry,now:f.getClock()};
+  const current=await currentTemporaryAuthorization(query);assert.equal(current?.authorization_id,authorization.authorizationId);
+  assert.equal(await currentTemporaryAuthorization({...query,now:authorization.expiresAt}),null);
+  const nextRelease="d".repeat(40),nextContext={...context,releaseId:nextRelease};
+  assert.equal(await currentTemporaryAuthorization({...query,context:nextContext,expectedReleaseId:nextRelease}),null);
+  assert.equal(await currentTemporaryAuthorization({...query,actor:{...actor,userId:"another-owner"}}),null);
+  assert.equal(await currentTemporaryAuthorization({...query,approvalOrigin:"https://other.example.test"}),null);
+  assert.equal(await currentTemporaryAuthorization({...query,registry:new Map()}),null);
+  f.db.sqlite.prepare("UPDATE mcp_owner_authorizations SET evidence=? WHERE authorization_id=?").run(JSON.stringify({channel:"webauthn",origin,publicKey:f.key.pin.publicKey,proof:{tampered:true}}),authorization.authorizationId);
+  assert.equal(await currentTemporaryAuthorization(query),null);
+ }finally{f.db.close();}
+});
+
+test("a valid old-release row is not reported as active or as R1/R2 execution availability for a new build",async()=>{
+ const f=fixture();try{
+  await f.engine.prepare([{actionId:"initialize",kind:"task.create",input:{title:"Synthetic stale release"}}]);await f.grant();
+  const nextRelease="d".repeat(40),nextContext={...context,releaseId:nextRelease};
+  const ready={mode:"production" as const,enabled:true,productionConfigured:true,businessWritesEnabled:true,productionExecutionEnabled:true,releaseId:nextRelease,buildReleaseId:nextRelease,releaseMatches:true,productionReady:true};
+  const nextEngine=new ProposalEngine(f.db.database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[f.key.pin]}),executionEnabled:true,executionAuthorizationMode:"production",executionReleaseId:nextRelease,effectiveExecutionConfiguration:ready,readTemporaryAuthorization:()=>currentTemporaryAuthorization({database:f.db.database,actor,context:nextContext,expectedReleaseId:nextRelease,approvalOrigin:origin,credentials:[f.key.pin],registry:actionRegistry,now:f.getClock()})});
+  assert.equal(await nextEngine.businessWritesEnabled(),false);
+  const health=await nextEngine.health();assert.equal(health.productionExecutionReady,true);assert.equal(health.temporaryAuthorization.active,false);assert.equal(health.renewalRequired,true);assert.equal(health.businessWritesEnabled,false);
+ }finally{f.db.close();}
+});
+
+test("authorization endpoint separates global gates from a current-release grant",async()=>{
+ const f=fixture();try{
+  await f.engine.prepare([{actionId:"initialize",kind:"task.create",input:{title:"Synthetic endpoint status"}}]);await f.grant();
+  const nextRelease="d".repeat(40),nextContext={...context,releaseId:nextRelease};
+  const executionConfiguration={mode:"production" as const,enabled:true,productionConfigured:true,businessWritesEnabled:true,productionExecutionEnabled:true,releaseId:nextRelease,buildReleaseId:nextRelease,releaseMatches:true,productionReady:true};
+  const dependencies={database:f.db.database,ownerPolicy:{ownerUserId:actor.userId},context:nextContext,origin,credentials:[f.key.pin],registry:actionRegistry,releaseId:nextRelease,enabled:true,executionConfiguration,now:f.getClock};
+  const response=await handleTemporaryAuthorizationRequest(new Request(`${origin}/api/mcp/authorization`,{headers:{"oai-authenticated-user-id":actor.userId,"oai-authenticated-user-email":actor.email}}),dependencies);
+  assert.equal(response.status,200);const body=await response.json() as {productionExecutionReady:boolean;temporaryAuthorizationActive:boolean;renewalRequired:boolean;businessWritesEnabled:boolean;authorization:null};
+  assert.equal(body.productionExecutionReady,true);assert.equal(body.temporaryAuthorizationActive,false);assert.equal(body.renewalRequired,true);assert.equal(body.businessWritesEnabled,false);assert.equal(body.authorization,null);
+  const blockedResponse=await handleTemporaryAuthorizationRequest(new Request(`${origin}/api/mcp/authorization`,{headers:{"oai-authenticated-user-id":actor.userId,"oai-authenticated-user-email":actor.email}}),{...dependencies,enabled:false,executionConfiguration:{...executionConfiguration,productionReady:false,businessWritesEnabled:false,productionExecutionEnabled:false,releaseMatches:false}});
+  assert.equal(blockedResponse.status,200);const blocked=await blockedResponse.json() as {productionExecutionReady:boolean;authorizationCanBeRenewed:boolean;renewalRequired:boolean;businessWritesEnabled:boolean};
+  assert.equal(blocked.productionExecutionReady,false);assert.equal(blocked.authorizationCanBeRenewed,false);assert.equal(blocked.renewalRequired,false);assert.equal(blocked.businessWritesEnabled,false);
  }finally{f.db.close();}
 });
 

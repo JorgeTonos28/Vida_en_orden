@@ -33,7 +33,11 @@ export async function handleApprovalRequest(request:Request,proposalId:string,de
   const {actor,token}=approvalSession(request,dependencies.ownerPolicy,dependencies.origin);
   if(!z.string().uuid().safeParse(proposalId).success)throw new PlanError("invalid_input","Propuesta inválida.",400);
   const engine=dependencies.createEngine(actor),credentials=dependencies.credentials.filter(c=>c.ownerId===actor.userId);
-  if(request.method==="GET")return approvalJson({owner:actor.email,proposal:await engine.get(proposalId),csrfToken:token,credentialConfigured:credentials.length>0,businessWritesEnabled:await engine.businessWritesEnabled(),productionExecutionReady:dependencies.executionConfiguration?.productionReady===true,r3ApprovalWindowMs:MAX_PRODUCTION_EXECUTION_WINDOW_MS},200,token);
+  if(request.method==="GET"){
+   const proposal=await engine.get(proposalId);
+   const status=await engine.executionStatus();
+   return approvalJson({owner:actor.email,proposal,csrfToken:token,credentialConfigured:credentials.length>0,businessWritesEnabled:status.businessWritesEnabled,temporaryAuthorizationActive:status.temporaryAuthorization.active,productionExecutionReady:dependencies.executionConfiguration?.productionReady===true,operationAuthorization:await engine.executionReadiness(proposal),r3ApprovalWindowMs:MAX_PRODUCTION_EXECUTION_WINDOW_MS},200,token);
+  }
   const parsed=bodySchema.safeParse(await approvalBody(request));if(!parsed.success)throw new PlanError("invalid_input","Acción de aprobación inválida.",400);
   const shown=await engine.get(proposalId);
   if(shown.digest!==parsed.data.digest||shown.revision!==parsed.data.revision)throw new PlanError("stale_proposal","La propuesta cambió. Recarga y revisa el nuevo resumen.");
@@ -43,6 +47,7 @@ export async function handleApprovalRequest(request:Request,proposalId:string,de
    return approvalJson({publicKey:{challenge:challenge.challenge,rpId:new URL(dependencies.origin).hostname,allowCredentials:credentials.map(c=>({id:c.id,type:"public-key"})),userVerification:"required",timeout:60000},digest:challenge.digest,revision:challenge.revision});
   }
   const proposal=await engine.approve(proposalId,parsed.data.challenge,parsed.data.proof);
-  return approvalJson({proposal,businessWritesEnabled:false});
+  const status=await engine.executionStatus();
+  return approvalJson({proposal,businessWritesEnabled:status.businessWritesEnabled,temporaryAuthorizationActive:status.temporaryAuthorization.active,operationAuthorization:await engine.executionReadiness(proposal)});
  }catch(error){await finishDeniedRequest(request);return approvalError(error);}
 }
