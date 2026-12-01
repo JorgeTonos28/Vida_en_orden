@@ -110,6 +110,42 @@ test("edición de pago fijo conserva el límite del importe esperado",async()=>{
  }finally{f.close();}
 });
 
+test("la certeza se guarda como una clasificación independiente, sin reclasificar registros antiguos ni alterar cobros",async()=>{
+ const f=domainFixture();try{
+  const [account,,expenseCategory]=await setup(f);
+  const categoryResult=await f.run([a("income-category","finance.category.create",{name:"Synthetic income category",kind:"income"})]);
+  const incomeCategory=categoryResult.receipt.results[0].entityId!;
+  const created=await f.run([a("income","finance.obligation.create",{title:"Synthetic variable income",concept:"Synthetic variable income",kind:"income",expectedAmountMinor:1001,accountId:account,categoryId:incomeCategory,frequency:"monthly",incomePaymentMode:"fixed",nextDueDate:date,incomeReliable:null})]);
+  const obligation=created.receipt.results[0].entityId!;
+  let stored=f.sqlite.prepare("SELECT income_reliable,income_payment_mode FROM finance_obligations WHERE id=?").get(obligation) as Record<string,unknown>;
+  assert.deepEqual({...stored},{income_reliable:null,income_payment_mode:"fixed"},"New income may remain unclassified.");
+  const occurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(obligation)?.id);
+  const payment=await f.run([a("partial-income","finance.obligation.pay",{occurrenceId:occurrence,accountId:account,amountMinor:501,occurredOn:date})]);
+  const transaction=payment.receipt.results[0].entityId!;
+  const update=(incomeReliable:boolean|null)=>a("classify-income","finance.obligation.update",{
+   id:obligation,title:"Synthetic variable income",concept:"Synthetic variable income",kind:"income",expectedAmountMinor:1001,
+   reservedMinor:0,accountId:account,categoryId:incomeCategory,frequency:"monthly",incomePaymentMode:"variable",
+   nextDueDate:date,incomeReliable,
+  });
+  await f.run([update(true)]);
+  stored=f.sqlite.prepare("SELECT income_reliable,income_payment_mode FROM finance_obligations WHERE id=?").get(obligation) as Record<string,unknown>;
+  assert.deepEqual({...stored},{income_reliable:1,income_payment_mode:"variable"},"The confidence field is independent of fixed or variable collection mode.");
+  assert.deepEqual({...f.sqlite.prepare("SELECT paid_minor,status FROM finance_obligation_occurrences WHERE id=?").get(occurrence)},{paid_minor:501,status:"partial"});
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE obligation_occurrence_id=?").get(occurrence)?.n,1);
+  const audit=JSON.parse(String(f.sqlite.prepare("SELECT metadata FROM audit_log WHERE entity_type='obligation' AND entity_id=? AND action='updated' ORDER BY occurred_at DESC LIMIT 1").get(obligation)?.metadata));
+  assert.equal(audit.incomeReliable,true);
+
+  await f.run([update(false)]);
+  assert.equal(f.sqlite.prepare("SELECT income_reliable FROM finance_obligations WHERE id=?").get(obligation)?.income_reliable,0);
+  await f.run([update(null)]);
+  assert.equal(f.sqlite.prepare("SELECT income_reliable FROM finance_obligations WHERE id=?").get(obligation)?.income_reliable,null);
+  assert.equal(f.sqlite.prepare("SELECT id FROM finance_transactions WHERE id=?").get(transaction)?.id,transaction);
+
+  const expense=await f.run([a("expense", "finance.obligation.create",{title:"Synthetic expense",kind:"expense",expectedAmountMinor:500,reservedMinor:0,accountId:account,categoryId:expenseCategory,frequency:"once",nextDueDate:date,incomeReliable:true})]);
+  assert.equal(f.sqlite.prepare("SELECT income_reliable FROM finance_obligations WHERE id=?").get(expense.receipt.results[0].entityId!)?.income_reliable,null,"Expenses never carry income certainty.");
+ }finally{f.close();}
+});
+
 test("concurrencia de pagos confirma una sola propuesta y reintentos devuelven el recibo",async()=>{
  const f=domainFixture();try{
   const [account,,category]=await setup(f);
@@ -185,6 +221,7 @@ test("obligación de ingreso se actualiza y registra cobro sin reserva de gasto"
   const budget=await createMcpReadService(f.database,actor).getBudget({month:"2026-11"}) as {summary:{incomeReceivedMinor:number;incomeRemainingMinor:number}};assert.equal(budget.summary.incomeReceivedMinor,1200);assert.equal(budget.summary.incomeRemainingMinor,0);
  }finally{f.close();}
 });
+
 
 test("detener desde el mes vigente conserva pagos y reactivar reutiliza la ocurrencia parcial",async()=>{
  const f=domainFixture();try{

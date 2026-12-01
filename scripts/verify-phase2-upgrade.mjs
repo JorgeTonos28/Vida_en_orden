@@ -32,7 +32,7 @@ function cli(target, args) { assert.ok(args.includes('--local') && !args.include
 const proxy = target => getPlatformProxy({ configPath: target.config, envFiles: [], persist: { path: join(target.state, 'v3') }, remoteBindings: false });
 const source = location('source'), restored = location('restored');
 let live;
-async function business(db) { const results = await db.batch(BUSINESS_TABLES.map(t => db.prepare(`SELECT ${t.columns.join(',')} FROM ${t.name} ORDER BY ${t.primaryKey}`))); return Object.fromEntries(BUSINESS_TABLES.map((t, i) => [t.name, results[i].results.map(canonicalize).sort()])); }
+async function business(db) { const tables = BUSINESS_TABLES.map(t => ({ ...t, columns: t.columns.filter(column => column !== 'income_reliable') })); const results = await db.batch(tables.map(t => db.prepare(`SELECT ${t.columns.join(',')} FROM ${t.name} ORDER BY ${t.primaryKey}`))); return Object.fromEntries(tables.map((t, i) => [t.name, results[i].results.map(canonicalize).sort()])); }
 async function ledger(db) { return (await db.prepare('SELECT id,name,applied_at FROM d1_migrations ORDER BY id').all()).results; }
 async function views(db) { const reads = createMcpReadService(db, owner, () => new Date(date + 'T16:00:00Z')); return { accounts: await reads.listAccounts({ as_of: date, include_archived: true, limit: 50 }), budget: await reads.getBudget({ month, limit: 50 }), report: await reads.getFinanceReport({ date_from: date, date_to: date, group_by: 'type', limit: 50 }), references: await reads.validateReferences({ limit: 50 }) }; }
 try {
@@ -60,7 +60,9 @@ try {
     await ui({ action: 'finance.budget.set', month, categoryId: category, assignedMinor: 20000 });
     await ui({ action: 'finance.transaction.create', type: 'transfer', accountId: a, destinationAccountId: b, amountMinor: 12345, occurredOn: date, description: 'Synthetic preserved transfer', transferMode: 'ach' });
     await ui({ action: 'finance.transaction.create', type: 'expense', accountId: a, categoryId: category, amountMinor: 2500, occurredOn: date, description: 'Synthetic preserved expense', taskId: task, projectId: project });
-    await ui({ action: 'finance.obligation.create', title: 'Synthetic preserved obligation', kind: 'expense', expectedAmountMinor: 2000, reservedMinor: 1000, accountId: a, categoryId: category, frequency: 'monthly', nextDueDate: date });
+    const obligationId = 'synthetic-preserved-obligation', occurrenceId = 'synthetic-preserved-occurrence', stamp = `${date}T12:00:00.000Z`;
+    await db.prepare('INSERT INTO finance_obligations(id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(obligationId, owner.userId, 'Synthetic preserved obligation', 'Synthetic preserved obligation', 'expense', 2000, 1000, a, category, 'monthly', 1, month, 'fixed', 'fixed', date, 1, null, stamp, stamp).run();
+    await db.prepare('INSERT INTO finance_obligation_occurrences(id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(occurrenceId, owner.userId, obligationId, date, 2000, 0, 'pending', null, stamp, stamp).run();
     await ui({ action: 'finance.goal.create', title: 'Synthetic preserved goal', targetMinor: 5000, accountId: a, categoryId: category });
     const goal = (await db.prepare("SELECT id FROM finance_goals WHERE title='Synthetic preserved goal'").first()).id;
     await ui({ action: 'finance.goal.contribute', goalId: goal, amountMinor: 3000, occurredOn: date });
@@ -72,7 +74,7 @@ try {
     const legacyPlan = planSitesUpgrade({ directory: join(root, 'drizzle'), lineage: 'sites-phase2', ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })), columns: { finance_obligations: obligationColumns } });
     assert.equal(legacyPlan.status, 'dry_run_only');
     assert.equal(legacyPlan.startsAt, 12);
-    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18,19]);
+    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18,19,20]);
     assert.equal(legacyPlan.ledgerUnchanged, true);
     assert.equal(legacyPlan.appliesSql, false);
     assert.equal(legacyPlan.modifiesLedger, false);
@@ -159,6 +161,17 @@ try {
     upgraded = live.env.DB;
     afterLedger = await ledger(upgraded);
     assert.equal(afterLedger.length, 19);
+    await live.dispose();
+    live = undefined;
+    const confidenceMigration = legacyPlan.migrations[8];
+    assert.ok(confidenceMigration.file.startsWith('0020_'), 'Expected the income confidence migration.');
+    writeFileSync(join(restored.migrationDir, confidenceMigration.file), confidenceMigration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, 20);
+    assert.equal((await upgraded.prepare('SELECT income_reliable FROM finance_obligations WHERE id=?').bind(obligationId).first()).income_reliable, null, 'The migration leaves the synthetic pre-existing obligation unclassified.');
     const finalUserTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.filter(r => !r.name.startsWith('sqlite_') && !r.name.startsWith('_cf_') && r.name !== 'd1_migrations');
     assert.equal(finalUserTables.length, 51);
     assert.ok(finalUserTables.some(r=>r.name==='mcp_owner_authorization_challenges'));
@@ -167,7 +180,7 @@ try {
     const parityLedger = afterLedger;
     const businessColumns = new Set((await parityDb.prepare('PRAGMA table_info(finance_obligations)').all()).results.map(r => r.name));
     const upgradedStageColumns = new Set((await parityDb.prepare('PRAGMA table_info(mcp_stage_finance_obligations)').all()).results.map(r => r.name));
-    for (const column of ['income_payment_mode','expense_payment_mode','stopped_from_month']) { assert.ok(businessColumns.has(column)); assert.ok(upgradedStageColumns.has(column)); }
+    for (const column of ['income_payment_mode','expense_payment_mode','stopped_from_month','income_reliable']) { assert.ok(businessColumns.has(column)); assert.ok(upgradedStageColumns.has(column)); }
     assert.deepEqual((await parityDb.prepare('PRAGMA index_info(audit_log_seed_context_idx)').all()).results.map(r => r.name), ['owner_id', 'entity_type', 'entity_id', 'action', 'id']);
     assert.equal(await parityDb.prepare('SELECT installation_id FROM mcp_installation').first(), null, 'Read-only upgrade must not create an installation identity');
     const engine = runtimeProposalEngine(parityDb, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
@@ -197,7 +210,7 @@ try {
     live = await proxy(restored);
     assert.deepEqual(await ledger(live.env.DB), parityLedger);
     assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 8, migrationsBefore: 11, migrationsAfter: 19, onlyPendingApplied: 8, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: finalUserTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 9, migrationsBefore: 11, migrationsAfter: 20, onlyPendingApplied: 9, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreserved: true, historicalTransactions: 2100, historicalAudits: 5000, tables: finalUserTables.length, triggers: 54, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, over2000FailsClosed: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

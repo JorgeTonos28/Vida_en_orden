@@ -13,23 +13,35 @@ Para una instalación ya operativa se parte de **la fuente interna más reciente
 
 Cuando el propietario solicite sincronizar GitHub, exporta solo código saneado desde la fuente vigente, compáralo con la base reconciliada y el `main` actual, integra cambios de ambos lados, ejecuta la suite completa y prepara un PR. La fusión no publica automáticamente el Site ni justifica un deployment duplicado cuando el contenido funcional ya coincide.
 
+### Ruta rápida por nivel
+
+- **A — Ligero:** revisa el diff y la vista previa. Usa `git diff --check` y una comprobación dirigida al archivo; no corras suite MCP/finanzas, migraciones, recovery, upgrade ni consultas de datos si no están en el camino del diff.
+- **B — Funcional:** prueba el módulo y las regresiones relacionadas. Ejecuta TypeScript/build una vez si el código compilado o la publicación lo necesitan. No repitas una validación con entradas idénticas.
+- **C — Crítico:** sigue la revisión reforzada de este documento, el runbook específico y las pruebas aisladas de seguridad/dominio. Solicita autorización para el efecto crítico concreto.
+
+Editar y guardar fuente interna, previsualizar, publicar y sincronizar GitHub son operaciones independientes. Guardar documentación o registrar un cambio no requiere build, paquete, Site version, deployment ni WebAuthn. Una modificación de interfaz solo se publica cuando se ordena/autoriza esa etapa; varios cambios A/B pueden viajar en un único release.
+
 Una actualización del Worker cambia la identidad del release. Verifica el SHA exacto de fuente, `MCP_BUILD_RELEASE_ID` y el artefacto contra el release privado. La autorización WebAuthn de un release previo no se reutiliza; la transición y autorización nuevas se realizan por mecanismos oficiales, conservando el cierre seguro si no coinciden. No cambies D1, audiencia, credenciales ni binding `DB` como efecto incidental de publicar código.
 
 Los indicadores no son intercambiables: las compuertas globales, la coincidencia del release, el grant R1/R2 actual y la disponibilidad de una propuesta concreta deben verificarse por separado. Un grant solo es efectivo si corresponde al propietario, instalación, origen HTTPS, release del build, catálogo, alcance R1/R2 y vencimiento, con evidencia WebAuthn válida. Un grant anterior no es activo para un release nuevo aunque siga almacenado. La preparación de una operación R3 depende de la firma de esa propuesta y su ventana de 60 segundos.
 
 `phase: 3` identifica la presencia del motor de propuestas; no significa que las escrituras estén autorizadas. `extendedReadsEnabled` es un opt-in separado. `platformHumanApprovalVerified: false` indica que la aplicación no afirma usar aprobación humana nativa del host; no describe la credencial WebAuthn propia.
 
-## Preparar una actualización del Site existente
+## Publicar código en el Site existente
 
-1. Lee `AGENTS.md`, `docs/CURRENT_STATE.md`, `.openai/sites-sync-state.json` y `docs/SITES_GITHUB_SYNC.md`.
-2. Abre la fuente remota más reciente con el helper oficial de Sites. Preserva cambios locales no reconciliados. No vuelvas a integrar desde GitHub los mismos cambios funcionales ya ejecutándose.
-3. Comprueba el Site destino, la versión funcional anterior y su rollback. Confirma que `.openai/hosting.json` mantiene el proyecto seleccionado y el binding `DB`, y que el acceso sigue owner-only.
-4. Para cambios sin esquema, conserva `.openai/site-build.json` en `existing-site-code-only`, construye desde el commit interno exacto y utiliza `scripts/package-existing-site-update.mjs` junto con el helper oficial de Sites. Verifica que el TAR contiene el Worker y manifiesto correctos y que no contiene `drizzle/` ni archivos `.sql`. No uses el empaquetador genérico para publicar actualizaciones del Site existente.
-5. Verifica el SHA del commit fuente, el SHA embebido `MCP_BUILD_RELEASE_ID` y el contenido/hash del artefacto. No reconstruyas un artefacto ya autorizado ni declares que el SHA de Sites equivale al de GitHub sin comparar contenido/procedencia.
-6. Antes de guardar/desplegar, confirma por mecanismos oficiales la configuración privada, las compuertas efectivas y el estado del runtime. Los valores secretos pueden estar enmascarados por Sites; si la igualdad de release no puede verificarse, no asumas que es correcta. Una nueva versión de código debe usar el release SHA exacto. No cambies las compuertas, owner, audiencia, origen, binding, credenciales, catálogo ni políticas al publicar un cambio normal.
-7. Evalúa la autorización MCP: es válida solo para sus datos ligados de propietario, instalación, origen, release, catálogo, alcance, evidencia WebAuthn y caducidad. Si cambió el release, solicita al propietario completar WebAuthn nuevamente después de confirmar el deployment y las condiciones de autorización; nunca reutilices ni simules una firma anterior. R1/R2 conservan cinco días y R3 la aprobación específica de 60 segundos.
-8. Publica solo con el mecanismo oficial y guarda el identificador/hash de la nueva versión. Verifica deployment, interfaz, owner-only, binding, esquema v15, herramientas MCP, salud, release, autorización y lecturas relevantes. No crees pruebas ni registros ficticios en la D1 productiva.
-9. Actualiza el manifiesto privado de sincronización con commit, artefacto, versión, pruebas, estado de publicación y rollback. Conserva la versión previa disponible.
+1. Parte de la fuente de Sites vigente, verifica el diff y conserva la versión anterior para rollback. No integres `main` sobre trabajo interno pendiente.
+2. Para una actualización de código existente, conserva `.openai/site-build.json` en `existing-site-code-only`. Obtén el SHA final y construye una sola vez desde ese commit, con `MCP_BUILD_RELEASE_ID` igual a ese SHA.
+3. Reutiliza el `dist` validado para `scripts/package-existing-site-update.mjs`. Comprueba una vez que el paquete contiene el Worker y manifiesto de `DB` esperados y que no incluye `drizzle/` ni SQL. Ese script empaqueta; no compila. No reconstruyas ni reempaquetes sin cambio de entradas.
+4. Guarda/despliega únicamente mediante Sites. Confirma que la fuente remota, Worker embebido y artefacto se refieren al mismo candidato; registra el hash que Sites informa aunque no permita descargar su TAR para rehash byte por byte. Nunca publiques el TAR genérico que reincorpora `drizzle/`.
+5. Antes de publicar un Worker nuevo, comprueba por vías oficiales el proyecto/owner-only, binding `DB`, modo de migración, pin privado exacto y estado del grant para el release. No cambies gates, permisos, catálogo, secretos ni credenciales como efecto incidental. Ante discrepancia, no publiques; la ejecución debe quedar fail-closed.
+6. Una nueva identidad de Worker invalida el grant WebAuthn anterior, incluso si el diff solo cambia UI. R1/R2 queda bloqueado hasta la firma personal nueva del propietario (cinco días); R3 sigue por propuesta (60 segundos). Informa esa consecuencia antes del paso de publicación cuando afecte el uso productivo. No simules la renovación.
+7. Tras el deployment, la verificación mínima A/B es: estado terminal exitoso; versión y SHA esperados; artefacto registrado; interfaz/flujo afectado; y una lectura de salud que confirme release/pin y cierre seguro mientras falte WebAuthn. No enumeres las 42 herramientas ni consultes saldos/referencias para una edición visual. Amplía la verificación solo si el diff lo exige.
+8. Para C, además, ejecuta la comprobación MCP/esquema/seguridad/finanzas/auditoría correspondiente y verifica referencias/consistencia dentro del alcance en entornos aislados o con lecturas autorizadas. Nunca crees datos de prueba en la D1 productiva.
+9. Actualiza el registro privado con commit, pruebas, artifact hash, versión, rollback y estados separados. Una publicación de código no sincroniza GitHub.
+
+### Costos propios del helper de Sites
+
+El `site-workflow.mjs` instalado ejecuta sus comandos antes de crear un commit de cambios pendientes y, en modo publicación, empaqueta con el helper genérico que copia la carpeta raíz `drizzle/`. Para un Site existente, finaliza primero el commit privado, compila desde ese `HEAD`, y comprueba que el helper empuja exactamente el mismo SHA; si crea otro commit, descarta el build y repítelo desde el SHA final. El TAR genérico no es seguro para esta D1: publícalo únicamente mediante `package-existing-site-update.mjs`. Esto puede añadir una pasada de empaquetado, pero no requiere compilar dos veces. El helper no expone una operación source-only; no sustituyas esto por Git/credenciales personalizados. Separar el guardado de fuente del empaquetado genérico es una mejora que depende del helper oficial de Sites.
 
 ### Cambios que requieren proceso reforzado
 

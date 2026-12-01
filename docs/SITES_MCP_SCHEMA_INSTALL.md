@@ -2,15 +2,17 @@
 
 ## Alcance y versión
 
-GitHub `main` `c37d13147121066bc451fc7320b4944f25f63a73` incluye el instalador portable `/admin/mcp-schema` y las estructuras MCP de autorización temporal. El instalador prepara únicamente las estructuras MCP y las columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
+La fuente interna más reciente incluye el instalador portable `/admin/mcp-schema` y las estructuras MCP de autorización temporal. El instalador prepara únicamente las estructuras MCP y las columnas de compatibilidad de dominio declaradas en el manifiesto; no migra toda la aplicación ni activa escrituras de negocio.
 
-El manifiesto de `main` se genera desde las migraciones oficiales MCP `0008`–`0015` y se mantiene reproducible con `npm run generate:mcp-schema-manifest`. Su verificación es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
+El manifiesto se genera desde las migraciones oficiales `0008`–`0016` y se mantiene reproducible con `npm run generate:mcp-schema-manifest`. Su verificación es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
 
 ## Empaquetado de migraciones
 
 `.openai/site-build.json` controla si el build incluye la cadena Drizzle. El valor predeterminado `native` conserva la secuencia completa para una instalación nueva. Para actualizar código sobre una D1 existente ya instalada, usa `existing-site-code-only` y genera el TAR con `scripts/package-existing-site-update.mjs`, indicando la ruta absoluta del `package-site.mjs` instalado por Sites. El empaquetador genérico de Sites copia incondicionalmente `drizzle/` desde la raíz; el script prepara una raíz temporal sin esa carpeta y llama al empaquetador oficial, por lo que el TAR no contiene DDL ni del dominio ni del esquema MCP. Esto deja intacto el historial nativo y los objetos existentes. Las migraciones oficiales de GitHub permanecen sin cambios.
 
 Una migración de dominio futura exige su propio ensayo y revisión. No cambies el modo de un Site existente a `native` como solución automática.
+
+La migración aditiva `0016_income_reliability.sql` agrega `income_reliable` nullable a `finance_obligations` y `mcp_stage_finance_obligations`. `NULL` conserva las obligaciones de ingreso existentes como «por clasificar»; no se asigna confianza a filas anteriores. La instalación de esa columna cambia el esquema productivo y requiere una autorización explícita del propietario. Esta mejora queda guardada en la fuente interna sin ejecutar DDL en la D1 productiva.
 
 ## Instalación nueva
 
@@ -33,7 +35,7 @@ Para una actualización solo de código, configura `.openai/site-build.json` con
 5. El Worker aplica solo sentencias DDL fijas del manifiesto versionado mediante un lote D1. Al final de ese mismo lote inserta el singleton de instalación MCP, de modo que los triggers de revisión nunca se ejecuten antes de que exista su fila base. El request no acepta SQL, nombres de objetos ni migraciones proporcionados por el navegador o el modelo.
 6. El instalador vuelve a inspeccionar objetos y columnas, guarda un marcador en `mcp_schema_installation` y una fila de auditoría MCP en un segundo lote fijo, y presenta `ready=true` únicamente al verificar todo el manifiesto.
 
-En `main`, la aplicación reconoce 113 objetos MCP entre tablas, índices y triggers, más las columnas declaradas para obligaciones y staging; el manifiesto tiene 121 pasos. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
+La aplicación reconoce 113 objetos MCP entre tablas, índices y triggers, más las columnas declaradas para obligaciones y staging; el manifiesto versión 16 tiene 123 pasos. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
 
 ## Seguridad, atomicidad y reintento
 

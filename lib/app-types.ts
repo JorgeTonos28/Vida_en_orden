@@ -64,7 +64,7 @@ export type FinanceIncomeBudget = {
 };
 export type FinanceObligation = {
   id: string; title: string; concept: string; kind: string; expectedAmountMinor: number; reservedMinor: number;
-  accountId: string | null; categoryId: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
+  accountId: string | null; categoryId: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; incomeReliable: boolean | null; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
 };
 export type FinanceOccurrence = {
   id: string; obligationId: string; dueDate: string; expectedMinor: number; paidMinor: number;

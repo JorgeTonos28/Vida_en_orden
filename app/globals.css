@@ -347,6 +347,7 @@ header>div>p{margin:5px 0 0;color:var(--muted);font-size:12px}header{position:st
 
 /* Finance comparison polish: keep income detail neutral and the no-baseline marker circular. */
 .financeMetrics .metricDetail>span{font-weight:700}
+.sideSummary .sideSummaryAfterIncome{margin:7px 0 0;color:var(--muted);font-size:10px;line-height:1.35}.sideSummary .sideSummaryAfterIncome b{display:inline;margin:0 0 0 3px;color:var(--blue);font-size:11px;letter-spacing:0}
 .metricDetailAmount>b{color:var(--ink)}
 .budgetOverviewMetrics .budgetNewDot{display:block;min-width:8px;min-height:8px;width:8px;height:8px;max-width:8px;max-height:8px;aspect-ratio:1/1;flex:0 0 8px;align-self:center;border-radius:50%;padding:0;line-height:0}
 .budgetCategory>strong .budgetChange{margin-top:3px}
@@ -357,4 +358,19 @@ header>div>p{margin:5px 0 0;color:var(--muted);font-size:12px}header{position:st
 .conceptRow .conceptBudgetBar{display:block;width:100%;height:4px;grid-column:1/-1;margin-top:-3px;border-radius:99px;background:#eef1f5;overflow:hidden}
 .conceptBudgetBar i{display:block;height:100%;border-radius:inherit;background:#3478e5;transition:width .2s ease}
 .conceptRow>strong small{display:block;margin-top:2px;font-size:9px;color:var(--muted);font-weight:500}
+
+.authorizationShortcut{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.authorizationShortcutCopy{min-width:0}
+.authorizationShortcutEyebrow{display:block;margin-bottom:4px;color:var(--muted);font-size:11px;font-weight:750;letter-spacing:.4px;text-transform:uppercase}
+.authorizationShortcut h2{margin:0 0 5px}
+.authorizationShortcut p{max-width:760px;margin:0;color:var(--muted);font-size:13px}
+.authorizationNotice{border-color:#f0cd83;background:#fffaf0}
+.authorizationShortcutLink{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:168px;min-height:44px;padding:10px 18px;border-radius:9px;font-size:13px;line-height:1.25;text-align:center;text-decoration:none;white-space:nowrap}
+.authorizationShortcutLink:focus-visible,.authorizationBack:focus-visible{outline:3px solid #8db2f5;outline-offset:3px}
+.authorizationBack{display:inline-flex;align-items:center;justify-content:center;min-height:42px;margin-bottom:2px;padding:9px 15px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--blue);font-weight:700;text-decoration:none}
+.authorizationBack:hover{border-color:#b8cae2;background:#f7faff}
+@media(max-width:720px){.authorizationShortcut{align-items:stretch;flex-direction:column;gap:12px}.authorizationShortcutLink{width:100%;min-height:44px}}
 .conceptBudgetBar.unassigned{background:#f2f4f7}
+.projectionScenarioPanel{margin-bottom:14px}.projectionScenarioPanel .panelHead{align-items:center;flex-wrap:wrap;gap:8px}.projectionScenarioBadge{display:inline-flex;align-items:center;min-height:28px;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:800}.projectionScenarioBadge.complete{background:#eaf7ef;color:#17663c}.projectionScenarioBadge.conservative{background:#fff3d9;color:#77510d}.projectionScenarioToggle{width:fit-content;margin:2px 0 13px;font-size:14px}.projectionScenarioTotals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.projectionScenarioTotals>div{padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:#f8fafc}.projectionScenarioTotals span,.projectionScenarioTotals b{display:block}.projectionScenarioTotals span{font-size:12px;color:var(--muted)}.projectionScenarioTotals b{margin-top:4px;font-size:18px}.projectionScenarioPanel>.soft{margin:10px 0 0;font-size:12px}.projectionUnclassified{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:13px}.projectionUnclassified button{border:0;padding:6px 0;background:transparent;color:var(--blue);font-size:13px;font-weight:700;text-align:right}.incomeReliabilityBadge{width:fit-content;margin:3px 0 2px;padding:2px 7px;border-radius:999px;font-size:11px!important;font-weight:700!important}.incomeReliabilityBadge.unclassified{background:#fff3d9;color:#77510d}.incomeReliabilityBadge.reliable{background:#eaf7ef;color:#17663c}.incomeReliabilityBadge.uncertain{background:#fff0f1;color:#9d3238}
+@media(max-width:560px){.projectionScenarioTotals{grid-template-columns:1fr}.projectionUnclassified{align-items:flex-start;flex-direction:column}.projectionUnclassified button{text-align:left}}
+.projectionSummaryHeading{min-width:0}.projectionSummaryTitleRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}.projectionSummaryTitleRow h2{margin:0}.projectionSummaryToggle{width:fit-content;margin:0;font-size:14px}.projectionSummaryHeading>.projectionScenarioBadge{margin-top:7px}@media(max-width:560px){.projectionSummaryTitleRow{align-items:flex-start;flex-direction:column;gap:4px}}
