@@ -43,6 +43,7 @@ export async function handleMcpAuthorizationRoute(request: Request, dependencies
       registry: actionRegistry,
       releaseId: execution.mode === "production" ? execution.releaseId : null,
       enabled: execution.mode === "production" && execution.productionReady,
+      executionConfiguration:execution,
       now: dependencies.now,
     });
   } catch (error) {

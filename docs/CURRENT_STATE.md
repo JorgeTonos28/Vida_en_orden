@@ -1,39 +1,42 @@
 # Estado actual reproducible
 
-## Actualización posterior al cierre técnico · 30 de noviembre de 2026
+## Código público y publicación
 
-- El PR #33 de estabilización MCP fue fusionado en GitHub; nuevo commit integrado `bd1c2a4be997303051e3455664ea9db051e08546`. Su CI del HEAD revisado pasó antes de fusionar; la publicación del Site sigue siendo una operación independiente.
-- Las correcciones de validación de categorías financieras y verificación de recibos WebAuthn R1/R2/R3 están **integradas en GitHub**, pero no se declaran publicadas ni probadas en la instalación original por esta fusión.
-- El proceso cotidiano **Sites-first** fue guardado anteriormente en la fuente interna de Sites; las instrucciones públicas de GitHub se están armonizando documentalmente para evitar PR por cada cambio pequeño. La fuente privada exacta de Sites y su manifiesto de sincronización no están disponibles en este checkout y no se declaran reconciliados archivo por archivo.
-- El Site conserva su última versión reportada v63 hasta que su propietario/entorno oficial confirme otra publicación. No copiar la fuente antigua ni modificar D1, permisos, release o WebAuthn para sincronizar documentación.
-- Para fusionar cambios futuros entre las dos fuentes seguir [SITES_GITHUB_SYNC](SITES_GITHUB_SYNC.md) y [SITES_FIRST_RECONCILIATION](SITES_FIRST_RECONCILIATION.md).
+- GitHub `main` verificado: `54a5989fadaf0ccfdee9fb732f95edb3e70fd373`.
+- PR #33 está integrado; su commit fue `bd1c2a4be997303051e3455664ea9db051e08546` y el CI del HEAD revisado pasó en el run `46488049043`.
+- PR #34 está integrado en el `main` indicado arriba y su CI pasó en el run `46498595244`.
+- El Site original tiene activa la versión 64. Sites confirma su fuente y artefacto guardado; este repositorio no publica hashes privados del artefacto ni configuración de la instalación.
+- La fuente de v64 parte del estado reconciliado con los PR #33 y #34. Los cambios funcionales ya publicados y los cambios del candidato actual se registran por separado; sincronizar GitHub no exige volver a publicar contenido idéntico.
+- La versión 64 es la última publicación verificada. La corrección del estado de autorización descrita abajo está en revisión de código y no se ha publicado. No se cambió D1 ni la configuración privada para preparar esta corrección.
 
-## Corte auditado histórico · 30 de noviembre de 2026
+## Discrepancia de autorización temporal
 
-- GitHub `main`: `9250746205718dceea9cbb39a078838725e291e2`. PR #32 está integrado; su comprobación de CI asociada al HEAD aparece aprobada. El conector consultado no devolvió un workflow ni un status independiente para el SHA de merge, por lo que este documento no afirma haber observado una segunda ejecución de post-merge.
-- Site original: v63 según el registro privado de sincronización. La comparación de árboles confirmó que el código de aplicación compartido coincide con `main`; las diferencias existentes antes del sprint eran cinco documentos Sites-first y configuración privada de build. Esas diferencias se conservaron y no se copiaron al repositorio.
-- El repositorio no registra el commit interno del Site, su artefacto, URL privada, propietario, variables, datos, credenciales ni D1. El manifiesto privado de Sites sigue siendo la fuente de esos detalles.
-- En esta revisión no se publicó un Site, no se cambió configuración, no se modificó D1 ni se realizaron operaciones de negocio. La validación de referencias del plugin autenticado informó cero incidencias; health reportó esquema listo, metadatos MCP v1, staging vacío y autorización R1/R2 activa. El propietario se reconoció con acceso owner-only y el plugin expuso 42 herramientas.
-- La autorización del motor indicó escrituras efectivas habilitadas en la observación. Este dato no debe inferirse del código GitHub ni de los defaults compartidos; consultar health autenticado para el estado operativo del Site.
+La lectura autenticada de capabilities informa `businessWritesEnabled=true`; health también reporta `temporaryAuthorization.active=true` y `businessWritesEnabled=true`. Sin embargo, el estado antiguo no filtraba la autorización por el SHA del build vigente ni verificaba allí toda su evidencia vinculada. Por eso esos campos, por sí solos, no demuestran que exista un grant WebAuthn efectivo para el release actual. Una fila de autorización de una versión anterior no debe mostrarse como activa ni habilitar escrituras para otra versión.
 
-## MCP y alcance
+La corrección preparada hace que la lectura del grant compruebe propietario, instalación, origen HTTPS, release del build, digest del catálogo, alcance R1/R2, expiración, revocación, desafío consumido y prueba WebAuthn frente a la credencial fijada. Separa además gates globales, preparación del runtime, renovación requerida y disponibilidad de una propuesta concreta. El ejecutor conserva su validación estricta; si una comprobación falla, la operación se deniega. El cambio no se ha desplegado, por lo que no debe usarse su semántica nueva para interpretar todavía la respuesta de v64.
 
-El manifiesto privado del Site registra esquema MCP v15. En el código actual hay 31 herramientas base de lectura, 11 herramientas de propuestas y 45 operaciones internas (19 no financieras y 26 financieras). Las dos lecturas ampliadas siguen siendo opt-in y no están publicadas en el plugin observado: `inspect_attachment_context` y `get_financial_integrity_report`.
+La política sigue siendo WebAuthn R1/R2 por cinco días y WebAuthn individual R3 para propuesta, revisión y digest dentro de 60 segundos. El servidor clasifica el riesgo; el límite provisional es RD$50,000 por propuesta.
 
-La existencia de una acción en el catálogo y su cobertura sintética no significan que cada operación haya sido aceptada por separado en producción. Históricamente el propietario confirmó operaciones reales seleccionadas de tareas y finanzas; no se ejecutaron pruebas R3 en datos reales. La matriz de cobertura y las limitaciones están en [MCP_FINAL_ACCEPTANCE_2026-11-30](MCP_FINAL_ACCEPTANCE_2026-11-30.md) y [OPERATION_ACCEPTANCE_MATRIX](OPERATION_ACCEPTANCE_MATRIX.md).
+## Capacidades MCP observadas
 
-## Política de seguridad
+- El servidor expone 42 herramientas: 31 de lectura y 11 de propuestas/aprobación. Esto no equivale al número de acciones internas del catálogo ni a las funciones de interfaz.
+- El esquema productivo documentado es MCP v15 y no se observó staging pendiente.
+- El catálogo vigente contiene 45 operaciones internas según las pruebas; su cobertura sintética no equivale a aceptación productiva individual. El informe y la matriz de aceptación conservan los límites de evidencia y escenarios pendientes: [informe de aceptación MCP](MCP_FINAL_ACCEPTANCE_2026-11-30.md) y [matriz de aceptación de operaciones](OPERATION_ACCEPTANCE_MATRIX.md).
+- `phase: 3` señala que el motor de propuestas está disponible; no confirma por sí solo autorización para escribir.
+- `extendedReadsEnabled: false` mantiene deshabilitadas las lecturas opt-in `inspect_attachment_context` y `get_financial_integrity_report`.
+- `platformHumanApprovalVerified: false` significa que no se declara la aprobación humana nativa del host; la WebAuthn de la aplicación es una señal separada.
+- Los indicadores globales de ejecución, el grant R1/R2 del release actual y la autorización de una propuesta concreta deben comprobarse de forma independiente.
 
-- El riesgo se clasifica en servidor. Se conserva el umbral provisional de RD$50,000 por propuesta; importes de propuestas distintas no se agregan.
-- R1/R2 usan una autorización WebAuthn del propietario de cinco días, ligada a propietario, instalación, origen, release y catálogo.
-- R3 requiere WebAuthn para la propuesta, revisión y digest exactos; vence 60 segundos después de `approved_at`.
-- Cada ejecución conserva validación de identidad y referencias, idempotencia, auditoría, centavos enteros y lote atómico.
-- Los defaults compartidos permanecen cerrados. La configuración privada por instalación puede habilitar el runtime productivo y se revisa con health autenticado; este repositorio no guarda sus valores.
+## Datos, pruebas y recuperación
 
-## Recuperación y respaldo
+El Site conserva su D1 existente y el binding `DB`. El modo obligatorio para actualizaciones sin cambio de esquema es `existing-site-code-only`; el TAR debe excluir `drizzle/` y SQL. No se ejecutan migraciones ni se escriben registros de negocio para probar esta corrección. Las pruebas automatizadas usan bases sintéticas.
 
-El propietario aceptó el alcance y riesgo residual del respaldo lógico existente. No equivale a un snapshot integral de D1 ni garantiza recuperar ledger, DDL, índices, triggers o filas internas excluidas. El respaldo y sus detalles se mantienen privados. Esta limitación no se reabre ni se usa como bloqueo exclusivo de este cierre.
+El propietario aceptó el riesgo residual del respaldo lógico disponible. No es un snapshot integral de D1 y puede excluir ledger u objetos internos; los archivos y detalles privados no se publican ni se usan como autorización para restaurar.
 
 ## Historial y sincronización
 
-Los apartados e informes anteriores conservan evidencia histórica y no se reescriben. La fuente activa de trabajo de Sites conserva instrucciones Sites-first y cambios documentales privados aún no sincronizados; su configuración no se debe reemplazar con un checkout anterior de GitHub. Este sprint prepara un PR crítico independiente y deja un inventario explícito para reconciliar sus cambios con la fuente más reciente de Sites después de la revisión. Ver [SITES_FIRST_RECONCILIATION](SITES_FIRST_RECONCILIATION.md).
+Sites es la fuente activa entre sincronizaciones; GitHub `main` conserva la versión pública estable. La fuente de trabajo de Sites incorpora los cambios ya reconciliados de PR #33 y #34. Esta corrección y los cinco documentos Sites-first se preparan para un único PR; todavía no están integrados en GitHub. `.openai/sites-sync-state.json`, `.openai/hosting.json`, configuración, credenciales, datos y hashes privados del artefacto permanecen fuera del repositorio público.
+
+La comparación de los cinco documentos parte de las versiones actuales de ambos lados y conserva las instrucciones principales de GitHub sobre proyección, bootstrap, revisión, migraciones y saneamiento de historial, junto con las actualizaciones Sites-first. La guía [SITES_FIRST_RECONCILIATION](SITES_FIRST_RECONCILIATION.md) describe cómo preservar divergencias por archivo.
+
+La issue #35 sigue abierta hasta que la candidata corregida se publique con autorización, el propietario renueve WebAuthn para el release exacto, se verifique MCP y se complete la reconciliación documental. Las issues [#29](https://github.com/JorgeTonos28/Vida_en_orden/issues/29), [#30](https://github.com/JorgeTonos28/Vida_en_orden/issues/30) y [#31](https://github.com/JorgeTonos28/Vida_en_orden/issues/31) continúan en el backlog futuro y no forman parte de esta corrección.

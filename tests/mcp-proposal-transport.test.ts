@@ -32,7 +32,7 @@ const content=async<T>(response:Response)=>(await response.json() as {result:{st
 test("transporte opcional prepara sin negocio; MCP nunca ofrece aprobación ni habilita commit",async()=>{
  const f=fixture();try{
   const dependencies={database:f.database,ownerPolicy,createProposalEngine:()=>f.engine,approvalOrigin:origin};
-  const capabilities=await content<{tools:string[];businessWritesEnabled:boolean}>(await handleMcpRequest(rpc("get_capabilities"),dependencies));assert.equal(capabilities.tools.length,42);assert.equal(capabilities.businessWritesEnabled,false);assert.ok(!capabilities.tools.includes("approve"));
+  const capabilities=await content<{tools:string[];phase:number;businessWritesEnabled:boolean;productionExecutionReady:boolean;extendedReadsEnabled:boolean;platformHumanApprovalVerified:boolean;platformHumanApprovalMeaning:string}>(await handleMcpRequest(rpc("get_capabilities"),dependencies));assert.equal(capabilities.tools.length,42);assert.equal(capabilities.phase,3);assert.equal(capabilities.businessWritesEnabled,false);assert.equal(capabilities.productionExecutionReady,false);assert.equal(capabilities.extendedReadsEnabled,false);assert.equal(capabilities.platformHumanApprovalVerified,false);assert.match(capabilities.platformHumanApprovalMeaning,/application WebAuthn/i);assert.ok(!capabilities.tools.includes("approve"));
   const p=await content<{proposalId:string;revision:number;digest:string}>(await handleMcpRequest(rpc("prepare_change_plan",{actions}),dependencies));assert.ok(p.proposalId);
   const request=await content<{approvalUrl:string;challenge?:unknown}>(await handleMcpRequest(rpc("request_approval",{proposal_id:p.proposalId}),dependencies));assert.equal(request.approvalUrl,origin+"/approvals/"+p.proposalId);assert.equal(request.challenge,undefined);
   const challenge=await f.engine.requestApproval(p.proposalId);await f.engine.approve(p.proposalId,challenge.challenge,f.key.assertion(challenge.challenge));
@@ -49,8 +49,10 @@ test("el runtime cerrado y la autorización sintética QA tienen resultados dist
   const p=await content<{proposalId:string;revision:number;digest:string}>(await handleMcpRequest(rpc("prepare_change_plan",{actions}),dependencies));
   const capabilities=await content<{businessWritesEnabled:boolean}>(await handleMcpRequest(rpc("get_capabilities"),dependencies));
   assert.equal(capabilities.businessWritesEnabled,true);
+  const beforeApproval=await content<{operationAuthorization:{ready:boolean;requiredAuthorization:string}}>(await handleMcpRequest(rpc("get_approval_status",{proposal_id:p.proposalId}),dependencies));assert.equal(beforeApproval.operationAuthorization.ready,false);assert.equal(beforeApproval.operationAuthorization.requiredAuthorization,"synthetic-qa-permit");
   const challenge=await f.engine.requestApproval(p.proposalId);
   await f.engine.approve(p.proposalId,challenge.challenge,f.key.assertion(challenge.challenge));
+  const afterApproval=await content<{operationAuthorization:{ready:boolean}}>(await handleMcpRequest(rpc("get_approval_status",{proposal_id:p.proposalId}),dependencies));assert.equal(afterApproval.operationAuthorization.ready,true);
   const result=await content<{state:string;executionId:string}>(await handleMcpRequest(rpc("commit_approved_change_plan",{
    proposal_id:p.proposalId,revision:p.revision,digest:p.digest,idempotency_key:"synthetic-qa-commit",
   }),dependencies));

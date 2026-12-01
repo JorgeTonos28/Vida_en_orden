@@ -87,10 +87,34 @@ export async function revokeTemporaryAuthorization(input: { database: DomainData
   return { authorizationId: input.authorizationId, revokedAt: now };
 }
 
-export async function currentTemporaryAuthorization(input: { database: DomainDatabase; actor: McpIdentity; installationId: string; now?: number }) {
+export async function currentTemporaryAuthorization(input: {
+  database: DomainDatabase; actor: McpIdentity; context?: QaBuildContext; expectedReleaseId: string | null;
+  approvalOrigin: string; credentials: readonly PinnedCredential[]; registry: ActionRegistry; now?: number;
+}) {
   const now=input.now??Date.now();
-  return input.database.prepare("SELECT authorization_id,authorized_at,expires_at,risk_scope FROM mcp_owner_authorizations WHERE owner_id=? AND installation_id=? AND risk_scope='R1,R2' AND revoked_at IS NULL AND authorized_at<=? AND expires_at>? AND expires_at=authorized_at+432000000 ORDER BY authorized_at DESC LIMIT 1")
-    .bind(input.actor.userId, input.installationId, now, now).first<{ authorization_id: string; authorized_at: number; expires_at: number; risk_scope: string }>();
+  try {
+    if (!Number.isSafeInteger(now) || !input.context || !input.expectedReleaseId || !/^[a-f0-9]{40}$/.test(input.expectedReleaseId) ||
+      input.context.releaseId !== input.expectedReleaseId || input.context.origin !== input.approvalOrigin || !validOrigin(input.approvalOrigin)) return null;
+    const installation=await runtimeMetadata(input.database);
+    if(!installation||installation.metadata_version!==1)return null;
+    const catalogDigest=await executionCatalogDigest(input.registry);
+    const credentials=input.credentials.filter(credential=>credential.ownerId===input.actor.userId);
+    if(!credentials.length)return null;
+    const authorization=await input.database.prepare("SELECT authorization_id,owner_id,installation_id,origin,release_id,catalog_digest,risk_scope,credential_id,challenge,evidence,authorized_at,expires_at,revoked_at FROM mcp_owner_authorizations WHERE owner_id=? AND installation_id=? AND origin=? AND release_id=? AND catalog_digest=? AND risk_scope='R1,R2' AND revoked_at IS NULL AND authorized_at<=? AND expires_at>? AND expires_at=authorized_at+? ORDER BY authorized_at DESC LIMIT 1")
+      .bind(input.actor.userId,installation.installation_id,input.approvalOrigin,input.expectedReleaseId,catalogDigest,now,now,TEMPORARY_AUTHORIZATION_MS)
+      .first<{authorization_id:string;owner_id:string;installation_id:string;origin:string;release_id:string;catalog_digest:string;risk_scope:string;credential_id:string;challenge:string;evidence:string;authorized_at:number;expires_at:number;revoked_at:number|null}>();
+    if(!authorization||authorization.owner_id!==input.actor.userId||authorization.installation_id!==installation.installation_id||authorization.origin!==input.approvalOrigin||authorization.release_id!==input.expectedReleaseId||authorization.catalog_digest!==catalogDigest||authorization.risk_scope!=="R1,R2"||authorization.revoked_at!==null||!Number.isSafeInteger(authorization.authorized_at)||!Number.isSafeInteger(authorization.expires_at)||authorization.authorized_at>now||authorization.expires_at<=now||authorization.expires_at!==authorization.authorized_at+TEMPORARY_AUTHORIZATION_MS)return null;
+    const evidence=evidenceSchema.parse(JSON.parse(authorization.evidence));
+    const pinned=credentials.find(credential=>credential.id===authorization.credential_id&&credential.publicKey===evidence.publicKey);
+    if(evidence.origin!==input.approvalOrigin||!pinned||evidence.proof===undefined)return null;
+    const challenge=await input.database.prepare("SELECT owner_id,installation_id,origin,release_id,catalog_digest,created_at,expires_at,used FROM mcp_owner_authorization_challenges WHERE challenge=? AND owner_id=? AND installation_id=?")
+      .bind(authorization.challenge,authorization.owner_id,authorization.installation_id)
+      .first<{owner_id:string;installation_id:string;origin:string;release_id:string;catalog_digest:string;created_at:number;expires_at:number;used:number}>();
+    if(!challenge||challenge.owner_id!==authorization.owner_id||challenge.installation_id!==authorization.installation_id||challenge.origin!==authorization.origin||challenge.release_id!==authorization.release_id||challenge.catalog_digest!==authorization.catalog_digest||Number(challenge.used)!==1||!Number.isSafeInteger(challenge.created_at)||!Number.isSafeInteger(challenge.expires_at)||challenge.created_at>authorization.authorized_at||challenge.expires_at<=authorization.authorized_at||challenge.expires_at!==challenge.created_at+TEMPORARY_AUTHORIZATION_CHALLENGE_MS)return null;
+    const verified=await webAuthnVerifier({origin:input.approvalOrigin,credentials}).verify(evidence.proof,authorization.challenge,input.actor);
+    if(verified.credentialId!==authorization.credential_id)return null;
+    return {authorization_id:authorization.authorization_id,authorized_at:authorization.authorized_at,expires_at:authorization.expires_at,risk_scope:authorization.risk_scope};
+  } catch { return null; }
 }
 
 export async function authorizeTemporaryOwnerExecution(input: {

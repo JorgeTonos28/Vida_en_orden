@@ -4,16 +4,37 @@
 
 Vida en Orden es una aplicación de tareas, planificación, áreas, proyectos, finanzas y bitácora con un servidor MCP hospedado en ChatGPT Sites.
 
-- Este repositorio público es la fuente compartida de verdad para el código, contratos, migraciones, pruebas y documentación versionada.
+- GitHub `main` es el repositorio oficial de versiones estables, contratos, migraciones, pruebas y documentación compartida.
+- Para el Site original, su repositorio privado interno de Sites es la fuente de trabajo activa durante las iteraciones solicitadas por el propietario. Los cambios Sites-first se acumulan allí hasta que el propietario ordene sincronizarlos con GitHub.
 - Cada instalación es la fuente de verdad de sus propios datos, usuarios, secretos, permisos y configuración de Sites.
 - Nunca uses datos financieros, tareas, eventos, respaldos, logs o credenciales de otra instalación para desarrollar o probar.
 - Al comenzar una sesión lee `AGENTS.md`, `docs/CURRENT_STATE.md`, `docs/ROADMAP.md` y la documentación específica del cambio.
 - Inspecciona el código real, las migraciones y las pruebas antes de asumir que una función existe.
 - No confundas fase funcional, commit GitHub, versión de Sites, deployment o release.
 
+## Modos de trabajo
+
+### Sites-first, modo habitual para el Site original
+
+1. Abre el repositorio interno del Site original con el helper oficial de Sites y parte de su última fuente remota. No reconstruyas desde GitHub ni descartes cambios locales; si el helper detecta divergencia, detente y reconcilia.
+2. Implementa el cambio mínimo y clasifícalo por riesgo. Ejecuta comprobaciones proporcionales y revisa el diff para descartar cambios colaterales.
+3. Distingue código local, vista previa, fuente guardada, versión de Sites y deployment. Publica solo mediante el flujo oficial cuando corresponda y respeta cualquier confirmación técnica de la plataforma.
+4. No crees rama, commit, PR ni sincronización de GitHub por defecto. No republiques código idéntico.
+5. Conserva la versión anterior y anota el cambio en `.openai/sites-sync-state.json`. Este registro y `.openai/hosting.json` son privados: nunca los exportes a GitHub.
+
+Una solicitud expresa de un ajuste ordinario autoriza el trabajo y el flujo normal permitido por Sites sin pedir una aprobación conversacional redundante. No autoriza cambios de D1, secretos, permisos, compuertas o políticas críticas que no estén incluidos en la solicitud. La autorización del propietario no sustituye una confirmación que Sites exija técnicamente.
+
+### GitHub, sincronización por lotes bajo orden expresa
+
+Activa el modo GitHub únicamente cuando el propietario pida sincronizar, subir cambios o preparar un release estable. Lee el registro privado de sincronización, identifica todos los cambios pendientes, compara ambas fuentes y reconcilia por tres vías o equivalente. Nunca sobrescribas una fuente sin analizarla. Exporta solo código y documentación saneados; ejecuta la suite completa obligatoria; abre un PR único y conserva revisión humana, CI y autorización de merge. No hagas push directo a `main` ni vuelvas a publicar en Sites código que ya esté ejecutándose idéntico allí. Sigue `docs/SITES_GITHUB_SYNC.md`.
+
 ## Regla de seguridad principal
 
-El Site personal permanece con escrituras de negocio cerradas salvo autorización productiva específica. Los valores compartidos por defecto son fail-closed. El runtime puede habilitar ejecución únicamente si ambas variables privadas booleanas son exactamente `true`, el SHA privado esperado coincide con el SHA estampado en el build real, el release/catálogo/owner están validados y las credenciales WebAuthn son válidas. R1/R2 conservan el permiso propietario de cinco días; R3 requiere WebAuthn para cada propuesta. No se agrega un límite de una sola operación. La interfaz conserva `/api/action` por compatibilidad, pero `/mcp` no debe invocarlo.
+Los valores compartidos y los builds nuevos permanecen fail-closed por defecto. El Site personal solo ejecuta escrituras cuando su configuración privada autorizada, su SHA de release exacto, el catálogo, propietario, instalación y origen están validados en el servidor. No cambies ni reinterpretes las compuertas al hacer una edición de código. R1/R2 conservan la autorización WebAuthn del propietario por cinco días; R3 requiere WebAuthn para cada propuesta, con su ventana vigente de 60 segundos. La clasificación se calcula en el servidor y el umbral provisional es RD$50,000 por propuesta. No se agrega un límite de una sola operación. La interfaz conserva `/api/action` por compatibilidad, pero `/mcp` no debe invocarlo.
+
+La ruta `/api/action` permanece solo por compatibilidad de la interfaz existente; no la uses desde el transporte MCP ni como alternativa al motor de propuestas y su autorización.
+
+El release está ligado a su SHA real. Si un cambio guardado crea un nuevo commit/build, estampa ese SHA en `MCP_BUILD_RELEASE_ID` y verifica que el identificador privado de ejecución coincida exactamente antes de desplegar. Una autorización WebAuthn de otro release no se reutiliza: el propietario debe completar otra autorización para el nuevo release cuando el MCP vuelva a estar listo. No cambies catálogo, permisos, claves, política criptográfica ni release ID para evitar esa reautorización. Si no puede mantenerse la identidad exacta entre fuente, artefacto y variables privadas, no publiques.
 
 El instalador de esquema MCP es una excepción estrecha para infraestructura: instalación nueva usa las migraciones oficiales; una instalación existente compatible puede usar `/admin/mcp-schema` tras autenticación de propietario, inspección de compatibilidad y confirmación explícita. El endpoint compara las columnas/restricciones y definiciones de objetos con el manifiesto versionado, y vincula el POST a las huellas del manifiesto y esquema inspeccionado, además de verificar origen HTTPS y CSRF. Solo ejecuta DDL fijo faltante y escrituras fijas en metadatos MCP; nunca recibe SQL, no se expone como herramienta MCP, no toca datos de negocio ni modifica `d1_migrations`. No se ejecuta automáticamente al cargar el Site ni durante lecturas. Instalar esquema no inicializa por sí sola las credenciales WebAuthn, no habilita herramientas de propuestas y no habilita escrituras de negocio.
 
@@ -30,21 +51,13 @@ No incrustes valores personales como patrones de un auditor: usa reglas genéric
 
 Una retirada histórica requiere inventariar ramas, tags, PR, forks, Actions y cachés. Sigue `docs/HISTORY_SANITIZATION_PLAN.md`: prepara y prueba primero un candidato local sin red. Cualquier publicación de raíz nueva, reemplazo de historia, cambio de visibilidad o eliminación de repositorio/fork exige aprobación específica del objetivo y del procedimiento. No desactives ni omitas protecciones. No merges ni copies `.git` de clones anteriores a una distribución nueva.
 
-## Flujo de trabajo Sites-first y GitHub diferido
-
-Para cambios cotidianos del Site existente, **Sites es la fuente activa de trabajo**: el agente debe leer su fuente interna más reciente antes de editar, preservar todas las diferencias todavía no sincronizadas, aplicar pruebas proporcionales al riesgo y guardar/publicar solo mediante el mecanismo oficial de Sites. **No se exige rama, PR, CI o merge de GitHub por cada ajuste ordinario.** Si el propietario pide solo un ajuste visual o funcional habitual, no sincronices GitHub sin una orden expresa.
-
-GitHub `main` conserva la versión oficial estable y revisada del código compartido. Cuando el propietario ordene «Sincroniza GitHub», comparar el Site actual, la última base reconciliada y el `main` vigente; integrar con comparación de tres vías o equivalente trazable. No reemplazar cambios de Sites ni importar a GitHub secretos, variables, datos, respaldos, identificadores internos o el registro privado `.openai/sites-sync-state.json`. En GitHub sigue siendo obligatorio usar PR, CI y los controles de revisión para integrar cambios.
-
-Los cambios de migraciones, seguridad, WebAuthn, contratos MCP, permisos, finanzas o esquema requieren revisión y pruebas reforzadas; el flujo rápido no implica menos seguridad. Al publicar una nueva versión, verificar el SHA real de fuente y el `MCP_BUILD_RELEASE_ID` embebido; debe coincidir con el release privado esperado. Una autorización WebAuthn vinculada al release anterior no se reutiliza. Las escrituras deben fallar cerradas si hay desacuerdo y reanudarse solo mediante los mecanismos oficiales de actualización de release y autorización del propietario. Ver [procedimiento Sites-first](docs/SITES_GITHUB_SYNC.md).
-
 ## Ramas y pull requests
 
 `main` representa la última versión integrada, estable y verificada.
 
 La configuración deseada para `main` es: pull request obligatorio, CI obligatorio y satisfactorio, sin force-push ni eliminación de la rama, y revisión humana antes del merge. El estado efectivo de las reglas debe comprobarse en GitHub; si la cuenta no permite leer o modificar branch protection/rulesets, sigue el procedimiento manual de `docs/COLLABORATION.md` y no declares la protección aplicada.
 
-Para cada cambio que se vaya a integrar en GitHub (incluidas sincronizaciones por lotes desde Sites):
+Para cada cambio que se vaya a integrar en GitHub (incluidas sincronizaciones por lotes desde Sites), y únicamente después de una orden expresa del propietario:
 
 1. Sincroniza `main` con `git fetch origin` y `git pull --ff-only`.
 2. Crea una rama `feature/`, `fix/`, `docs/` o `chore/` con un alcance claro.
@@ -55,11 +68,11 @@ Para cada cambio que se vaya a integrar en GitHub (incluidas sincronizaciones po
 7. Publica la rama y crea o actualiza un pull request hacia `main`.
 8. Informa el enlace del PR, el commit, las pruebas, las migraciones, el rollback y los riesgos.
 
-No hagas pushes directos a `main` después de la inicialización. No fusiones un PR sin comprobaciones satisfactorias y autorización del responsable. No uses `force push` sobre ramas compartidas.
+No hagas pushes directos a `main` después de la inicialización. No fusiones un PR sin comprobaciones satisfactorias y autorización del responsable. No uses `force push` sobre ramas compartidas. Estas reglas no convierten cada cambio Sites-first en un PR automático.
 
 ## Calidad y pruebas
 
-Como mínimo, antes de abrir un PR ejecuta:
+Para una actualización ordinaria de Sites, selecciona pruebas según riesgo: comprobación visual/build para textos y estilos; pruebas dirigidas y regresiones de dominio para cambios funcionales; suite amplia y revisión reforzada para cambios críticos. No ejecutes pruebas que escriban en D1 productiva. Al preparar un PR de sincronización, ejecuta como mínimo:
 
 ```sh
 npm ci
@@ -99,7 +112,9 @@ No declares aprobada una comprobación que no pudiste ejecutar. El script `scrip
 
 `verify:schema` ejecuta Drizzle en una copia temporal y exige cero migraciones nuevas; además comprueba que el manifiesto del instalador sigue derivando de las migraciones. `verify:worker`, después del build, arranca el Worker compilado sobre HTTPS loopback y D1 temporal, prueba las 31 lecturas, aprobación criptográfica sintética, denegaciones y QA de la interfaz. `verify:sites` usa una proyección sintética de la fase 2, siembra solo datos de prueba, ejecuta el diagnóstico/DDL/reintento por la ruta HTTP del Worker con binding D1 y compara lecturas financieras antes/después. Nunca usa un Site, D1 remota ni credencial real. `qa-v2.mjs` rechaza destinos que no sean loopback y redirecciones; conserva esa restricción.
 
-`npm run audit:public` inspecciona la fuente versionada, sin imprimir valores detectados. Su modo `-- --history` inspecciona todos los objetos locales, también los inalcanzables; no demuestra por sí solo la retirada de refs o cachés del servidor. Mientras el saneamiento remoto esté pendiente, CI verde no equivale a historial limpio. El mandato del responsable del 24 de noviembre de 2026 autoriza implementar secuencialmente las fases 3–7 en ramas dependientes. El riesgo histórico no bloquea ese desarrollo y no se continúa la sustitución del repositorio. Las escrituras MCP permanecen cerradas por defecto y solo pueden habilitarse en instalaciones autorizadas por mecanismos de release y WebAuthn comprobados; no deduzcas el estado operativo de los defaults compartidos.
+`npm run audit:public` inspecciona la fuente versionada, sin imprimir valores detectados. Su modo `-- --history` inspecciona todos los objetos locales, también los inalcanzables; no demuestra por sí solo la retirada de refs o cachés del servidor. Mientras el saneamiento remoto esté pendiente, CI verde no equivale a historial limpio. El estado de las fases funcionales y del sprint de cierre se rige por el roadmap; esta instrucción no autoriza iniciarlos automáticamente. Las escrituras reales del Site original dependen de su configuración privada y autorización vigentes, no del estado de un build sintético ni de una bandera pública. El mandato de desarrollo de noviembre y el cierre técnico documentado no autorizan iniciar automáticamente nuevas fases ni a reemplazar la fuente activa de Sites.
+
+La auditoría de la fuente actual y la limpieza histórica del remoto son comprobaciones diferentes. Si el plan de saneamiento histórico sigue pendiente, conserva la advertencia: CI verde y `audit:public` sobre el árbol actual no demuestran que refs, forks, Actions o cachés remotos hayan sido purgados. Sigue `docs/HISTORY_SANITIZATION_PLAN.md`; no reescribas historia ni cambies visibilidad como parte de una sincronización ordinaria.
 
 ## Datos, migraciones y compatibilidad
 
@@ -108,7 +123,7 @@ No declares aprobada una comprobación que no pudiste ejecutar. El script `scrip
 - Una copia lógica de tablas no certifica un snapshot nativo consistente ni el ledger del host. Rechaza proyecciones truncadas; cualquier recuperación tipada de payload exige verificar identidad/revisión/owner/huella y conservar el estado persistido. `test:recovery` ensaya únicamente SQLite en memoria con datos ficticios. Nunca publiques capturas privadas ni uses el JSON de UI como respaldo completo MCP.
 - Nunca ejecutes `migrate:fresh`, `DROP`, restauraciones o migraciones destructivas en producción sin autorización explícita.
 - Prepara y verifica un respaldo cuando el cambio pueda afectar datos.
-- No actives escrituras MCP al actualizar código, migraciones o el Site.
+- Una actualización no debe activar ni desactivar compuertas por efecto incidental. Un nuevo release exige que el propietario autorice la configuración privada con el SHA exacto y, cuando corresponda, complete WebAuthn de nuevo.
 - Si dos instalaciones tienen versiones distintas, documenta la matriz de compatibilidad y el procedimiento de actualización/reversión.
 - Una publicación de código no restaura ni cambia automáticamente datos de D1.
 
@@ -118,11 +133,13 @@ No declares aprobada una comprobación que no pudiste ejecutar. El script `scrip
 - Toda ejecución nueva exige autorización válida dentro de `ProposalEngine.commit()`, también por llamada directa; el transporte no sustituye esa guarda. Los fixtures positivos usan permisos sintéticos firmados mediante la política real, sin bypass de tests. Recuperar un recibo ya confirmado es lectura y no vuelve a ejecutar negocio.
 - El servidor debe fallar cerrado sin identidad o sin política de propietario.
 - Las consultas MCP deben permanecer tipadas, acotadas, paginadas y de solo lectura.
-- Las 31 lecturas conservan `readOnlyHint=true` y `destructiveHint=false`. Las herramientas opt-in de propuestas declaran sus efectos de metadatos con anotaciones correctas; no equivalen a escritura de negocio. Mantén la configuración compartida cerrada por defecto; el estado efectivo de escrituras productivas se valida con las compuertas privadas, el release y la autorización WebAuthn del propietario.
+- Las 31 lecturas conservan `readOnlyHint=true` y `destructiveHint=false`. Las herramientas opt-in de propuestas declaran sus efectos de metadatos con anotaciones correctas; no equivalen a escritura de negocio. Mantén cerrados los defaults de fábrica y transporte. El Site privado puede tener escrituras habilitadas únicamente bajo su configuración autorizada y validada; el estado efectivo se comprueba mediante health autenticado, no se infiere de los defaults compartidos. Cualquier nuevo release requiere coincidencia SHA y autorización WebAuthn nueva, no una excepción en el código.
 - La distribución compartida conserva `MCP_BUSINESS_WRITES_ENABLED=false` y `QA_EXECUTION_RELEASE_ID=null`. Un perfil privado QA armado requiere revisión independiente del artefacto, autorización administrativa específica y permiso WebAuthn propio ligado a proyecto/origen/D1/owner/release/catálogo. Nunca portar ese overlay o permiso a main u otra instalación; cada propuesta necesita además su aprobación humana. Ver QA_EXECUTION_SECURITY_REVIEW. Las firmas sintéticas solo prueban aislamiento local, no intención humana ni ejecución alojada.
 - Reutiliza los servicios y cálculos de dominio existentes; no crees un segundo motor financiero.
 - Para la activación actual, el propietario aceptó el riesgo residual del respaldo lógico disponible. Documenta su alcance y exclusiones; no lo presentes como snapshot integral ni bloquees este trabajo solo por no tener export nativo. No restaures sobre la base viva.
 - La clasificación R1/R2/R3 debe derivarse en servidor de la acción validada, cambios reales, importe, reversibilidad, alcance e impacto financiero. Nunca aceptes una clase de riesgo del modelo. La autorización temporal de cinco días solo abarca R1/R2, parte de `authorized_at`, es revocable y se verifica por propietario/instalación/release/catálogo en cada commit; R3 sigue exigiendo WebAuthn específico dentro de los 60 segundos desde `approved_at`.
+- Toda indicación de autorización activa debe filtrar también el release compilado actual, propietario, instalación, origen, digest del catálogo, alcance y vencimiento; la página/health verifican la evidencia WebAuthn fijada. Un grant de una versión anterior no es efectivo para el build actual. Mantén separados los gates globales, la autorización temporal R1/R2, la preparación de ejecución productiva y la autorización de una propuesta concreta; una propuesta R3 lista requiere WebAuthn específico.
+- En `get_capabilities`, `phase: 3` significa que el motor de propuestas está disponible, no que haya escrituras productivas autorizadas. `extendedReadsEnabled` refleja el opt-in de las dos lecturas adicionales. `platformHumanApprovalVerified: false` significa que no se afirma la verificación de aprobación humana nativa del host; no describe ni reemplaza el WebAuthn de la aplicación.
 - Una revisión prepara el reemplazo sin revocar la vigente y publica head/invalidación/autorización/desafíos/auditoría en un solo lote CAS. Si falla, conserva la anterior; ante carrera consulta estado. Una revisión en curso no equivale a cancelar.
 - El presupuesto de preparación de 2.000 filas excluye el historial audit_log, pero no recorta ninguna de las otras 17 tablas. Su staging usa solo un marcador de contexto y eventos nuevos append-only; lecturas históricas nuevas requieren un conjunto explícito y revisión. Ver docs/PR12_AUDIT_FOLLOWUP.md; no borrar historia para eludir límites.
 - No expongas secretos, SQL dinámico, datos de otros propietarios ni referencias cruzadas fuera del alcance autorizado.
@@ -134,7 +151,7 @@ Distingue siempre entre código implementado, probado, publicado en una rama, fu
 - El `project_id`, bindings, secretos y audiencia pertenecen a cada instalación y no se comparten en el repositorio.
 - El manifiesto versionado usa marcadores seguros; cada colaborador debe configurar su propio Site.
 - Un merge en `main` no debe desplegar automáticamente la instalación personal de otro colaborador.
-- Las actualizaciones de producción requieren autorización explícita, respaldo, validación y rollback.
+- Las actualizaciones críticas de producción requieren autorización expresa, revisión reforzada, validación y rollback. Para cambios ordinarios, el pedido expreso de modificar el Site permite avanzar por el flujo normal de Sites, respetando sus confirmaciones técnicas.
 - Si Sites no permite automatizar una parte del flujo, documenta el paso manual exacto; no lo simules.
 - Para Sites genera la proyección con `prepare:sites` desde un commit público limpio y sigue `docs/SITES_METADATA_BOOTSTRAP.md`. Conserva los SQL originales; no modifiques migraciones aplicadas ni ledgers. Ejecuta `verify:hosting` en el checkout privado proyectado antes de publicar: debe quedar sin instrucciones fuera de esquema. No retirar triggers ni ignorar ese gate. CI local verde no certifica compatibilidad del host. El bootstrap solo ocurre en preparación o registro de autenticador explícitos y autenticados; GET, lecturas y denegaciones no inicializan. La integración debe probar registro antes de la primera propuesta, como la guía real.
 
@@ -153,4 +170,4 @@ Para recuperar una versión usa un commit o tag verificado, crea una rama de rol
 
 ## Definición de entrega
 
-Un cambio está listo cuando el código, las pruebas, la documentación y el PR describen el mismo estado; la auditoría de seguridad no encuentra secretos; las migraciones y rollback están documentados; y la instalación original no fue modificada sin autorización.
+Un cambio Sites-first queda descrito por su diff, pruebas, estado (local, probado, guardado, publicado) y entrada privada de sincronización. No requiere PR mientras no se ordene sincronizar GitHub. Una sincronización queda lista cuando código, pruebas, documentación y PR describen el mismo estado, CI y revisión están aprobados, no hay secretos y el rollback está documentado.

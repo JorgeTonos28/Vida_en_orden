@@ -8,7 +8,7 @@ import type { McpIdentity } from "../auth.ts";
 import { PlanError } from "./types.ts";
 import { authorizeQaExecution, QA_EXECUTION_RELEASE_ID, type QaBuildContext } from "./qa-execution-policy.ts";
 import { authorizeProductionExecution } from "./production-execution-policy.ts";
-import { authorizeTemporaryOwnerExecution } from "./temporary-authorization.ts";
+import { authorizeTemporaryOwnerExecution, currentTemporaryAuthorization } from "./temporary-authorization.ts";
 import { runtimeMetadata } from "./metadata.ts";
 import { resolveEffectiveExecutionConfiguration, type EffectiveExecutionConfiguration, type ExecutionGateEnvironment } from "./execution-config.ts";
 
@@ -36,6 +36,7 @@ export function runtimeProposalEngine(database:D1Database,actor:McpIdentity,envi
  const execution=executionConfiguration??resolveProposalExecutionConfiguration(environment,executionContext,approval.credentials.length);
  const verifier=webAuthnVerifier(approval);
  return new ProposalEngine(database,{actor,registry:actionRegistry,verifier,executionEnabled:execution.enabled,executionAuthorizationMode:execution.mode,executionReleaseId:executionContext.releaseId,effectiveExecutionConfiguration:execution,
+  readTemporaryAuthorization:()=>currentTemporaryAuthorization({database,actor,context:executionContext,expectedReleaseId:executionContext.releaseId,approvalOrigin:approval.origin,credentials:approval.credentials,registry:actionRegistry,now:Date.now()}),
   authorizeExecution:async(request)=>{
    if(execution.mode==="production"){
     if(!execution.productionReady||!request)throw new PlanError("writes_disabled","La ejecución productiva no está configurada para este release.",403);
