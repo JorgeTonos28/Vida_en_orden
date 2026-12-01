@@ -252,6 +252,7 @@ async function prepareObligationUpdate(
   const incomeReliable = kind !== "income" ? null : Object.prototype.hasOwnProperty.call(body, "incomeReliable")
     ? nullableBoolean(body.incomeReliable, "La certeza del ingreso")
     : nullableBoolean(existing.income_reliable, "La certeza del ingreso");
+  const incomeReliableValue = incomeReliable === null ? null : Number(incomeReliable);
   const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
   if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
   if (body.accountId) await owned("finance_accounts", String(body.accountId), ownerId);
@@ -278,7 +279,7 @@ async function prepareObligationUpdate(
   const reserveMonth = reserved ? today().slice(0, 7) : "";
   const statements: D1PreparedStatement[] = [
     database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
-      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliable, due, stamp, id, ownerId),
+      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId),
   ];
   if (pending) {
     const paidMinor = Number(pending.paid_minor || 0);
@@ -1045,6 +1046,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const incomeMode = paymentMode(body.incomePaymentMode);
     const expenseMode = paymentMode(body.expensePaymentMode);
     const incomeReliable = kind === "income" ? nullableBoolean(body.incomeReliable, "La certeza del ingreso") : null;
+    const incomeReliableValue = incomeReliable === null ? null : Number(incomeReliable);
     const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
     if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
     const occurrenceId = uid();
@@ -1062,7 +1064,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const coveredByBudget = kind === "expense";
     await database.batch([
       database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliable, due, 1, null, stamp, stamp),
+        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp),
       database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(occurrenceId, ownerId, id, due, amount, 0, "pending", null, stamp, stamp),
     ]);
