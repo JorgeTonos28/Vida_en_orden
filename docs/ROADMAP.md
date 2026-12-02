@@ -1,11 +1,18 @@
 # Roadmap de Vida en Orden
 
-## Seguimiento de cierre y procedimiento · 30 de noviembre de 2026
+## Estado verificado · 2 de diciembre de 2026
 
-- El PR #33 de estabilización MCP ya está fusionado en `main` como `bd1c2a4be997303051e3455664ea9db051e08546`. La cobertura de las 45 operaciones permanece sintética donde no hubo aceptación alojada específica.
-- El Site original sigue en la última versión reportada v63. Integrar GitHub **no** publica las correcciones en el Site.
-- El procedimiento Sites-first está conservado en la fuente interna del Site; GitHub documenta la regla operativa de iteraciones locales y sincronización por lotes sin exigir un PR por cambio menor. La reconciliación exacta de los cinco documentos privados aún requiere leer su fuente real y comparar hashes.
-- Siguiente paso técnico de publicación, si se solicita: reconciliar las correcciones del PR #33 desde el `main` actual sobre la fuente interna más reciente de Sites sin pérdida de cambios; compilar con SHA correcto, verificar el artefacto, publicar mediante Sites y renovar autorización WebAuthn de ese nuevo release. Nunca aplicar migraciones por tratarse de un update únicamente de código.
+- PR #49 se fusionó en GitHub `main` como `24d878751dd411be820f3d50f4d1f05b72027cd0`; el CI de `main` pasó completo.
+- El Site original continúa en v71. La funcionalidad de issue #38 está activa y fue comprobada en Resumen, Informes y el diagnóstico de esquema; no se publicó otra versión en este cierre.
+- El checkout de reconciliación contiene los ajustes de compatibilidad del PR #49. Las seis divergencias de documentación anterior se revisaron sin descartar sus bitácoras; la persistencia de esa copia en la fuente remota aún está pendiente. El corte vigente está en `CURRENT_STATE.md` y la reconciliación exacta en `SITES_FIRST_RECONCILIATION.md`.
+- Los cambios documentales compartidos se preparan en un único PR, sin sincronizar automáticamente ni desplegar Sites. La ficha privada mantiene la correspondencia del registro remoto y estados separados.
+
+## Seguimiento histórico de cierre y procedimiento · 30 de noviembre de 2026
+
+- PR #33 se fusionó como `bd1c2a4be997303051e3455664ea9db051e08546`; PR #34 avanzó `main` a `54a5989fadaf0ccfdee9fb732f95edb3e70fd373`. CI terminó correctamente en los HEAD revisados de ambos PR. La cobertura de 45 operaciones sigue siendo sintética donde no hubo aceptación alojada específica.
+- La fuente interna vigente de Sites se reconcilió archivo por archivo: las correcciones compartidas y pruebas de #33/#34 están integradas; los cinco documentos Sites-first propios se preservaron y armonizaron con #34. La reconciliación no equivale a publicación.
+- El Site permanece en la versión publicada anterior mientras se valida y guarda una candidata exacta. La nueva versión, SHA de build, artefacto, runtime y efecto sobre WebAuthn se registran de forma privada. No se ejecutan migraciones ni se modifican D1.
+- Para publicar se requiere autorización independiente del propietario. Un release nuevo no hereda la autorización WebAuthn anterior; R1/R2 deben renovarse por el propietario después de comprobar el deployment, y R3 conserva su aprobación por propuesta. Nunca aplicar migraciones por tratarse de un update de código.
 
 ## Estado auditado antes de fusionar #33 · 30 de noviembre de 2026
 
@@ -21,11 +28,11 @@ El sprint de aceptación está en una rama final sobre GitHub `main` `9250746205
 | 4 | Acciones no financieras | 19 acciones cubiertas en la matriz sintética de SQLite y D1/workerd. Operaciones reales seleccionadas fueron confirmadas anteriormente por el propietario. | No afirmar aceptación productiva individual de todas las acciones. |
 | 5 | Acciones financieras | 26 acciones cubiertas en la matriz sintética; cálculos en centavos, comisiones, reservas, obligaciones y auditoría se ejercitan en regresiones. | No probar acciones ficticias en D1 productiva; las acciones R3 requieren una operación real instruida por el propietario. |
 | 6 | Lecturas ampliadas, adjuntos e integridad | Componentes implementados y probados. Solo acepta texto/CSV/JSON acotado; no descarga archivos ni hace OCR. Las dos herramientas ampliadas no están activas en el conector observado. | Medir cuotas/rendimiento del host si Sites expone métricas; el informe interno no concilia con bancos. |
-| 7 | Integración y aceptación | Código integrado y ejecutándose en el Site v63; 42 herramientas observadas, health listo y referencias válidas. CI local/candidato se completará en el PR de este sprint. | UAT individual de las 45 acciones, R3 productivo, dispositivos/modos de voz y límites del host no se infieren de CI. |
+| 7 | Integración y aceptación | Correcciones de cierre reconciliadas en la fuente actual de Sites; el Site publicado permanece en la versión previa. Las comprobaciones autenticadas previas observaron 42 herramientas, esquema listo y referencias válidas. CI de PR #33/#34 aprobado. | Despliegue y aceptación posterior a publicación pendientes de autorización; UAT individual de las 45 acciones, R3 productivo, dispositivos/modos de voz y límites del host no se infieren de CI. |
 
 ## Veredicto de cierre
 
-La implementación actual puede declararse **lista con limitaciones aceptadas** cuando el PR de cierre tenga CI satisfactorio y revisión humana. La cobertura sintética de las 45 operaciones no sustituye pruebas productivas individuales; R3 no se prueba en datos reales sin una instrucción específica. La conciliación bancaria externa, OCR/binarios, rendimiento/cuotas no expuestos por Sites y compatibilidad de Voice quedan fuera de la aceptación automatizable actual.
+El cierre de código puede declararse **listo con limitaciones aceptadas** tras PR #33/#34, CI satisfactorio, revisión y reconciliación en la fuente Sites. La operación del nuevo release requiere una publicación autorizada y la reautorización WebAuthn correspondiente; no se afirma que esa transición haya ocurrido hasta verificarla. La cobertura sintética de las 45 operaciones no sustituye pruebas productivas individuales; R3 no se prueba en datos reales sin una instrucción específica. La conciliación bancaria externa, OCR/binarios, rendimiento/cuotas no expuestos por Sites y compatibilidad de Voice quedan fuera de la aceptación automatizable actual.
 
 ## Referencias
 
