@@ -1,8 +1,10 @@
 # Vida en Orden — aceptación final MCP
 
+> **Snapshot histórico del 30 de noviembre de 2026.** Describe los PR #33/#34 antes del PR #49 y de la versión productiva v71. No representa el estado actual de GitHub, del Site ni del esquema. Consulta [CURRENT_STATE](CURRENT_STATE.md), [MCP_CURRENT_STATE](MCP_CURRENT_STATE.md) y [la aceptación de issue #38](ISSUE38_CONSERVATIVE_PROJECTIONS.md) para la evidencia vigente.
+
 **Corte:** 30 de noviembre de 2026  
-**Base:** GitHub `main` `9250746205718dceea9cbb39a078838725e291e2`  
-**Entrega:** PR de cierre en revisión; no fusionado ni publicado desde este sprint.
+**Base estable:** GitHub `main` `54a5989fadaf0ccfdee9fb732f95edb3e70fd373`  
+**Entrega:** PR #33 de cierre integrado (`bd1c2a4be997303051e3455664ea9db051e08546`); PR #34 documental integrado en la base estable. Código y documentación reconciliados en la fuente de trabajo de Sites, todavía sin publicar en el Site.
 
 ## A. Estado general de las fases
 
@@ -16,7 +18,7 @@
 | 4 · acciones no financieras | Implementado y probado sintéticamente | 19 acciones presentes en el catálogo y ejercitadas en SQLite y D1/workerd local; no todas aceptadas individualmente en producción. |
 | 5 · acciones financieras | Implementado y probado sintéticamente | 26 acciones en el catálogo; centavos, transferencias, comisiones, reservas, obligaciones, idempotencia y reversión cubiertos. No se usó D1 productiva para pruebas ficticias. |
 | 6 · lecturas ampliadas | Implementado, opt-in y no habilitado en el plugin observado | Dos herramientas; evaluación en sección F. La ausencia de cuota/telemetría del host impide certificar límites de producción. |
-| 7 · integración y aceptación | Código integrado; aceptación parcial | El Site v63 y GitHub `main` compartían el código antes de este PR. No se publica en este sprint. Quedan pruebas humanas de interfaz/dispositivo y aceptación R3 real si el propietario la instruye. |
+| 7 · integración y aceptación | Código integrado y reconciliado; aceptación parcial | La fuente interna de Sites incluye las correcciones de #33 y los documentos armonizados con #34. El Site activo sigue en la versión anterior hasta una publicación independiente autorizada. Quedan validación tras el deployment, pruebas humanas de interfaz/dispositivo y aceptación R3 real si el propietario la instruye. |
 
 ## B. Correcciones de código
 
@@ -81,14 +83,15 @@ Se actualizaron ROADMAP, CURRENT_STATE, MCP_CURRENT_STATE, MCP_PARITY_MATRIX, OP
 | Worker | `npm run verify:worker`: aprobado con Worker local, datos sintéticos y certificado de loopback. |
 | Sites | `npm run verify:sites`: aprobado con proyección de esquema Sites sintética; DDL MCP idempotente en la base local de prueba. No contactó el Site original. |
 | Upgrade / recuperación | `npm run verify:upgrade`: aprobado en fixture local sintético; rollback del fallo, restauración de ledger, repetición sin cambios y preservación de datos verificadas. El ledger nativo de Sites no es accesible desde esta prueba (`sitesLedgerVerified=false`, `sitesUpgradeVerified=false`). |
-| CI completo del PR #33 | Aprobado en la revisión del commit de implementación `1a9e981644aadc73af810323b26f2dc896088f7d`, workflow `46487249878`; todas las etapas del job `verify` terminaron correctamente. El cierre documental posterior del PR dispara una nueva ejecución de CI antes de la revisión/fusión. |
+| CI de GitHub | PR #33: run `46488049043` aprobado en su HEAD final; PR #34: run `46498595244` aprobado en su HEAD final. La suite local de reconciliación se registra con sus resultados específicos más abajo. |
 | QA sobre D1 productiva | Ninguna prueba de escritura ni migración. Solo lectura de salud, perfil, capacidades y referencias. |
 
-La instalación reproducible se ejecutó con `npm ci`. También hubo advertencias del entorno sobre `http-proxy` de npm, proxy de Wrangler y carga/esbuild de dependencias; no impidieron la instalación ni las pruebas. La CI del PR aún debe confirmar la matriz GitHub de `.github/workflows/ci.yml`.
+La instalación reproducible de esta reconciliación se ejecutó con `npm run install:ci`. Hubo advertencias del entorno sobre `http-proxy` de npm, proxy de Wrangler y carga/esbuild de dependencias; no impidieron las pruebas. El registro privado conserva los resultados locales detallados y el SHA exacto del build/candidata; este documento se mantiene sin valores de configuración del Site.
 
 ## H. Pendientes exclusivamente humanos o externos
 
-- Completar el review/merge del PR final conforme a las protecciones de GitHub; Codex no lo fusiona.
+- Publicar la nueva versión solo tras autorización explícita del propietario y comprobar el deployment sin cambios de D1.
+- Completar WebAuthn R1/R2 personalmente para el nuevo release después de verificar la publicación; no reutilizar la autorización del release anterior.
 - Ejecutar una operación R3 real solo cuando el propietario la instruya expresamente y la apruebe con WebAuthn.
 - Confirmar compatibilidad visual en ChatGPT móvil/voz. Las pruebas automáticas no prueban disponibilidad de herramientas en Voice.
 - Medir cuotas/rendimiento solo si Sites expone el panel o logs administrativos con autorización.
@@ -96,8 +99,9 @@ La instalación reproducible se ejecutó con `npm ci`. También hubo advertencia
 
 ## I. Publicación futura
 
-Este PR no actualiza el Site. Si se decide publicar después del merge: leer de nuevo la fuente interna más reciente; aplicar solo los archivos revisados con comparación de tres vías; conservar `existing-site-code-only`, binding D1 y archivos privados; no incluir migraciones SQL; preparar y comprobar un nuevo SHA embebido antes de cualquier publicación. Un nuevo release invalida las autorizaciones ligadas a release anterior; WebAuthn R1/R2 debe renovarse personalmente después de la publicación autorizada, y ninguna firma R3 se reutiliza. No ejecutar DDL ni cambiar D1 para este cambio de código.
+La reconciliación de este informe no despliega el Site. Antes de publicar la candidata: volver a verificar la fuente vigente, comparar SHA del commit, `MCP_BUILD_RELEASE_ID` y artefacto, preservar `existing-site-code-only`, binding D1 y archivos privados, y excluir migraciones SQL. Un nuevo release invalida la autorización vinculada al release anterior; WebAuthn R1/R2 debe renovarse personalmente después de la publicación autorizada y ninguna firma R3 se reutiliza. No ejecutar DDL ni cambiar D1 para este cambio de código.
 
 ## J. Veredicto
 
-**Listo con limitaciones aceptadas**, una vez que el CI completo del PR sea satisfactorio y exista la revisión humana exigida. El código y las 45 operaciones tienen amplia cobertura sintética y el Site real muestra uso funcional del motor; los únicos límites no eliminables en este sprint son la aceptación productiva individual incompleta, la prueba R3 real deliberadamente no ejecutada, métricas de host no accesibles, compatibilidad móvil/voz no verificada y respaldo lógico no integral ya aceptado. Ninguno autoriza alterar producción durante este cierre.
+**Listo con limitaciones aceptadas** para el cierre del código: PR #33/#34 están revisados, integrados y con CI aprobado; las correcciones se reconciliaron con la fuente Sites sin tocar D1. La preparación de una candidata no equivale a publicación, activación ni reautorización. El código y las 45 operaciones tienen amplia cobertura sintética; los límites son aceptación productiva individual incompleta, R3 real deliberadamente no ejecutada, métricas de host no accesibles, compatibilidad móvil/voz no verificada y respaldo lógico no integral ya aceptado. La publicación y WebAuthn del nuevo release permanecen pendientes de autorización/acción del propietario.
+
