@@ -2,7 +2,7 @@
 
 ## Estado operativo verificado · 2 de diciembre de 2026
 
-La conexión autenticada confirmó en el Site productivo: esquema y metadatos listos; release coincidente; ejecución productiva preparada; autorización temporal WebAuthn R1/R2 vigente; escrituras habilitadas; y cero incidencias de referencias. El diagnóstico administrativo devolvió manifiesto 16 listo/compatible. La clasificación actual de ingresos conserva ocho registros, cuatro confiables y cuatro inciertos. No hubo escrituras de negocio ni cambios de configuración durante este cierre.
+La conexión autenticada confirmó en el Site productivo: esquema y metadatos listos; release coincidente; ejecución productiva preparada; autorización temporal WebAuthn R1/R2 vigente; escrituras habilitadas; y cero incidencias de referencias. El diagnóstico administrativo devolvió manifiesto 16 listo/compatible. La clasificación actual de ingresos conserva ocho registros, cuatro confiables y cuatro inciertos. No hubo escrituras de negocio ni cambios de configuración productiva durante este cierre. Para guardar la fuente remota se usó una credencial temporal de escritura emitida por el helper oficial de Sites; no se almacenó ni se aplicó al runtime.
 
 El deployment activo sigue en v71. La UI productiva mostró el control de ingresos inciertos y las etiquetas completa/conservadora en Resumen e Informes; el cambio afectó el saldo proyectado, no el presupuesto ni los gastos. El selector fue restaurado a completo.
 
