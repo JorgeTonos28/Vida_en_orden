@@ -1,33 +1,30 @@
 # Estado actual reproducible
 
-Actualizado el 1 de diciembre de 2026. Para identificadores y estado privado del Site, la ficha de trabajo es `.openai/sites-sync-state.json`; esta documentación compartida no replica secretos, pin, artefactos ni IDs internos.
+Actualizado el 2 de diciembre de 2026. Esta guía describe el estado público comprobable. La fuente de Sites, su configuración, hashes de artefactos y datos reales se mantienen en la ficha privada `.openai/sites-sync-state.json`.
 
-## Código y Site
+## GitHub y fuente de Sites
 
-- GitHub `main` verificado: `a9876ae26cc045da1be91b03116533633882a027`. PR #36 y #37 están integrados; el CI posterior al merge aprobó todos los pasos en el run `46644451568`.
-- El Site original está publicado en v68. Los cambios de v66–v68 permanecen Sites-first y todavía no se han sincronizado a GitHub. No reconstruyas su fuente desde un checkout más antiguo de `main`.
-- v68 usa `existing-site-code-only`, mantiene el binding `DB` y conserva D1 existente. No se ejecutaron migraciones por estas publicaciones.
-- La nueva fuente de trabajo es el repositorio interno del Site. GitHub sigue siendo la fuente oficial estable; sincronizar requiere una orden expresa.
+- GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`. PR #49 está fusionado y su CI de `main` terminó correctamente en el run `46761053000`, con todos los pasos aprobados y ninguno omitido.
+- La fuente remota interna se abrió mediante el helper oficial. El helper no confirmó una nueva escritura remota; la reconciliación de seis ajustes y la actualización del registro/documentación están en el checkout local, pendientes de persistencia oficial.
+- Los seis ajustes de compatibilidad de PR #49 ya forman parte de GitHub `main`: navegación con `next/link`, binding booleano nullable como entero y actualizaciones de `ws`/`terser`; la diferencia en `lib/finance-projection.ts` era solo un salto de línea. La copia local de Sites también contiene estos ajustes.
+- Las seis divergencias documentales anteriores se conservaron como historial y se revisaron en el checkout de trabajo, sin copiar encima del contenido más completo de Sites.
 
-## MCP, autorización y datos
+## Site productivo y esquema
 
-- El servidor publicado ofrece 42 herramientas con esquema MCP v15 y acceso owner-only. El catálogo de operaciones y las funciones de interfaz son superficies distintas.
-- La última lectura registrada del release v68 mostró release/pin coincidentes, pero requiere una autorización WebAuthn R1/R2 nueva; hasta que el propietario la complete, las escrituras permanecen cerradas. No reutilices autorización de otro release.
-- Política conservada: WebAuthn temporal R1/R2 por cinco días; aprobación WebAuthn específica R3 por propuesta y ventana de 60 segundos; clasificación de riesgo en servidor y umbral provisional de RD$50,000 por propuesta.
-- `phase: 3` describe disponibilidad del motor; `extendedReadsEnabled: false` mantiene apagadas dos lecturas opt-in; `platformHumanApprovalVerified: false` indica que no se declara la aprobación humana nativa del host. Ninguno reemplaza WebAuthn ni prueba que una propuesta esté autorizada.
-- No se modificaron datos de negocio ni la D1 durante los cambios Sites-first indicados en el registro. Los ensayos automatizados usan bases sintéticas.
-- El riesgo residual del respaldo lógico no integral fue aceptado; no es un bloqueo para el flujo de desarrollo ni autorización para restaurar sobre la base viva.
+- La versión productiva vigente sigue siendo v71 y su deployment figura como exitoso. Se conservan la audiencia owner-only y el binding privado `DB`; en este cierre no se guardó otra versión ni se desplegó.
+- El diagnóstico autenticado de `/admin/mcp-schema` informa manifiesto 16, `ready=true`, `compatible=true`, sin objetos faltantes ni conflictos. Eso confirma la estructura requerida por el manifiesto, incluidas las columnas nullable `income_reliable` en `finance_obligations` y `mcp_stage_finance_obligations`.
+- La migración canónica `0016_income_reliability.sql` permanece versionada para instalaciones nuevas. Este cierre no la ejecutó ni modificó `d1_migrations`; el estado de ese historial nativo no se infiere del marcador del instalador.
+- Las ocho obligaciones de ingreso conservan sus clasificaciones: cuatro confiables y cuatro inciertas; ninguna está sin clasificar. No se alteraron obligaciones, movimientos, presupuestos, saldos ni otra fila de negocio.
 
-## Flujo de trabajo
+## MCP y verificación funcional
 
-- Para cada solicitud, abre la fuente interna más reciente, revisa el diff y clasifica por impacto real. Lee solo el runbook del área afectada.
-- A (visual), B (funcional) y C (crítico) usan las comprobaciones proporcionales de `docs/SITES_GITHUB_SYNC.md`. No ejecutes la suite completa MCP/financiera para cambios A/B sin dependencia en esas áreas.
-- Editar/guardar fuente, vista previa, publicación Sites y sincronización GitHub son pasos distintos. Documentación sin cambio de runtime no requiere build, versión, deployment ni WebAuthn.
-- Cada nuevo release del Worker tiene un SHA nuevo. Su pin debe coincidir y la autorización WebAuthn previa no se reutiliza; agrupa cambios A/B para reducir publicaciones y renovaciones.
-- Conserva rollback, `existing-site-code-only`, la exclusión de `drizzle/`/SQL y los límites fail-closed. No ejecutes operaciones de negocio ficticias en producción.
+- La salud MCP confirmó coincidencia de release, esquema y metadatos listos, ejecución productiva preparada, autorización WebAuthn R1/R2 vigente y escrituras habilitadas. No se modificaron compuertas, autorización, permisos o credenciales.
+- La validación de referencias devolvió cero incidencias. La lectura productiva de Resumen y Reportes mostró ambos escenarios; el escenario conservador excluyó solo ingresos inciertos pendientes y mantuvo cobros confirmados, gastos y reservas. Se restauró el selector a «Incluir ingresos inciertos» activado.
+- La UI de planificación, calendario, tareas y navegación cargó correctamente. La prueba fue de lectura; no se crearon datos sintéticos ni se realizaron escrituras productivas.
+- Las correcciones de compatibilidad de PR #49 están en GitHub `main` y en el checkout local de reconciliación, pero no forman parte del artefacto v71. La funcionalidad de proyecciones ya estaba operativa en v71; no se generó un release nuevo por ajustes de navegación, empaquetado o dependencias. Una publicación posterior requeriría la autorización WebAuthn correspondiente.
 
-## Historial y backlog
+## Issues y cambios públicos pendientes
 
-- Issue #35 está cerrada con el cierre administrativo y técnico del ciclo de sincronización.
-- Las issues [#29](https://github.com/JorgeTonos28/Vida_en_orden/issues/29), [#30](https://github.com/JorgeTonos28/Vida_en_orden/issues/30) y [#31](https://github.com/JorgeTonos28/Vida_en_orden/issues/31) siguen siendo trabajo futuro y no se implementan como parte del flujo Sites-first.
-- Cambios Sites-first pendientes de sincronización y sus hashes/artefactos privados se detallan solo en `.openai/sites-sync-state.json`.
+- Issue #38 está cerrada como completada después de publicar la evidencia de aceptación en GitHub. La comprobación de interfaz se hizo en escritorio; la compatibilidad móvil se revisó en las reglas responsive, sin sesión en dispositivo móvil.
+- La actualización de documentación compartida para este corte se prepara mediante un único PR; no modifica el deployment de Sites y queda sujeta a revisión/merge humano. La persistencia remota del checkout de Sites y del registro privado sigue pendiente.
+- Las decisiones de merge y cambios futuros de producción siguen los controles descritos en `AGENTS.md`, `DEPLOYMENT.md` y `SITES_GITHUB_SYNC.md`.
