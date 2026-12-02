@@ -4,10 +4,10 @@ Este archivo es el registro persistente de decisiones y mejoras pospuestas. No i
 
 ## Cierre de reconciliación y issue #38 · 2 de diciembre de 2026
 
-- GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`; PR #49 se fusionó y su CI posterior al merge pasó. El Site productivo permanece en v71; el checkout de reconciliación contiene los ajustes de compatibilidad de #49, pendientes de guardado remoto.
+- GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`; PR #49 se fusionó y su CI posterior al merge pasó. El Site productivo permanece en v71; los ajustes de compatibilidad de #49 y el registro privado ya están guardados en la fuente remota.
 - La proyección completa/conservadora fue verificada en Resumen e Informes, el manifiesto v16 está listo y compatible, y las ocho clasificaciones de ingresos se conservaron. No se ejecutó 0016 ni se modificaron datos reales, el ledger, D1, configuración o autorización.
 - Issue #38 se cerró como completada después de añadir al issue la evidencia de CI, UI productiva y esquema compatible. No se probó en un dispositivo móvil durante este cierre.
-- La documentación compartida de este corte se preparará en un único PR. Mantener `.openai/sites-sync-state.json`, `.openai/hosting.json`, los datos reales y la configuración privada fuera de GitHub. El registro remoto de Sites conserva hashes y artefactos internos.
+- La documentación compartida de este corte está en el PR #50, con CI aprobado y pendiente de revisión/merge. Mantener `.openai/sites-sync-state.json`, `.openai/hosting.json`, los datos reales y la configuración privada fuera de GitHub. El registro remoto de Sites conserva hashes y artefactos internos.
 - La validación visual de Resumen/Informes, calendario, tareas y navegación ya se realizó para este cierre. No afirmar pruebas productivas de escritura, R3, dispositivos/voz o cuotas del host que no se ejecutaron.
 - La limitación del respaldo lógico no integral permanece aceptada por el propietario y no bloquea por sí sola el cierre. No abrir otra investigación de exportación integral.
 
