@@ -1,11 +1,13 @@
-## No publicado
+## Publicado y verificado · 2 de diciembre de 2026
 
 ### Escenario conservador de ingresos · Issue #38 · 2026-12-01
 
 - Se agregó la certeza del ingreso (confiable, incierto o por clasificar) a obligaciones, con `NULL` para registros existentes y propagación explícita a recurrencias.
 - Resumen e Informes comparten el selector de proyección completa/conservadora. Se excluye solo la porción pendiente incierta; el selector se comparte entre ambas vistas y persiste por navegador.
 - La proyección conserva cobros confirmados, gastos, fechas, presupuestos y reservas; no modifica saldos ni registros.
-- Migración aditiva `0016_income_reliability.sql`, pruebas del cálculo/acciones/instalador y guía de rollback añadidas. El cambio sigue interno: no se publicó, no se sincronizó GitHub ni se aplicó DDL a la D1 productiva.
+- Migración aditiva `0016_income_reliability.sql`, pruebas del cálculo/acciones/instalador y guía de rollback añadidas. PR #49 está fusionado con CI aprobado. El Site v71 ya contiene la funcionalidad; el manifiesto productivo v16 está listo y compatible. No se ejecutó la migración en este cierre.
+
+## No publicado
 
 ### Cierre variable y edición de pagos vinculados · 2026-11-30
 
