@@ -4,8 +4,8 @@
 
 - PR #49 se fusionó en GitHub `main` como `24d878751dd411be820f3d50f4d1f05b72027cd0`; el CI de `main` pasó completo.
 - El Site original continúa en v71. La funcionalidad de issue #38 está activa y fue comprobada en Resumen, Informes y el diagnóstico de esquema; no se publicó otra versión en este cierre.
-- El checkout de reconciliación contiene los ajustes de compatibilidad del PR #49. Las seis divergencias de documentación anterior se revisaron sin descartar sus bitácoras; la persistencia de esa copia en la fuente remota aún está pendiente. El corte vigente está en `CURRENT_STATE.md` y la reconciliación exacta en `SITES_FIRST_RECONCILIATION.md`.
-- Los cambios documentales compartidos se preparan en un único PR, sin sincronizar automáticamente ni desplegar Sites. La ficha privada mantiene la correspondencia del registro remoto y estados separados.
+- La fuente remota contiene los ajustes de compatibilidad de PR #49 y la documentación reconciliada. Las seis divergencias anteriores se revisaron sin descartar sus bitácoras. El corte vigente está en `CURRENT_STATE.md` y la reconciliación exacta en `SITES_FIRST_RECONCILIATION.md`.
+- Los cambios documentales compartidos están en el PR #50, con CI aprobado y sin merge. La sincronización documental no despliega Sites; la ficha privada mantiene estados separados.
 
 ## Seguimiento histórico de cierre y procedimiento · 30 de noviembre de 2026
 
