@@ -1,6 +1,16 @@
 # Estado actual del MCP
 
-## Corte técnico · 30 de noviembre de 2026
+## Estado operativo verificado · 2 de diciembre de 2026
+
+La conexión autenticada confirmó en el Site productivo: esquema y metadatos listos; release coincidente; ejecución productiva preparada; autorización temporal WebAuthn R1/R2 vigente; escrituras habilitadas; y cero incidencias de referencias. El diagnóstico administrativo devolvió manifiesto 16 listo/compatible. La clasificación actual de ingresos conserva ocho registros, cuatro confiables y cuatro inciertos. No hubo escrituras de negocio ni cambios de configuración durante este cierre.
+
+El deployment activo sigue en v71. La UI productiva mostró el control de ingresos inciertos y las etiquetas completa/conservadora en Resumen e Informes; el cambio afectó el saldo proyectado, no el presupuesto ni los gastos. El selector fue restaurado a completo.
+
+No se ejecutó la migración canónica 0016. El instalador no consulta ni cambia `d1_migrations`; la verificación del manifiesto no se presenta como prueba del estado del ledger nativo. Los SHAs del release, artefacto, instalación y configuración exacta están solo en el registro privado.
+
+## Snapshot histórico · 30 de noviembre de 2026
+
+Este corte describe la situación registrada antes de PR #49 y de la publicación v71; los valores v15/v68 y los pendientes de publicación que siguen abajo son históricos, no el estado operativo actual.
 
 Este archivo describe el código versionado, no configura una instalación. El Site original tiene una D1 real y conserva sus propios datos, políticas y secretos; esos valores se consultan únicamente por mecanismos privados autenticados.
 
@@ -16,7 +26,7 @@ Las herramientas, las operaciones del catálogo y las funciones de la interfaz s
 
 ### Estado observado del Site
 
-La conexión oficial autenticada reconoció al propietario, informó 42 herramientas, `schemaReady=true`, metadatos de runtime v1, staging vacío, autorización temporal R1/R2 activa y cero incidencias de referencias. El manifiesto privado registra esquema MCP v15. El estado efectivo de escritura se informó habilitado; no se cambiaron compuertas ni se ejecutaron operaciones de negocio durante este sprint.
+La conexión oficial autenticada, consultada antes de esta reconciliación, reconoció al propietario, informó 42 herramientas, `schemaReady=true`, metadatos de runtime v1, staging vacío, autorización temporal R1/R2 activa y cero incidencias de referencias. El manifiesto privado registra esquema MCP v15. El estado efectivo de escritura se informó habilitado para el release entonces activo; no se cambiaron compuertas ni se ejecutaron operaciones de negocio durante esta reconciliación. Las correcciones de #33 ahora presentes en la fuente de Sites no están publicadas, por lo que no se atribuye a ellas esa observación de runtime.
 
 Las cifras internas, el release SHA, identificadores de instalación, URL y configuración exacta permanecen fuera del repositorio. GitHub no es evidencia suficiente para inferir el estado operativo de D1.
 
