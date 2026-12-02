@@ -3,8 +3,8 @@
 ## Corte verificado · 2 de diciembre de 2026
 
 - GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`; PR #49 se fusionó y el CI posterior al merge (run `46761053000`) pasó completo, sin pasos omitidos.
-- La comparación parte de la última base anterior reconciliada `a9876ae26cc045da1be91b03116533633882a027`, la fuente interna de Sites abierta oficialmente y el `main` vigente. Los cambios descritos aquí siguen en el checkout local porque el helper no confirmó un nuevo guardado remoto.
-- De los 38 archivos incluidos en PR #49, 32 ya coincidían. Los seis ajustes restantes se incorporaron a la fuente interna: navegación de autorización mediante `next/link` en dos archivos, conversión del booleano nullable a entero antes del binding D1, actualización de `ws` a `8.23.1`, actualización de `terser` a `5.51.4` y limpieza de una línea final adicional en `lib/finance-projection.ts`.
+- La comparación parte de la última base anterior reconciliada `a9876ae26cc045da1be91b03116533633882a027`, la fuente interna de Sites abierta oficialmente y el `main` vigente. La fuente remota fue actualizada con el helper oficial y reabierta para comprobar la persistencia del código, documentos y registro privado.
+- De los 38 archivos incluidos en PR #49, 32 ya coincidían. Los seis ajustes restantes se incorporaron a la fuente interna: navegación de autorización mediante `next/link` en dos archivos, conversión del booleano nullable a entero antes del binding D1, actualización de `ws` a `8.23.1`, actualización de `terser` a `5.51.4`, metadatos compatibles del lockfile y limpieza de una línea final adicional en `lib/finance-projection.ts`.
 - Se revisaron las seis divergencias documentales anteriores (`DEVELOPMENT_PROGRESS`, `MCP_CURRENT_STATE`, `MCP_FINAL_ACCEPTANCE_2026-11-30`, `PENDIENTES`, `ROADMAP` y este archivo). Sus bitácoras y cortes históricos se preservaron; el checkout de trabajo actualiza encabezados y enlaces para que no presenten v68/v15 ni los estados de noviembre como vigentes.
 
 ## Producción y esquema
@@ -17,9 +17,9 @@ La salud MCP confirmó esquema y metadatos listos, release coincidente, ejecuci�
 
 ## Diferencias intencionales y límites
 
-- Los ajustes de compatibilidad quedaron en el checkout local de Sites y aún no están confirmados en la fuente remota ni en el artefacto v71. La proyección completa/conservadora y la clasificación de ingresos ya estaban operativas y fueron comprobadas en v71; esos ajustes no se consideraron necesarios para el funcionamiento. No se guardó ni desplegó otra versión.
+- Los ajustes de compatibilidad quedaron guardados en la fuente remota, pero no forman parte del artefacto v71. La proyección completa/conservadora y la clasificación de ingresos ya estaban operativas y fueron comprobadas en v71; no se consideró necesario publicar esos ajustes. No se guardó ni desplegó otra versión.
 - Los valores de configuración, SHA/artefacto internos, datos financieros y el registro `.openai/sites-sync-state.json` permanecen privados. El repositorio compartido conserva solo evidencia saneada.
-- La actualización de documentación compartida se prepara en un único PR contra el `main` vigente. Este PR no cambia ni despliega el Site. El guardado de la fuente interna y del registro privado permanece pendiente porque el empaquetado oficial requiere una salida `dist` y no se generó una reconstrucción en este cierre.
+- La actualización de documentación compartida está en el PR #50 contra el `main` vigente, con CI aprobado y sin merge. El guardado remoto usó el helper oficial y el paquete técnico requerido; no se guardó versión, no se desplegó y no se modificó D1.
 
 ## Trazabilidad previa
 
