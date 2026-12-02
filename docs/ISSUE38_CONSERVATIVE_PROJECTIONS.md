@@ -1,9 +1,19 @@
 # Issue #38 · Proyecciones conservadoras de ingresos
 
+## Aceptación productiva · 2 de diciembre de 2026
+
+- PR #49 se fusionó en GitHub `main` como `24d878751dd411be820f3d50f4d1f05b72027cd0`; el CI posterior al merge (run `46761053000`) pasó completo.
+- En el Site productivo v71 se comprobó el selector en Finanzas > Resumen y Finanzas > Reportes. Ambas pantallas muestran «Proyección completa» por defecto; al desactivarlo muestran «Escenario conservador» y el total excluido. En el escenario conservador se excluye solo el remanente pendiente incierto/no clasificado, mientras los cobros confirmados y los gastos se mantienen. El control se restauró al estado completo.
+- El estado del selector se comparte entre Resumen e Informes mediante `localStorage` del navegador; no se guarda en D1 ni se sincroniza entre dispositivos o perfiles. Sin almacenamiento local vuelve al escenario completo al iniciar.
+- La lectura de las obligaciones de ingreso devolvió ocho clasificaciones: cuatro confiables, cuatro inciertas y cero sin clasificar. No se reclasificó ni modificó ninguna obligación.
+- `/admin/mcp-schema` confirmó el manifiesto v16 compatible y listo, sin objetos faltantes ni conflictos. Eso confirma ambas columnas nullable `income_reliable` conforme al manifiesto. La migración canónica 0016 no se ejecutó en este cierre; no se modificó el ledger nativo, cuyo historial exacto no fue inspeccionado por el instalador.
+- La UI conservó los indicadores de presupuesto y reservas al cambiar de escenario; no se escribieron movimientos, presupuestos, obligaciones ni filas reales. El calendario, tareas y navegación cargaron correctamente.
+- Issue #38 está cerrada como completada con evidencia de UI productiva, inspección administrativa y CI. La interfaz fue comprobada en escritorio; las reglas responsive se inspeccionaron en código, sin una prueba en dispositivo móvil.
+
 ## Alcance implementado
 
 - Cada obligación de ingreso admite una clasificación: confiable, incierta o por clasificar. La clasificación es independiente de la modalidad fija/variable.
-- Las obligaciones de ingreso existentes permanecen por clasificar (`income_reliable = NULL`). No se infiere su confianza a partir de importes, pagos, frecuencia o categoría.
+- En registros previos a la clasificación, `income_reliable = NULL` representa «por clasificar»; no se infiere la confianza a partir de importes, pagos, frecuencia o categoría. El propietario puede clasificar cada obligación de forma explícita.
 - El resumen financiero y los informes comparten `calculateProjectionScenario`, con el selector «Incluir ingresos inciertos».
 - La opción está activada por defecto para conservar la proyección previa. Desactivarla excluye del flujo futuro únicamente el saldo pendiente de ingresos inciertos y no clasificados. Los ingresos confiables, cobros ya registrados, gastos, reservas y presupuesto no cambian.
 - La interfaz muestra el escenario activo, la suma excluida y el saldo proyectado resultante. Las obligaciones no clasificadas con vencimientos abiertos ofrecen acceso a su edición.
@@ -27,7 +37,7 @@ La elección del selector se comparte entre Resumen e Informes dentro del módul
 
 La migración canónica `drizzle/0016_income_reliability.sql` agrega una columna entera nullable `income_reliable` a `finance_obligations` y `mcp_stage_finance_obligations`. La cadena de una instalación nueva incluye la migración. Para un Site existente, el paquete ordinario `existing-site-code-only` no ejecuta SQL; `/admin/mcp-schema` reconoce la adición declarada en el manifiesto versión 16.
 
-Instalar la columna en la D1 existente es una modificación de esquema productivo y requiere autorización explícita del propietario para ejecutar el POST owner-only en `/admin/mcp-schema`. La autorización para publicar el código y la autorización para aplicar DDL son acciones separadas. Esta implementación solo actualiza la fuente interna: no se publicó, no se instaló el esquema productivo y no se modificaron los datos reales.
+Para instalaciones existentes, el instalador owner-only `/admin/mcp-schema` puede aplicar solo objetos fijos faltantes después de la inspección y la confirmación técnica requerida. En la producción de Vida en Orden, el diagnóstico actual ya informó el manifiesto 16 compatible y completo, por lo que no se envió POST ni se ejecutó DDL en este cierre. El instalador no consulta ni modifica `d1_migrations`: el estado listo del esquema no demuestra por sí solo que el archivo canónico 0016 se haya registrado en el historial nativo. No se modificaron datos reales.
 
 ## Reversión
 

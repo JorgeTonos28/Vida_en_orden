@@ -1,27 +1,26 @@
-# Reconciliación de este cierre con Sites-first
+# Reconciliación GitHub, Sites y producción
 
-## Seguimiento posterior al merge
+## Corte verificado · 2 de diciembre de 2026
 
-- PR #33 se fusionó en GitHub (`bd1c2a4be997303051e3455664ea9db051e08546`); el merge no se ha declarado publicación de Sites.
-- Se documentó en GitHub la política Sites-first en `AGENTS.md`, `docs/SITES_GITHUB_SYNC.md`, `docs/DEPLOYMENT.md` y `docs/UPGRADE_AND_ROLLBACK.md`, y el estado de cierre en `CURRENT_STATE.md`/`ROADMAP.md`.
-- Estos cambios públicos son una **alineación de políticas**, NO una copia literal ni una comparación de blobs de los cinco documentos editados anteriormente en la fuente interna de Sites. Esos archivos, así como el manifiesto privado `.openai/sites-sync-state.json`, deben leerse y compararse con su versión vigente desde la herramienta oficial de Sites antes de dar una sincronización total por terminada.
-- En la próxima reconciliación real se debe aplicar la política de merge por archivo, preservando ediciones más recientes de ambos lados. Tras comparar, registrar hashes/estado en el manifiesto privado sin enviar configuraciones o identificadores a GitHub.
-- Una documentación pública alineada no constituye nueva publicación funcional ni renovación de release WebAuthn. Ninguna variable productiva o fila de D1 se cambia por este seguimiento.
+- GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`; PR #49 se fusionó y el CI posterior al merge (run `46761053000`) pasó completo, sin pasos omitidos.
+- La comparación parte de la última base anterior reconciliada `a9876ae26cc045da1be91b03116533633882a027`, la fuente interna de Sites abierta oficialmente y el `main` vigente. La fuente remota fue actualizada con el helper oficial y reabierta para comprobar la persistencia del código, documentos y registro privado.
+- De los 38 archivos incluidos en PR #49, 32 ya coincidían. Los seis ajustes restantes se incorporaron a la fuente interna: navegación de autorización mediante `next/link` en dos archivos, conversión del booleano nullable a entero antes del binding D1, actualización de `ws` a `8.23.1`, actualización de `terser` a `5.51.4`, metadatos compatibles del lockfile y limpieza de una línea final adicional en `lib/finance-projection.ts`.
+- Se revisaron las seis divergencias documentales anteriores (`DEVELOPMENT_PROGRESS`, `MCP_CURRENT_STATE`, `MCP_FINAL_ACCEPTANCE_2026-11-30`, `PENDIENTES`, `ROADMAP` y este archivo). Sus bitácoras y cortes históricos se preservaron; el checkout de trabajo actualiza encabezados y enlaces para que no presenten v68/v15 ni los estados de noviembre como vigentes.
 
-## Corte de comparación
+## Producción y esquema
 
-Antes de abrir el sprint se leyó la fuente interna actual de Sites y se comparó su árbol con GitHub `main` `9250746205718dceea9cbb39a078838725e291e2`. El código compartido de aplicación coincidía por contenido. Las diferencias preexistentes eran cinco documentos Sites-first (`AGENTS.md`, `docs/SITES_GITHUB_SYNC.md`, `docs/CURRENT_STATE.md`, `docs/DEPLOYMENT.md`, `docs/UPGRADE_AND_ROLLBACK.md`) y configuración privada de build/manifiesto. Se preservaron; no se incorporan automáticamente a este PR.
+La versión activa continúa en v71, con deployment exitoso. La UI productiva mostró el indicador «Después de ingresos», el escenario completo y el conservador en Resumen e Informes. Al desactivar «Incluir ingresos inciertos», cambió el escenario y se excluyó el ingreso incierto pendiente; al restaurarlo volvió «Proyección completa». Los gastos por categoría y el resto de indicadores no cambiaron al alternar escenarios. Se verificaron también calendario, tareas y navegación.
 
-La fuente activa de Sites era la versión 63. Su commit interno, artefacto, configuración, URL, variables, D1 y manifest completo permanecen privados y no se replican en GitHub. El archivo privado de sincronización de Sites sigue siendo el registro operativo del propietario.
+El diagnóstico autenticado de `/admin/mcp-schema` reportó manifiesto 16, esquema compatible y listo, ningún objeto faltante ni conflicto. La inspección cubre la estructura del manifiesto, incluidas ambas columnas `income_reliable` con tipo y nulabilidad compatibles. Las ocho clasificaciones productivas se conservaron: cuatro confiables y cuatro inciertas. No se ejecutó la migración canónica 0016, DDL, ni otra escritura o alteración de datos de negocio. El instalador no consulta ni cambia `d1_migrations`; por eso el estado del historial nativo de migraciones se deja como no verificado, aunque la estructura y el marcador del manifiesto estén listos.
 
-## Cambios de este PR que requieren reconciliación
+La salud MCP confirmó esquema y metadatos listos, release coincidente, ejecución preparada, R1/R2 activa y cero problemas de referencias. La audiencia sigue owner-only y el binding sigue siendo `DB`; no se tocó configuración productiva ni autorización.
 
-Este PR de seguridad/finanzas incorpora una validación tipada de categoría financiera y una verificación de recibos que diferencia la autorización temporal R1/R2 de la aprobación individual R3. Cuando se ordene una sincronización o una publicación futura:
+## Diferencias intencionales y límites
 
-1. Vuelve a leer la fuente interna actual de Sites; no uses el checkout de Sites de este sprint ni `main` como sustituto de la copia activa.
-2. Compara las versiones y blobs de los archivos compartidos enumerados en el PR con Sites. Integra solo estos cambios revisados; conserva cualquier edición más reciente de Sites y resuelve diferencias mediante comparación de tres vías.
-3. Conserva el manifiesto privado, el modo `existing-site-code-only`, el build stamp real y los archivos locales de configuración. No empaquetes `drizzle/` para un update que no requiera esquema.
-4. No publiques ni cambies D1, variables, release, WebAuthn o compuertas por el hecho de que el PR se haya fusionado. Una nueva publicación requiere autorización del propietario y un artefacto/release verificados; revalida el efecto del release sobre la autorización WebAuthn antes de publicar.
-5. Tras una reconciliación, actualiza el registro privado Sites-first con la base GitHub nueva, la fuente Sites usada, archivos integrados, diferencias remanentes y estado publicado/sincronizado. No copies identificadores privados ni datos de negocio al repositorio.
+- Los ajustes de compatibilidad quedaron guardados en la fuente remota, pero no forman parte del artefacto v71. La proyección completa/conservadora y la clasificación de ingresos ya estaban operativas y fueron comprobadas en v71; no se consideró necesario publicar esos ajustes. No se guardó ni desplegó otra versión.
+- Los valores de configuración, SHA/artefacto internos, datos financieros y el registro `.openai/sites-sync-state.json` permanecen privados. El repositorio compartido conserva solo evidencia saneada.
+- La actualización de documentación compartida está en el PR #50 contra el `main` vigente, con CI aprobado y sin merge. El guardado remoto usó el helper oficial y el paquete técnico requerido; no se guardó versión, no se desplegó y no se modificó D1.
 
-La documentación Sites-first preexistente sigue pendiente de sincronización explícita y se excluye de este PR. GitHub continúa siendo repositorio oficial de versiones estables; Sites conserva la fuente activa temporal durante iteraciones locales.
+## Trazabilidad previa
+
+El corte previo documentó PR #33/#34 y la versión v63. Ese relato conserva la secuencia histórica del cierre de noviembre; no describe el estado actual. La ficha privada registra la comparación por archivo, la fuente remota, el deployment y los estados separados de sincronización y publicación.

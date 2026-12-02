@@ -2,12 +2,13 @@
 
 Este archivo es el registro persistente de decisiones y mejoras pospuestas. No implica que estén implementadas. Debe revisarse antes de iniciar una nueva fase para evitar perder acuerdos si el historial del chat no está disponible.
 
-## Pendientes del cierre MCP · 30 de noviembre de 2026
+## Cierre de reconciliación y issue #38 · 2 de diciembre de 2026
 
-- El PR #33 ya se fusionó en GitHub. Sus correcciones de código **no se declaran publicadas en Sites**. La política Sites-first se está armonizando en la documentación pública; la comparación literal de los cinco documentos de la fuente interna y la actualización de su registro privado se harán exclusivamente con la herramienta oficial de Sites al solicitar la reconciliación. No sobrescribir ediciones posteriores ni copiar manifiesto privado.
-- Reconciliar, bajo orden explícita de sincronización Sites/GitHub, los cambios del PR de cierre con la fuente de Sites más reciente. Mantener su configuración privada, manifiesto de sincronización y modo `existing-site-code-only`; no publicar solo porque el PR se fusione.
-- Completar aceptación humana solo cuando aplique: validación visual del Site y uso móvil/voz según disponibilidad de la plataforma; pruebas de host/cuotas si Sites expone métricas. No marcar resultados sin evidencia.
-- Reservar cualquier prueba R3 productiva para una operación real que el propietario indique y apruebe mediante WebAuthn; no crear datos sintéticos en la D1 real.
+- GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`; PR #49 se fusionó y su CI posterior al merge pasó. El Site productivo permanece en v71; los ajustes de compatibilidad de #49 y el registro privado ya están guardados en la fuente remota.
+- La proyección completa/conservadora fue verificada en Resumen e Informes, el manifiesto v16 está listo y compatible, y las ocho clasificaciones de ingresos se conservaron. No se ejecutó 0016 ni se modificaron datos reales, el ledger, D1, configuración o autorización.
+- Issue #38 se cerró como completada después de añadir al issue la evidencia de CI, UI productiva y esquema compatible. No se probó en un dispositivo móvil durante este cierre.
+- La documentación compartida de este corte está en el PR #50, con CI aprobado y pendiente de revisión/merge. Mantener `.openai/sites-sync-state.json`, `.openai/hosting.json`, los datos reales y la configuración privada fuera de GitHub. El registro remoto de Sites conserva hashes y artefactos internos.
+- La validación visual de Resumen/Informes, calendario, tareas y navegación ya se realizó para este cierre. No afirmar pruebas productivas de escritura, R3, dispositivos/voz o cuotas del host que no se ejecutaron.
 - La limitación del respaldo lógico no integral permanece aceptada por el propietario y no bloquea por sí sola el cierre. No abrir otra investigación de exportación integral.
 
 ## Issues GitHub futuros no implementados
@@ -16,7 +17,7 @@ Este archivo es el registro persistente de decisiones y mejoras pospuestas. No i
 - [#30 — Sincronización Google Calendar y recordatorios](https://github.com/JorgeTonos28/Vida_en_orden/issues/30): requiere diseño posterior de OAuth, sincronización, recordatorios y deduplicación.
 - [#31 — Listas de supermercado](https://github.com/JorgeTonos28/Vida_en_orden/issues/31): alcance funcional pendiente de definición del propietario.
 
-Las issues #13 y #15 siguen abiertas. #15 tiene evidencia de QA nueva en un comentario de cierre, pero no se cerró; #13 corresponde a un ensayo de Site de desarrollo y migración anterior, no a una aprobación automática de la producción actual. PR #24 sigue abierto, no mergeable y basado en un SHA anterior; su contenido es documental y no se incluye ni se fusiona en este sprint.
+Las issues y PR ajenos a este cierre no se modificaron. Los estados históricos de #13, #15 y #24 requieren consulta directa antes de tomar otra acción; no son un bloqueo de esta reconciliación.
 
 ## Metas de ahorro
 

@@ -6,13 +6,19 @@ La fuente interna más reciente incluye el instalador portable `/admin/mcp-schem
 
 El manifiesto se genera desde las migraciones oficiales `0008`–`0016` y se mantiene reproducible con `npm run generate:mcp-schema-manifest`. Su verificación es `npm run verify:schema`. No edites a mano `lib/mcp/schema/manifest.generated.ts`.
 
+## Estado productivo verificado · 2 de diciembre de 2026
+
+El Site original informa manifiesto versión 16 instalado y compatible; `/admin/mcp-schema` devuelve `ready=true`, sin objetos faltantes ni conflictos. La inspección del manifiesto incluye `finance_obligations.income_reliable` y `mcp_stage_finance_obligations.income_reliable`, ambas columnas nullable con tipo compatible. Las ocho clasificaciones existentes (cuatro confiables y cuatro inciertas) se conservaron.
+
+No se ejecutó DDL ni `0016_income_reliability.sql` durante este cierre. Tampoco se consultó ni se modificó `d1_migrations`: el marcador/versionado del instalador es evidencia separada del historial nativo. La producción ya tenía el esquema requerido, por lo que no hacía falta instalar nada.
+
 ## Empaquetado de migraciones
 
 `.openai/site-build.json` controla si el build incluye la cadena Drizzle. El valor predeterminado `native` conserva la secuencia completa para una instalación nueva. Para actualizar código sobre una D1 existente ya instalada, usa `existing-site-code-only` y genera el TAR con `scripts/package-existing-site-update.mjs`, indicando la ruta absoluta del `package-site.mjs` instalado por Sites. El empaquetador genérico de Sites copia incondicionalmente `drizzle/` desde la raíz; el script prepara una raíz temporal sin esa carpeta y llama al empaquetador oficial, por lo que el TAR no contiene DDL ni del dominio ni del esquema MCP. Esto deja intacto el historial nativo y los objetos existentes. Las migraciones oficiales de GitHub permanecen sin cambios.
 
 Una migración de dominio futura exige su propio ensayo y revisión. No cambies el modo de un Site existente a `native` como solución automática.
 
-La migración aditiva `0016_income_reliability.sql` agrega `income_reliable` nullable a `finance_obligations` y `mcp_stage_finance_obligations`. `NULL` conserva las obligaciones de ingreso existentes como «por clasificar»; no se asigna confianza a filas anteriores. La instalación de esa columna cambia el esquema productivo y requiere una autorización explícita del propietario. Esta mejora queda guardada en la fuente interna sin ejecutar DDL en la D1 productiva.
+La migración aditiva `0016_income_reliability.sql` agrega `income_reliable` nullable a `finance_obligations` y `mcp_stage_finance_obligations`. `NULL` conserva las obligaciones de ingreso existentes como «por clasificar»; no se asigna confianza a filas anteriores. Cuando falten columnas en una instalación existente, su aplicación requiere autorización del propietario y el procedimiento de este documento. El estado de producción confirmado arriba ya satisface el manifiesto, así que no se ejecutó DDL en este cierre.
 
 ## Instalación nueva
 
