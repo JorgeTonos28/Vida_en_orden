@@ -8,7 +8,7 @@ export type InferenceDisclosure = { field: string; value: string; basis: string 
 export type PlanAction = { actionId: string; kind: string; input: Record<string, unknown>; explicitFields?: string[]; inferences?: InferenceDisclosure[] };
 export type RowChange = { table: BusinessTableName; id: string; before: Row | null; after: Row | null };
 export type ActionResult = { actionId: string; kind: string; entityId: string | null; effects?: RowChange[] };
-export type FinancialImpact={date:string;month:string;before:Record<string,number>;after:Record<string,number>;accounts:{id:string;name:string;beforeMinor:number|null;afterMinor:number|null}[];warnings:string[]};
+export type FinancialImpact={date:string;month:string;before:Record<string,number>;after:Record<string,number>;accounts:{id:string;name:string;beforeMinor:number|null;afterMinor:number|null}[];warnings:string[];attributionChanges?:{transactionId:string;month:string;amountMinor:number;from:{categoryId:string|null;conceptId:string|null};to:{categoryId:string|null;conceptId:string|null}}[]};
 export type InputReview = {
   explicitFields: { actionId: string; fields: string[] }[];
   receivedFields: { actionId: string; fields: string[] }[];

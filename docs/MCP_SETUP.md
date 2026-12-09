@@ -23,7 +23,7 @@ Configura los secretos mediante el panel o la herramienta oficial de Sites. No l
 
 ## Catálogo de lectura
 
-Las 31 herramientas y sus schemas cerrados son la fuente de verdad en `lib/mcp/server.ts`. El servicio de consultas está en `lib/mcp/read-service.ts`.
+La fuente privada actual contiene 32 herramientas base de lectura y sus schemas cerrados en `lib/mcp/server.ts`. El servicio de consultas está en `lib/mcp/read-service.ts`. El catálogo productivo cambia únicamente al publicar un release de Sites.
 
 Todas:
 
@@ -33,11 +33,13 @@ Todas:
 - filtran los datos privados por la identidad autenticada;
 - no aceptan SQL, endpoints, tablas ni un propietario provisto por el modelo.
 
+`get_financial_day_projection` consulta una fecha y el escenario completo o conservador. Reutiliza el motor de disponibilidad del calendario, protege el presupuesto del mes completo y ofrece detalles estructurados de ingresos, compromisos y flujo de caja. Sus argumentos son `date` (obligatorio), `scenario` y `detail_limit` (1–50). Cada desglose tiene conteo y marca de truncamiento. Los importes se devuelven en unidad monetaria menor. El servicio es owner-only y estrictamente de lectura. La herramienta está en la fuente privada y no está disponible en el catálogo productivo antes de su publicación.
+
 ## Validación después de publicar
 
 Desde una conversación nueva de ChatGPT con el plugin de tu Site:
 
-1. Ejecuta `get_capabilities` y confirma 31 herramientas, `readOnly=true` y escrituras deshabilitadas.
+1. Ejecuta `get_capabilities` y confirma que el catálogo corresponde al release publicado y que la herramienta diaria aparece tras el despliegue. Comprueba las anotaciones de lectura. El estado de escrituras y WebAuthn se valida como controles independientes.
 2. Ejecuta `get_my_profile` y confirma la identidad propia.
 3. Invoca una herramienta de cada módulo.
 4. Repite al menos una consulta con `limit=1` y el `nextCursor` recibido.

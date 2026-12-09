@@ -29,10 +29,10 @@ test("acepta únicamente la identidad verificada del propietario", () => {
   const identity = authenticateMcpRequest(request({
     "oai-authenticated-user-id": "owner-id",
     "oai-authenticated-user-email": "Owner@Example.com",
-    "oai-authenticated-user-full-name": "Jorge%20Tonos",
+    "oai-authenticated-user-full-name": "Synthetic%20Owner",
     "oai-authenticated-user-full-name-encoding": "percent-encoded-utf-8",
   }), { ownerUserId: "owner-id", ownerEmail: "owner@example.com" });
-  assert.deepEqual(identity, { userId: "owner-id", email: "owner@example.com", fullName: "Jorge Tonos" });
+  assert.deepEqual(identity, { userId: "owner-id", email: "owner@example.com", fullName: "Synthetic Owner" });
 });
 
 test("si se configuran id y correo, ambos deben coincidir", () => {

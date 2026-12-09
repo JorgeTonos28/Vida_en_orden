@@ -1,41 +1,43 @@
-# Vida en Orden — respaldo y recuperación para MCP
+# Vida en Orden — respaldo lógico y recuperación
 
-Este documento define el procedimiento operativo. No contiene ni sustituye un respaldo de datos. Los respaldos de instalaciones reales deben permanecer fuera del repositorio.
+Este runbook es la primera referencia para cualquier respaldo, upgrade o recuperación. Los respaldos reales contienen datos privados: deben permanecer cifrados y fuera del repositorio, los artefactos de publicación y los informes públicos.
 
-## Estado actual
+## Estado de las correcciones
 
-El propietario conserva dos respaldos lógicos, con prioridad para el más reciente (v3), y acepta expresamente el riesgo residual de que el alcance lógico no cubra todas las filas/estructuras internas de D1. Los archivos y sus conteos se mantienen privados. No se investigará una exportación integral nueva ni se bloqueará este cierre exclusivamente por la ausencia de un snapshot integral. Esta limitación no convierte el JSON en una imagen completa de D1 ni garantiza recuperar ledger, DDL, índices, triggers o registros excluidos.
+Las correcciones del respaldo lógico y la recuperación se publicaron en la versión v83 y forman parte de la fuente vigente de v84. Mejoran la cobertura de la exportación restringida al propietario, conservan relaciones y campos soportados durante una restauración y validan referencias antes de escribir. La sincronización GitHub contiene solo código y documentación; no incluye un archivo de respaldo, sus hashes ni filas reales. No se ejecuta DDL ni se restauran datos como parte de esta sincronización.
 
-El informe de issue #13 describe un ensayo de desarrollo histórico y no certifica una copia de la instalación productiva. Sus observaciones sobre herramientas administrativas corresponden a la fecha del informe. No vuelvas a investigar esas capacidades como gate de este sprint; sigue el procedimiento específico de Sites si el propietario autoriza en el futuro una restauración.
+## Alternativa lógica aceptada
 
-- La interfaz descarga un JSON compuesto por el estado leído en el navegador.
-- La restauración valida versión, identificadores y algunas referencias, elimina datos existentes y vuelve a insertarlos mediante `database.batch`.
-- El respaldo no se almacena automáticamente en el servidor; el manifiesto no declara R2.
-- El JSON de UI excluye identidad de instalación, propuestas, autorizaciones, evidencias, nonces y ledger MCP: no permite reconstruir por sí solo la instalación completa. No usar su restore sobre D1 alojada durante estos ensayos.
-- No se observó snapshot automático previo a restaurar, dry-run, rollback de negocio ni procedimiento probado contra una copia productiva.
-- `scripts/qa-v2.mjs` toma un JSON, ejecuta cambios y restaura el estado anterior, pero está diseñado para una vista local aislada y no debe apuntar al Site publicado.
+Cuando Sites no permita obtener una exportación nativa de D1, el propietario acepta el JSON lógico como alternativa operativa para una intervención aditiva y de bajo riesgo, si el archivo es reciente, íntegro, de alcance suficiente y se restaura con éxito en una base aislada compatible. La aceptación reconoce su riesgo residual: no es una imagen de D1, no asegura recuperación integral y no autoriza restauraciones destructivas, reemplazos de datos ni operaciones no relacionadas.
 
-## Procedimiento propuesto antes de cualquier fase con datos
+No exijas exclusivamente Cloudflare Time Travel si no está disponible y el cambio es aditivo. Aplica este procedimiento y documenta sus límites. La aceptación del JSON no omite verificaciones de integridad, recuperación sintética o autorización productiva.
 
-1. Congelar publicaciones y escrituras durante la ventana de respaldo.
-2. Exportar el JSON integral desde una sesión autenticada y registrar fecha, versión del Site, commit y versión de migraciones.
-3. Obtener además un respaldo nativo/exportación de D1 por el mecanismo operativo disponible para el proyecto. El JSON de UI no debe considerarse sustituto único de un backup de base.
-4. Calcular hash de cada archivo, cifrarlo y guardar dos copias separadas. No incluir credenciales, tokens ni secretos en el reporte.
-5. Registrar conteos por entidad y sumas de comprobación: cuentas, movimientos confirmados/anulados, presupuestos, obligaciones, ocurrencias, metas, aportes, tareas y auditoría.
-6. Restaurar primero en una base aislada/local, aplicando migraciones en orden. Ejecutar las pruebas financieras, de filtros, integridad referencial, privacidad y cálculos.
-7. Comparar saldos, presupuesto efectivo, gasto por categoría/tarea/proyecto, reservas, cargos y proyecciones antes/después.
-8. Ejecutar una restauración de ensayo completa y documentar duración, errores y evidencia. La prueba no cuenta como exitosa si solo valida que el proceso terminó.
+## Cobertura y límites
+
+- La ruta dedicada de respaldo responde con Cache-Control: private, no-store, versión, fecha de exportación y declaración de cobertura.
+- La exportación completa de auditoría se limita al propietario autenticado; la interfaz ordinaria conserva sus propios límites de lectura.
+- Las relaciones y los campos financieros admitidos se revalidan antes de restaurar. No se infiere una relación por parecido de texto.
+- Las entradas de auditoría son evidencia; no se reejecutan. La restauración conserva la bitácora existente y registra el evento de restauración mediante el flujo de dominio.
+- Las colecciones de Compras pueden ser limitadas y declararse potencialmente truncadas. El restaurador no restaura listas, sesiones, catálogo ni movimientos de Compras; si un archivo contiene esas filas, se detiene antes de reemplazar otras tablas.
+- La restauración puede tener lotes de hogar y finanzas separados; no existe atomicidad global entre ambos. Una copia lógica tampoco contiene el esquema físico, el ledger nativo, la configuración de identidad ni el estado completo de autenticación.
+
+## Verificaciones antes de una intervención
+
+1. Determina si el cambio es de código, aditivo, de esquema o destructivo, y selecciona una copia acorde al alcance.
+2. Genera un JSON nuevo en una sesión autenticada. Registra la versión, cobertura y SHA-256 únicamente en un registro privado; no incluyas valores financieros ni hashes de respaldos en reportes públicos.
+3. Comprueba parseo, versión, cobertura, límites y alcance por propietario. No combines filas de otras personas.
+4. Ensaya restauración, integridad y referencias en SQLite/D1 local aislada con datos sintéticos; nunca copies datos productivos a fixtures.
+5. Revisa el DDL y confirma que el upgrade no elimina ni reescribe filas existentes. Conserva el respaldo fuera del repo/TAR y protégelo de acuerdo con la política del propietario.
+6. Si faltan datos esperados o una colección llega a su límite, no describas la copia como completa para esa operación.
+
+No restaures en producción como parte de una prueba. Una restauración productiva exige autorización específica, alcance, ventana, control de escrituras y plan de reconciliación. Autorizar una migración aditiva no autoriza restaurar ni destruir datos.
 
 ## Recuperación ante incidente
 
-1. Suspender el endpoint de escritura y el commit MCP; conservar la base afectada sin sobrescribirla.
-2. Identificar la última copia íntegra y el intervalo de cambios perdido.
-3. Restaurar en una base aislada, verificar migraciones, invariantes y alcance por propietario.
-4. Si la plataforma lo permite, cambiar el binding a la base recuperada en una ventana controlada; si no, seguir el procedimiento de recuperación específico de D1 sin improvisar una sustitución.
-5. Publicar solo después de validar la versión del Site y los endpoints de lectura.
-6. Reconciliar operaciones posteriores al backup desde el audit log y fuentes externas; no reejecutar ciegamente acciones financieras.
-7. Mantener la base original y el reporte del incidente en modo solo lectura hasta cerrar la reconciliación.
+1. Suspende la ruta de escritura afectada sin borrar ni sobrescribir la base.
+2. Identifica una copia privada que pasó las verificaciones anteriores y delimita las operaciones posteriores.
+3. Restaura primero en una base aislada con esquema compatible y comprueba integridad, relaciones e invariantes con datos sintéticos.
+4. Antes de una restauración productiva, presenta las entidades reemplazadas, los límites de recuperación, la atomicidad y el plan de reconciliación; solicita autorización específica.
+5. Tras una restauración autorizada, compara indicadores y concilia con la auditoría existente y fuentes externas; no reproduzcas acciones financieras a ciegas.
 
-## Requisito para habilitar restauración MCP
-
-La restauración/importación queda fuera de `commit_approved_change_plan` inicial. Solo podrá habilitarse cuando exista: aprobación reforzada, resumen de reemplazos y entidades afectadas, backup automático verificable, dry-run, rollback, idempotencia, bloqueo de concurrencia y una prueba de recuperación documentada.
+Las pruebas de tests/logical-backup.test.ts y tests/recovery-rehearsal.test.mjs usan datos locales sintéticos. Ninguna accede a producción.

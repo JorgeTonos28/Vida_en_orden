@@ -102,14 +102,14 @@ test("las transferencias calculan porcentajes y LBTR suma un cargo fijo", () => 
     transferSameBankRateBps: 50,
     transferAchRateBps: 100,
     transferLbtrSurchargeMinor: 250,
-    transferBankFees: { Banreservas: { achRateBps: 125, lbtrSurchargeMinor: 300 } },
+    transferBankFees: { "Banco Destino": { achRateBps: 125, lbtrSurchargeMinor: 300 } },
   };
   // RD$1,000 = 100,000 centavos: 0.50% = RD$5.00.
   assert.equal(transferFeeFor("same_bank", "Banco A", "Banco A", 100_000, settings), 500);
   // El banco destino tiene una tarifa ACH específica de 1.25% = RD$12.50.
-  assert.equal(transferFeeFor("ach", "Banco A", "Banreservas", 100_000, settings), 1250);
+  assert.equal(transferFeeFor("ach", "Banco A", "Banco Destino", 100_000, settings), 1250);
   // LBTR usa ese mismo 1.25% y suma RD$3.00.
-  assert.equal(transferFeeFor("lbtr", "Banco A", "Banreservas", 100_000, settings), 1550);
+  assert.equal(transferFeeFor("lbtr", "Banco A", "Banco Destino", 100_000, settings), 1550);
 });
 
 test("una obligación de ingreso recurrente aparece automáticamente en el presupuesto del mes", () => {

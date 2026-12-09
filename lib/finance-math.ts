@@ -4,6 +4,7 @@ export type BalanceTransaction = {
   destinationAccountId: string | null;
   amountMinor: number;
   feeMinor?: number;
+  rechargeTaxMinor?: number;
   occurredOn: string;
   status: string;
 };
@@ -33,6 +34,28 @@ export function transferFeeFor(
   const achRateBps = profile?.[1].achRateBps ?? settings.transferAchRateBps ?? 0;
   if (mode === "lbtr") return percent(achRateBps) + Math.max(0, profile?.[1].lbtrSurchargeMinor ?? settings.transferLbtrSurchargeMinor ?? 0);
   return percent(achRateBps);
+}
+
+/** Parse user-entered DOP amounts without binary-float rounding. */
+export function decimalToMinor(value: string) {
+  const normalized = value.trim();
+  const match = /^(\d+)(?:\.(\d{0,2}))?$/.exec(normalized);
+  if (!match) return 0;
+  const whole = BigInt(match[1]);
+  const fraction = BigInt((match[2] || "").padEnd(2, "0") || "0");
+  const minor = whole * BigInt(100) + fraction;
+  return minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : Number.MAX_SAFE_INTEGER;
+}
+
+/** Parse a percentage with up to two decimal places into integer basis points. */
+export function percentToBasisPoints(value: string) {
+  return decimalToMinor(value);
+}
+
+/** Apply basis points to integer centavos using explicit half-up centavo rounding. */
+export function calculateRateMinor(amountMinor: number, rateBps: number) {
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 0 || !Number.isSafeInteger(rateBps) || rateBps < 0 || rateBps > 10_000) return 0;
+  return Number((BigInt(amountMinor) * BigInt(rateBps) + BigInt(5_000)) / BigInt(10_000));
 }
 
 export type IncomeBudgetObligation = { id: string; title: string; kind: string; categoryId: string | null; active?: boolean; stoppedFromMonth?: string | null; incomePaymentMode?: string; expensePaymentMode?: string };
@@ -145,7 +168,7 @@ export function calculateAccountBalance(
   for (const transaction of transactions) {
     if (transaction.status !== "confirmed" || transaction.occurredOn < openingBalanceDate || transaction.occurredOn > asOfDate) continue;
     if (transaction.type === "income" && transaction.accountId === accountId) balance += transaction.amountMinor;
-    if (transaction.type === "expense" && transaction.accountId === accountId) balance -= transaction.amountMinor + (transaction.feeMinor || 0);
+    if (transaction.type === "expense" && transaction.accountId === accountId) balance -= transaction.amountMinor + (transaction.rechargeTaxMinor || 0) + (transaction.feeMinor || 0);
     if (transaction.type === "adjustment" && transaction.accountId === accountId) balance += transaction.amountMinor;
     if (transaction.type === "transfer" && transaction.accountId === accountId) balance -= transaction.amountMinor + (transaction.feeMinor || 0);
     if (transaction.type === "transfer" && transaction.destinationAccountId === accountId) balance += transaction.amountMinor;
@@ -160,6 +183,8 @@ export function consumeReservation(reservedMinor: number, paidMinor: number) {
 
 export function calculateCommitments(input: {
   month: string;
+  /** Optional due-date cutoff for consumers that explicitly model a partial-period envelope. */
+  throughDate?: string;
   liquidMinor: number;
   safetyMinor: number;
   budgets: BudgetCommitment[];
@@ -178,6 +203,7 @@ export function calculateCommitments(input: {
     const obligation = obligationById.get(occurrence.obligationId);
     if (!obligation || !obligationActiveForMonth(obligation, input.month) || obligation.kind !== "expense" || !occurrence.dueDate.startsWith(input.month) || occurrence.status === "cancelled") continue;
     obligationsDueThisMonth.add(obligation.id);
+    if (input.throughDate && occurrence.dueDate > input.throughDate) continue;
     const paidThisMonth = input.obligationPayments
       .filter((payment) => payment.status === "confirmed" && payment.occurrenceId === occurrence.id && payment.occurredOn.startsWith(input.month))
       .reduce((sum, payment) => sum + payment.amountMinor, 0);

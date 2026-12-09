@@ -13,8 +13,20 @@ test("duplicate references select the new task and cannot retarget the original"
  }finally{f.close();}
 });
 
+test("MCP task scheduling validates unfinished dependency dates during proposal preparation",async()=>{
+ const f=domainFixture();try{
+  const predecessor=(await f.run([a("prerequisite","task.create",{title:"Synthetic prerequisite",scheduledDate:"2026-12-18"})])).receipt.results[0].entityId!;
+  const dependent=(await f.run([a("dependent","task.create",{title:"Synthetic dependent",dependencies:[predecessor]})])).receipt.results[0].entityId!;
+  await assert.rejects(()=>f.engine.prepare([a("too-early","task.update",{id:dependent,scheduledDate:"2026-12-10"})]),/posterior a la dependencia/i);
+  assert.equal(f.sqlite.prepare("SELECT scheduled_date FROM home_tasks WHERE id=?").get(dependent)?.scheduled_date,"");
+  await f.run([a("valid-date","task.update",{id:dependent,scheduledDate:"2026-12-20"})]);
+  assert.equal(f.sqlite.prepare("SELECT scheduled_date FROM home_tasks WHERE id=?").get(dependent)?.scheduled_date,"2026-12-20");
+ }finally{f.close();}
+});
+
 test("catálogo no financiero cerrado y sin restauraciones, SQL ni privilegios", () => {
-  assert.equal([...actionRegistry.values()].filter((entry)=>entry.phase===4).length,19);
+  assert.equal([...actionRegistry.values()].filter((entry)=>entry.phase===4).length,45);
+  assert.ok([...actionRegistry.keys()].some((kind)=>kind.startsWith("shopping.")));
   for (const definition of actionRegistry.values()) {
     assert.equal(definition.inputSchema?.additionalProperties,false);
     assert.equal(definition.schema.safeParse({ userId: "other", confirmed: true }).success,false);

@@ -12,7 +12,8 @@ import { z } from "zod";
 import { HOUSEHOLD_SCOPE } from "../../data-scopes.ts";
 import { dateInTimeZone } from "../../finance-math.ts";
 import type { EffectiveExecutionConfiguration } from "./execution-config.ts";
-import { domainDatabase, runWithDomainDatabase, type DomainDatabase } from "../../domain/context.ts";
+import { domainDatabase, runWithProposalDomainDatabase, type DomainDatabase } from "../../domain/context.ts";
+import { isShoppingSchemaReady } from "../../shopping-schema.ts";
 import { createMcpReadService } from "../read-service.ts";
 import type { McpIdentity } from "../auth.ts";
 import { canonicalize, digest, randomChallenge } from "./canonical.ts";
@@ -140,6 +141,9 @@ export class ProposalEngine {
       if (!definition) throw new PlanError("unsupported_action", "Operación no soportada por esta versión.", 400);
       return definition;
     });
+    if (definitions.some(definition => definition.targetTable.startsWith("shopping_")) && !(await isShoppingSchemaReady(this.database))) {
+      throw new PlanError("migration_required", "El esquema de Compras todavía no está instalado.", 503);
+    }
     const info = await this.database.prepare("SELECT installation_id,business_revision FROM mcp_installation WHERE id=1").first<{ installation_id: string; business_revision: number }>();
     if (!info) throw new PlanError("migration_required", "Falta la migración del motor MCP.", 503);
     if (requiredBaseRevision !== undefined && info.business_revision !== requiredBaseRevision) throw new PlanError("stale_reversal", "Hubo cambios posteriores; prepara una corrección específica.");
@@ -183,10 +187,13 @@ export class ProposalEngine {
         const oldIds = new Set(previous[target.name].map(row=>String(row[target.primaryKey])));
         touched.clear();
         let value: unknown;
-        try { value = await runWithDomainDatabase(stage, () => definition.execute(this.options.actor, validated.data), () => now); }
+        try { value = await runWithProposalDomainDatabase(stage, () => definition.execute(this.options.actor, validated.data), () => now); }
         catch (error) {
           if (error instanceof DomainReferenceError) throw new PlanError("reference_not_found", "Una referencia no existe o no está disponible en el alcance autorizado.", 404);
-          if (error instanceof DomainValidationError && error.code === "category_type_mismatch") throw new PlanError("category_type_mismatch", error.message, 422);
+          if (error instanceof DomainValidationError) {
+            const status = error.code === "transaction_already_classified" ? 409 : 422;
+            throw new PlanError(error.code, error.message, status);
+          }
           throw error; // Infrastructure and unknown failures must not be misclassified.
         }
         const tables = BUSINESS_TABLES.filter(table=>touched.has(table.name));
@@ -216,7 +223,7 @@ export class ProposalEngine {
       if(impact && ![...Object.values(impact.before),...Object.values(impact.after),...impact.accounts.flatMap(a=>[a.beforeMinor??0,a.afterMinor??0])].every(Number.isSafeInteger))throw new PlanError("numeric_limit","El impacto excede el rango entero seguro.",400);
       const inferenceReview = resolved.flatMap((action) => (action.inferences ?? []).map((inference) => ({ actionId:action.actionId, ...inference })));
       const confirmedReferences = resolved.flatMap((action) => Object.entries(action.input).flatMap(([field,value]) => {
-        const table:Record<string,string>={accountId:"finance_accounts",destinationAccountId:"finance_accounts",categoryId:"finance_categories",taskId:"home_tasks",parentId:"home_tasks",linkedTaskId:"home_tasks",projectId:"home_projects",linkedProjectId:"home_projects",areaId:"home_areas",goalId:"finance_goals",occurrenceId:"finance_obligation_occurrences"};
+        const table:Record<string,string>={accountId:"finance_accounts",destinationAccountId:"finance_accounts",categoryId:"finance_categories",conceptId:"finance_concepts",taskId:"home_tasks",parentId:"home_tasks",linkedTaskId:"home_tasks",projectId:"home_projects",linkedProjectId:"home_projects",areaId:"home_areas",goalId:"finance_goals",occurrenceId:"finance_obligation_occurrences"};
         const target=table[field];return target&&typeof value==="string"&&after[target]?.some((row)=>String(row.id)===value)?[{actionId:action.actionId,field,id:value}]:[];
       }));
       const risk = classifyProposalRisk({actions:resolved,changes:delta,financialImpact:impact??undefined,registryRisk:definitions.map((definition)=>definition.risk)});

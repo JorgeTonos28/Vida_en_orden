@@ -1,5 +1,11 @@
 # Actualización y reversión
 
+## Estado de referencia
+
+El Site original opera en v84; D1 v19 fue instalada antes de esta sincronización. La v83 se conserva como rollback. El merge de este PR solo actualiza GitHub: no publica Sites, ejecuta migraciones ni cambia datos. Los estados v17, v18, v76 y v82 que aparecen en apartados fechados son históricos.
+
+Para cambios de esquema o recuperación, lee primero `docs/MCP_BACKUP_RECOVERY.md`. El respaldo lógico JSON está aceptado como alternativa comprobada para cambios aditivos si no está disponible una exportación nativa; no es recuperación integral ni autorización para un restore destructivo.
+
 ## Regla por tipo de instalación
 
 | Instalación | Procedimiento |
@@ -31,9 +37,19 @@ La página y los endpoints distinguen gates globales, pin/build, grant actual, n
 
 ## Historia de migraciones
 
-Las migraciones publicadas no se renumeran ni editan retroactivamente. En instalaciones nuevas se ejecuta la cadena oficial completa. En un Site existente se conserva el historial nativo; el instalador `/admin/mcp-schema` usa el manifiesto MCP versionado y aplica únicamente objetos/columnas faltantes que haya validado. No consulta ni modifica `d1_migrations`. La migración canónica `0016_income_reliability.sql` agrega `income_reliable` nullable a obligaciones y staging. El diagnóstico productivo del 2 de diciembre de 2026 confirmó el manifiesto v16 listo y compatible, sin objetos faltantes ni conflictos. Por eso no se ejecutó DDL en el Site existente. Este estado de compatibilidad no demuestra que 0016 figure en el ledger nativo, que no se inspeccionó ni alteró.
+Las migraciones publicadas no se renumeran ni editan retroactivamente. En instalaciones nuevas se ejecuta la cadena oficial completa. En un Site existente se conserva el historial nativo; el instalador `/admin/mcp-schema` usa el manifiesto MCP versionado y aplica únicamente objetos/columnas faltantes que haya validado. No consulta ni modifica `d1_migrations`. La migración canónica `0016_income_reliability.sql` agrega `income_reliable` nullable a obligaciones y staging. El diagnóstico productivo del 2 de diciembre de 2026 confirmó el manifiesto v16 listo y compatible en ese momento; es un antecedente histórico, luego reemplazado por la instalación autorizada del manifiesto v17. El ledger nativo no se inspeccionó ni se alteró.
 
 La validación del instalador compara definiciones en `sqlite_master` y columnas de `PRAGMA table_info`, incluidos tipo, nulabilidad, valor predeterminado y clave primaria; solo acepta variantes históricas declaradas y se detiene ante conflictos. La colisión histórica entre el `0010` de Sites y el `0010_mcp_hardening.sql` de GitHub no se resuelve renumerando migraciones ni editando el ledger. `scripts/sites-upgrade-migration-plan.mjs` es una herramienta local de proyección/ensayo, no un migrador remoto ni requisito del instalador portable.
+
+La migración aditiva `0017_issue41_recharge_accounting.sql` añade las columnas `recharge_tax_rate_bps` (predeterminado 20 bps) a `finance_settings` y `mcp_stage_finance_settings`, y `recharge_tax_minor` (predeterminado 0) a `finance_transactions` y `mcp_stage_finance_transactions`. La migración se instaló antes de este trabajo con autorización específica del propietario y diagnóstico sin conflictos en `/admin/mcp-schema`; no se ejecutó desde el empaquetado del Worker. El ensayo v16→v17 usa una D1 sintética y comprueba que el movimiento histórico se conserva. El rollback es de código y deja estas columnas/datos aditivos intactos; no se eliminan columnas ni se manipula `d1_migrations`. Ver `ISSUE41_RECHARGES.md`.
+
+### Manifiesto v18 candidato — Issues #39 y #44
+
+> Registro histórico previo a la transición posterior a v18. Su mención a v76/D1 v17 fue correcta en esa etapa, pero quedó supersedida por el despliegue de Compras en v82/D1 v19 confirmado el 5 de diciembre de 2026.
+
+La fuente candidata agrega `drizzle/0018_issue39_44_concepts_and_task_forecasts.sql` y un manifiesto MCP v18 de 167 pasos/133 objetos. Añade el catálogo N:M por IDs, campos de detalle/revisión legada, planificación financiera en tareas y porciones que vinculan tarea con asignación concreta. Es aditivo: los conceptos existentes mantienen sus IDs y nombres; las referencias que no pueden demostrarse quedan pendientes de revisión. La migración y el rollback parcial se ensayan en D1 sintética.
+
+El Worker de código v76 ya está publicado; el D1 productivo sigue en v17 y `get_change_plan_health` responde `migration_required`. El release pin ya coincide con el SHA de v76, pero R1/R2 requiere una nueva firma WebAuthn personal y las escrituras de negocio permanecen cerradas. El propietario debe revisar y confirmar el plan exacto autenticado en `/admin/mcp-schema` antes de aplicar DDL. No se ha ejecutado DDL ni reclasificación en la D1 productiva. El empaquetado `existing-site-code-only` excluye `drizzle/` y `.sql`; solo el instalador autorizado puede aplicar el manifiesto fijo. El código permanece fail-closed para estas escrituras hasta que v18 esté listo. El rollback de código conserva el esquema aditivo y los datos; no elimina columnas/tablas ni modifica el ledger.
 
 El modo `existing-site-code-only` es obligatorio para publicar código sobre el Site existente sin cambios de esquema. El empaquetador genérico de Sites vuelve a copiar `drizzle/` desde la raíz y puede reproducir DDL ya instalado; por eso nunca uses ese paquete para una actualización de código de la instalación existente. Los archivos del instalador y las migraciones originales siguen disponibles para sitios nuevos.
 

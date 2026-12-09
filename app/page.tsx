@@ -4,27 +4,29 @@ import { FormEvent, ReactNode, useEffect, useState } from "react";
 import type { ActionFn, AppData, Area, Project, Task } from "@/lib/app-types";
 import { emptyData } from "@/lib/app-types";
 import { latestChildCompletionDate, taskDateIssuesForTask } from "@/lib/task-date-rules";
-import { calculateRemainingIncomeForMonth } from "@/lib/finance-math";
+import { calculateAfterIncomeAvailabilityMinor } from "@/lib/finance-projection";
 import { Icon, type IconName } from "@/components/icons";
 import { AuthorizationShortcut } from "@/components/authorization-shortcut";
+import { ShoppingModule } from "@/components/shopping-module";
 import {
   ActivityModule, CalendarModule, FinanceModule, Modal, ProjectsModule, SettingsModule,
   dateLabel, eventOccursOn, legacyMoney, localToday, money,
 } from "@/components/v2-modules";
 
-type View = "summary" | "tasks" | "calendar" | "finance" | "activity" | "settings";
+type View = "summary" | "tasks" | "calendar" | "shopping" | "finance" | "activity" | "settings";
 const priorities = ["P+++", "P++", "P+", "P", "NP++", "NP+", "NP"];
 const viewInfo: Record<View, [string, string]> = {
   summary: ["Resumen", "Vista estratégica de tu vida, tu tiempo y tu dinero"],
   tasks: ["Tareas", "Acciones, subtareas y prioridades"],
   calendar: ["Planificación", "Calendario, eventos y cronograma"],
+  shopping: ["Compras", "Listas, precios y compras en curso"],
   finance: ["Finanzas", "Cuentas, presupuesto, obligaciones y metas"],
   activity: ["Bitácora", "Historial de decisiones y cambios"],
   settings: ["Configuración", "Preferencias, privacidad y respaldo"],
 };
 const nav: Array<[View, IconName, string]> = [
   ["summary", "home", "Resumen"], ["tasks", "tasks", "Tareas"], ["calendar", "calendar", "Planificación"],
-  ["finance", "wallet", "Finanzas"], ["activity", "activity", "Bitácora"], ["settings", "settings", "Configuración"],
+  ["shopping", "shopping", "Compras"], ["finance", "wallet", "Finanzas"], ["activity", "activity", "Bitácora"], ["settings", "settings", "Configuración"],
 ];
 
 function sortTasks(items: Task[], mode: string) {
@@ -50,7 +52,6 @@ export default function Home() {
   const [editor, setEditor] = useState<{ task?: Task; parentId?: string; scheduledDate?: string; returnTo?: string } | null>(null);
   const [completionPrompt, setCompletionPrompt] = useState<{ task: Task; parent: Task; returnTo?: string } | null>(null);
   const [completion, setCompletion] = useState<{ task: Task; returnTo?: string; keepParentPending?: boolean; createSubtaskFor?: string } | null>(null);
-
   useEffect(() => {
     let active = true;
     fetch("/api/state", { cache: "no-store" }).then(async (response) => {
@@ -63,9 +64,10 @@ export default function Home() {
   const act: ActionFn = async (action, payload = {}, options = {}) => {
     setError("");
     const response = await fetch("/api/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...payload }) });
-    const result = await response.json() as AppData & { error?: string };
+    const result = await response.json() as AppData & { error?: string; actionResult?: { id?: string; warning?: string } };
     if (!response.ok) { const text = result.error || "No se pudo guardar"; if (options.errorDisplay !== "inline") setError(text); throw new Error(text); }
-    setData(result); setMessage("Cambios guardados"); window.setTimeout(() => setMessage(""), 1800);
+    setData(result); setMessage(result.actionResult?.warning || "Cambios guardados"); window.setTimeout(() => setMessage(""), result.actionResult?.warning ? 5000 : 1800);
+    return result.actionResult ?? null;
   };
   const tasks = data.tasks.filter((t) => !t.archived);
   const task = (id: string | null) => tasks.find((x) => x.id === id);
@@ -73,7 +75,7 @@ export default function Home() {
   const counts = { total: tasks.length, done: tasks.filter((x) => x.done).length, open: tasks.filter((x) => !x.done).length, late: tasks.filter((x) => !x.done && x.dueDate && x.dueDate < today).length };
   const planned = tasks.reduce((s, x) => s + (x.estimate || 0), 0);
   const confirmedSpendMinor = Object.values(data.finance.taskSpend).reduce((s, x) => s + x, 0);
-  const availableAfterIncome = data.finance.summary.uncommittedMinor + calculateRemainingIncomeForMonth(data.finance.incomeBudgets, today.slice(0, 7));
+  const availableAfterIncome = calculateAfterIncomeAvailabilityMinor(data.finance.summary.uncommittedMinor, data.finance.obligations, data.finance.occurrences, today.slice(0, 7));
 
   const taskAncestors = (value: Task) => {
     const ancestors: string[] = [];
@@ -114,13 +116,14 @@ export default function Home() {
         {view === "summary" && <Summary data={data} tasks={tasks} counts={counts} planned={planned} spentMinor={confirmedSpendMinor} openTask={openTask} go={changeView} />}
         {view === "tasks" && (tasksSubview === "tasks" ? <TasksView data={data} tasks={tasks} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} showDone={showDone} setShowDone={setShowDone} expanded={expanded} setExpanded={setExpanded} openTask={openTask} beginCompletion={beginCompletion} setEditor={setEditor} act={act} onOpenProjects={() => { setTasksSubview("projects"); window.scrollTo({ top: 0, behavior: "smooth" }); }} /> : <><div className="subviewBackRow"><button className="subviewBack" onClick={() => setTasksSubview("tasks")}><Icon name="tasks" size={15} />Volver a Tareas</button></div><ProjectsModule data={data} act={act} openTask={openTask} /></>)}
         {view === "calendar" && <CalendarModule data={data} act={act} openTask={openTask} newTask={(date) => setEditor({ scheduledDate: date })} />}
+        {view === "shopping" && <ShoppingModule data={data} act={act} />}
         {view === "finance" && <FinanceModule data={data} act={act} openTask={openTask} />}
         {view === "activity" && <ActivityModule data={data} />}
         {view === "settings" && <SettingsModule data={data} act={act} />}
       </div>
     </main>
     {message && <div className="toast">✓ {message}</div>}
-    {detailId && task(detailId) && <TaskDetail value={task(detailId)!} data={data} trail={trail} goBack={goBack} openChild={openChild} close={() => { setDetailId(null); setTrail([]); }} edit={() => { setEditor({ task: task(detailId)!, returnTo: detailId }); setDetailId(null); }} addChild={() => { setEditor({ parentId: detailId, returnTo: detailId }); setDetailId(null); }} complete={() => beginCompletion(task(detailId)!, detailId)} duplicate={() => act("duplicateTask", { id: detailId })} remove={async () => { const current = task(detailId)!; if (!window.confirm(`¿Eliminar “${current.title}” y todas sus subtareas? Esta acción no elimina transacciones financieras; sus vínculos quedarán en la auditoría.`)) return; await act("deleteTask", { id: current.id }); setDetailId(null); }} addNote={(text) => act("addNote", { taskId: detailId, text })} deleteNote={(id) => act("deleteNote", { id })} goFinance={() => { setDetailId(null); changeView("finance"); }} />}
+    {detailId && task(detailId) && <TaskDetail value={task(detailId)!} data={data} act={act} trail={trail} goBack={goBack} openChild={openChild} close={() => { setDetailId(null); setTrail([]); }} edit={() => { setEditor({ task: task(detailId)!, returnTo: detailId }); setDetailId(null); }} addChild={() => { setEditor({ parentId: detailId, returnTo: detailId }); setDetailId(null); }} complete={() => beginCompletion(task(detailId)!, detailId)} duplicate={async () => { await act("duplicateTask", { id: detailId }); }} remove={async () => { const current = task(detailId)!; if (!window.confirm(`¿Eliminar “${current.title}” y todas sus subtareas? Las tareas con movimientos o presupuestos vinculados deben archivarse para conservar esas relaciones.`)) return; await act("deleteTask", { id: current.id }); setDetailId(null); }} addNote={async (text) => { await act("addNote", { taskId: detailId, text }); }} deleteNote={async (id) => { await act("deleteNote", { id }); }} goFinance={() => { setDetailId(null); changeView("finance"); }} />}
     {editor && <TaskEditor value={editor} data={data} close={() => { const back = editor.returnTo; setEditor(null); if (back) setDetailId(back); }} save={async (payload) => { const back = editor.returnTo; if (editor.task) await act("updateTask", { id: editor.task.id, ...payload }); else await act("createTask", payload); setEditor(null); if (back) setDetailId(back); }} />}
     {completionPrompt && <Modal title="Última subtarea pendiente" onClose={() => { const back = completionPrompt.returnTo; setCompletionPrompt(null); if (back) setDetailId(back); }}><div className="form"><div className="infoBox"><b>{completionPrompt.parent.title}</b><span>Esta es la última subtarea pendiente. ¿Cómo quieres continuar con la tarea madre?</span></div><div className="lastSubtaskChoices"><button className="primary" onClick={() => { setCompletion({ task: completionPrompt.task, returnTo: completionPrompt.returnTo }); setCompletionPrompt(null); }}>Marcar la tarea madre como hecha</button><button onClick={() => { setCompletion({ task: completionPrompt.task, returnTo: completionPrompt.returnTo, keepParentPending: true, createSubtaskFor: completionPrompt.parent.id }); setCompletionPrompt(null); }}>Crear otra subtarea</button><button onClick={() => { setCompletion({ task: completionPrompt.task, returnTo: completionPrompt.returnTo, keepParentPending: true }); setCompletionPrompt(null); }}>Dejar la tarea madre pendiente</button></div></div></Modal>}
     {completion && <CompleteTask value={completion.task} data={data} close={() => { const back = completion.returnTo; setCompletion(null); if (back) setDetailId(back); }} save={async (date) => { const current = completion; await act("setDone", { id: current.task.id, done: true, completedAt: date, keepParentPending: current.keepParentPending ?? false }); setCompletion(null); if (current.createSubtaskFor) { const parent = task(current.createSubtaskFor); if (parent) { openTask(parent); setEditor({ parentId: parent.id, returnTo: parent.id }); } } else if (current.returnTo) setDetailId(current.returnTo); }} />}
@@ -200,25 +203,64 @@ function TaskLine({ value, depth, kids, dateIssues, open, area, project, toggle,
   </div>;
 }
 
-function TaskDetail({ value, data, trail, goBack, openChild, close, edit, addChild, complete, duplicate, remove, addNote, deleteNote, goFinance }: { value: Task; data: AppData; trail: string[]; goBack: () => void; openChild: (task: Task) => void; close: () => void; edit: () => void; addChild: () => void; complete: () => void; duplicate: () => void; remove: () => void; addNote: (text: string) => Promise<void>; deleteNote: (id: string) => void; goFinance: () => void }) {
+function TaskDetail({ value, data, act, trail, goBack, openChild, close, edit, addChild, complete, duplicate, remove, addNote, deleteNote, goFinance }: { value: Task; data: AppData; act: ActionFn; trail: string[]; goBack: () => void; openChild: (task: Task) => void; close: () => void; edit: () => void; addChild: () => void; complete: () => void; duplicate: () => void; remove: () => void; addNote: (text: string) => Promise<void>; deleteNote: (id: string) => void; goFinance: () => void }) {
   const kids = sortTasks(data.tasks.filter((x) => x.parentId === value.id && !x.archived), data.sort);
   const notes = data.notes.filter((x) => x.taskId === value.id);
   const legacy = data.movements.filter((x) => x.taskId === value.id).reduce((s, x) => s + x.amount, value.actual || 0);
   const actualMinor = data.finance.taskSpend[value.id] || 0;
+  const pendingEstimateMinor = value.estimatedExpenseMinor === null ? null : Math.max(0, value.estimatedExpenseMinor - actualMinor);
+  const expenseCategory = data.finance.categories.find((item) => item.id === value.expenseCategoryId);
+  const expenseConcept = data.finance.concepts.find((item) => item.id === value.expenseConceptId);
+  const financialLinks = data.finance.taskBudgetAllocations.filter((item) => item.taskId === value.id);
+  const [adjustBudgetOpen, setAdjustBudgetOpen] = useState(false);
   const area = data.areas.find((x) => x.id === value.areaId), project = data.projects.find((x) => x.id === value.projectId);
   const [note, setNote] = useState("");
-  return <Modal title={value.title} onClose={close} wide><div className="taskDetail">
+  return <><Modal title={value.title} onClose={close} wide><div className="taskDetail">
     {trail.length > 0 && <button className="back" onClick={goBack}>← Tarea madre: {data.tasks.find((item) => item.id === trail[trail.length - 1])?.title || "volver"}</button>}
     <div className="detailMeta"><Pill tone={value.done ? "success" : "blue"}>{value.done ? "Hecha" : value.priority}</Pill><span>{value.effort === "baja" ? "Fácil" : value.effort === "media" ? "Media" : "Compleja"}</span>{area && <span>Área: {area.name}</span>}{project && <span>Proyecto: {project.name}</span>}<span>Actualizada: {dateLabel(value.updatedAt)}</span></div>
     {value.description && <p className="detailDescription">{value.description}</p>}
     <div className="detailActions"><button onClick={edit}>Editar</button><button onClick={addChild}>Añadir subtarea</button><button className={value.done ? "" : "completeAction"} onClick={complete}>{value.done ? "Reabrir" : "✓ Marcar como hecha"}</button><button onClick={duplicate}>Duplicar</button><button className="danger" onClick={remove}>Eliminar</button></div>
     <div className="scheduleSummary"><span><b>Inicio</b>{dateLabel(value.startDate)}</span><span><b>Fecha para hacerla</b>{dateLabel(value.scheduledDate)}{value.scheduledStartTime && <small>{value.scheduledStartTime}{value.scheduledEndTime ? `–${value.scheduledEndTime}` : ""}</small>}</span><span><b>Fecha límite</b>{dateLabel(value.dueDate)}</span></div>
-    <div className="taskFinance"><div><span>Estimado</span><b>{legacyMoney(value.estimate)}</b></div><div><span>Gasto real confirmado</span><b>{money(actualMinor)}</b></div><div><span>Histórico anterior</span><b>{legacyMoney(legacy || null)}</b></div><button onClick={goFinance}>Registrar gasto →</button></div>
+    <div className="taskFinance"><div><span>Estimado operativo</span><b>{legacyMoney(value.estimate)}</b></div><div><span>Estimado total de gasto</span><b>{value.estimatedExpenseMinor === null ? "—" : money(value.estimatedExpenseMinor)}</b></div><div><span>Gasto ejecutado</span><b>{money(actualMinor)}</b></div><div><span>Saldo estimado</span><b>{pendingEstimateMinor === null ? "—" : money(pendingEstimateMinor)}</b></div><div><span>Histórico anterior</span><b>{legacyMoney(legacy || null)}</b></div><button onClick={goFinance}>Registrar gasto →</button></div>
+    {(value.estimatedExpenseMinor !== null || value.expenseAdjustmentPending) && <section className="taskFinancialPlan"><div className="panelHead"><div><h3>Planificación financiera</h3><p className="soft">El estimado y la ejecución se relacionan solo con esta tarea; las subtareas mantienen sus propios importes.</p></div></div><div className="detailMeta"><span>Partida: {expenseCategory?.name || "Por definir"}</span><span>Concepto: {expenseConcept?.concept || "Por definir"}</span><span>Mes programado: {value.scheduledDate ? value.scheduledDate.slice(0,7) : "Sin mes"}</span></div>{financialLinks.length > 0 && <div className="taskMonthlyAllocations">{financialLinks.map((link) => { const budget=data.finance.budgetAllocations.find((item)=>item.id===link.budgetId); const firstInMonth=financialLinks.find((candidate)=>candidate.month===link.month)?.id===link.id; const spend=data.finance.taskSpendByMonth[`${value.id}|${link.month}`]||0; return <div key={link.id}><span><b>{link.month}</b><small>{budget?.concept || "Asignación"} · {expenseCategory?.name || "Partida"}</small></span><strong>{money(link.amountMinor)} asignado<small>{firstInMonth ? `${money(spend)} ejecutado en el mes` : "Ejecución indicada en la primera asignación del mes"}</small></strong></div>; })}</div>}{value.expenseAdjustmentPending && <div className="warningBox"><b>Las asignaciones necesitan revisión</b><span>{value.done || value.archived ? "La tarea está completada o archivada. Revisa cualquier porción presupuestaria que exceda el gasto real; las asignaciones y movimientos permanecen intactos hasta que confirmes el ajuste." : "El mes, concepto, partida o estimado cambió. Las asignaciones anteriores siguen intactas hasta que confirmes el ajuste."}</span><button type="button" onClick={() => setAdjustBudgetOpen(true)}>Revisar asignaciones y remanentes</button></div>}</section>}
     {legacy > 0 && <p className="legacyNotice">El importe histórico se conserva para consulta, pero no se suma al gasto financiero nuevo para evitar duplicidades.</p>}
     {value.risk && <div className="risk"><b>Riesgo o bloqueo</b><span>{value.risk}</span></div>}
     <section className="modalChildren"><h3>Subtareas ({kids.length})</h3>{kids.length ? kids.map((x) => <button className="modalChild" key={x.id} onClick={() => openChild(x)}><span>{x.done ? "✓" : "○"}</span><b>{x.title}</b><small>{x.priority} · {x.effort === "baja" ? "Fácil" : x.effort === "media" ? "Media" : "Compleja"}{data.finance.taskSpend[x.id] ? ` · ${money(data.finance.taskSpend[x.id])}` : ""}</small><i>›</i></button>) : <p className="soft">No tiene subtareas.</p>}</section>
     <section className="log"><h3>Bitácora</h3>{notes.length ? notes.map((x) => <div className="note" key={x.id}><i /><div><b>{dateLabel(x.createdAt)} · {x.author || "Usuario"}</b><p>{x.text}</p></div><button className="iconDanger" onClick={() => deleteNote(x.id)}>×</button></div>) : <p className="soft">Todavía no hay novedades registradas.</p>}<form className="noteForm" onSubmit={async (e) => { e.preventDefault(); if (!note.trim()) return; await addNote(note); setNote(""); }}><textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Registrar una novedad, decisión o bloqueo…" /><button className="primary">Añadir nota</button></form></section>
-  </div></Modal>;
+  </div></Modal>{adjustBudgetOpen && <TaskBudgetAdjustmentModal task={value} data={data} act={act} close={() => setAdjustBudgetOpen(false)} />}</>;
+}
+
+function TaskBudgetAdjustmentModal({ task, data, act, close }: { task: Task; data: AppData; act: ActionFn; close: () => void }) {
+  const links = data.finance.taskBudgetAllocations.filter((item) => item.taskId === task.id);
+  const scheduledMonth = task.scheduledDate ? task.scheduledDate.slice(0, 7) : null;
+  const isStale = (link: typeof links[number]) => link.month !== scheduledMonth || link.categoryId !== task.expenseCategoryId || link.conceptId !== task.expenseConceptId;
+  const staleCounts = new Map<string, number>();
+  for (const link of links) if (isStale(link)) staleCounts.set(link.month, (staleCounts.get(link.month) || 0) + 1);
+  const linksPerMonth = new Map<string, number>();
+  for (const link of links) linksPerMonth.set(link.month, (linksPerMonth.get(link.month) || 0) + 1);
+  const spendForMonth = (month: string) => data.finance.taskSpendByMonth[`${task.id}|${month}`] || 0;
+  const [amounts, setAmounts] = useState<Record<string, string>>(() => Object.fromEntries(links.map((link) => {
+    const uniqueMonthLink = linksPerMonth.get(link.month) === 1;
+    const staleSingleLink = isStale(link) && staleCounts.get(link.month) === 1 && uniqueMonthLink;
+    const closedTaskSingleLink = (task.done || task.archived) && uniqueMonthLink;
+    const suggested = staleSingleLink || closedTaskSingleLink ? spendForMonth(link.month) : link.amountMinor;
+    return [link.id, String(suggested / 100)];
+  })));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const proposed = (linkId: string) => Math.round((Number(amounts[linkId]) || 0) * 100);
+  const totalProposed = links.reduce((sum, link) => sum + proposed(link.id), 0);
+  const totalSpent = data.finance.taskSpend[task.id] || 0;
+  const monthlyProposed = new Map<string, number>();
+  for (const link of links) monthlyProposed.set(link.month, (monthlyProposed.get(link.month) || 0) + proposed(link.id));
+  const monthValid = [...monthlyProposed].every(([month, amount]) => amount >= spendForMonth(month));
+  const totalValid = task.estimatedExpenseMinor !== null && totalProposed >= totalSpent && totalProposed <= task.estimatedExpenseMinor;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); setSaving(true); setError("");
+    try { await act("finance.task_budget.adjust", { taskId: task.id, adjustments: links.map((link) => ({ allocationId: link.id, amountMinor: proposed(link.id) })) }); close(); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudieron ajustar las asignaciones"); setSaving(false); }
+  };
+  return <Modal title="Revisar presupuesto de la tarea" onClose={close} wide><form className="form" onSubmit={submit}><div className="infoBox"><b>{task.title} · {scheduledMonth || "sin mes programado"}</b><span>Estimado total {task.estimatedExpenseMinor === null ? "—" : money(task.estimatedExpenseMinor)} · ejecutado confirmado {money(totalSpent)}</span><small>El ajuste cambia solo la porción de esta tarea. Las porciones de otras tareas en una asignación compartida permanecen iguales. Puedes fijar una asignación de un mes a lo efectivamente gastado allí; los movimientos no cambian.</small></div>{links.map((link) => { const budget = data.finance.budgetAllocations.find((item) => item.id === link.budgetId); const currentTotal = budget?.assignedMinor || 0; const otherTaskPortions = data.finance.taskBudgetAllocations.filter((item) => item.budgetId === link.budgetId && item.taskId !== task.id).reduce((sum, item) => sum + item.amountMinor, 0); const newTotal = currentTotal - link.amountMinor + proposed(link.id); const stale = isStale(link); return <div className="taskAllocationReview" key={link.id}><div><b>{link.month} · {budget?.concept || "Asignación"}</b><small>{money(link.amountMinor)} asignado a esta tarea · {money(spendForMonth(link.month))} ejecutado en ese mes{stale ? " · asignación anterior a la planificación actual" : ""}</small></div><label>Porción nueva RD$<input type="number" min="0" step="0.01" value={amounts[link.id]} onChange={(event) => setAmounts((current) => ({ ...current, [link.id]: event.target.value }))} /></label><div className="infoBox"><b>Presupuesto total: {money(currentTotal)} → {money(newTotal)}</b><span>Otras tareas conservadas: {money(otherTaskPortions)}</span></div></div>; })}<div className="infoBox"><b>Resumen propuesto</b><span>Asignaciones de esta tarea: {money(totalProposed)} · gasto confirmado: {money(totalSpent)} · estimado total: {task.estimatedExpenseMinor === null ? "—" : money(task.estimatedExpenseMinor)}.</span><small>{monthValid ? "Ningún mes quedará por debajo de los gastos vinculados." : "Aumenta la porción de cada mes para cubrir al menos el gasto confirmado de ese mes."} {totalValid ? "El total queda dentro del estimado y cubre el gasto ejecutado." : "El total debe cubrir el gasto ejecutado y no superar el estimado."}</small></div>{error && <div className="transferFormError" role="alert">{error}</div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={saving || !monthValid || !totalValid}>{saving ? "Aplicando…" : "Confirmar estos ajustes"}</button></div></form></Modal>;
 }
 
 function TaskEditor({ value, data, close, save }: { value: { task?: Task; parentId?: string; scheduledDate?: string; returnTo?: string }; data: AppData; close: () => void; save: (payload: Record<string, unknown>) => Promise<void> }) {
@@ -228,7 +270,7 @@ function TaskEditor({ value, data, close, save }: { value: { task?: Task; parent
   const directChildren = t ? data.tasks.filter((item) => item.parentId === t.id && !item.archived) : [];
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
-  const [f, setF] = useState({ title: t?.title || "", priority: t?.priority || "P", effort: t?.effort || "baja", description: t?.description || "", owner: t?.owner || "", areaId: t?.areaId || parentTask?.areaId || "", projectId: t?.projectId || parentTask?.projectId || "", startDate: t?.startDate || "", scheduledDate: t?.scheduledDate || value.scheduledDate || "", scheduledStartTime: t?.scheduledStartTime || "", scheduledEndTime: t?.scheduledEndTime || "", dueDate: t?.dueDate || "", estimate: t?.estimate?.toString() || "", risk: t?.risk || "", tags: t?.tags.join(", ") || "" });
+  const [f, setF] = useState({ title: t?.title || "", priority: t?.priority || "P", effort: t?.effort || "baja", description: t?.description || "", owner: t?.owner || "", areaId: t?.areaId || parentTask?.areaId || "", projectId: t?.projectId || parentTask?.projectId || "", startDate: t?.startDate || "", scheduledDate: t?.scheduledDate || value.scheduledDate || "", scheduledStartTime: t?.scheduledStartTime || "", scheduledEndTime: t?.scheduledEndTime || "", dueDate: t?.dueDate || "", estimate: t?.estimate?.toString() || "", estimatedExpense: t?.estimatedExpenseMinor == null ? "" : String(t.estimatedExpenseMinor / 100), expenseCategoryId: t?.expenseCategoryId || "", expenseConceptId: t?.expenseConceptId || "", risk: t?.risk || "", tags: t?.tags.join(", ") || "" });
   const change = (field: keyof typeof f, next: string) => { setFormError(""); setF((current) => ({ ...current, [field]: next })); };
   const latest = (...dates: string[]) => dates.filter(Boolean).sort().at(-1) || undefined;
   const earliest = (...dates: string[]) => dates.filter(Boolean).sort()[0] || undefined;
@@ -239,7 +281,10 @@ function TaskEditor({ value, data, close, save }: { value: { task?: Task; parent
   const scheduledMax = earliest(f.dueDate, parentTask?.scheduledDate || "", parentTask?.dueDate || "");
   const dueMin = latest(f.startDate, f.scheduledDate, parentTask?.startDate || "", ...descendantsDates);
   const dueMax = parentTask?.dueDate || undefined;
-  const submit = async (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const fields=Object.fromEntries(new FormData(e.currentTarget).entries()); setSaving(true); setFormError(""); try { await save({ ...fields, parentId, tags: String(fields.tags || "").split(",").map((x) => x.trim()).filter(Boolean) }); } catch (error) { setFormError(error instanceof Error ? error.message : "No se pudo guardar la tarea"); } finally { setSaving(false); } };
+  const expenseCategories = data.finance.categories.filter((item) => item.kind === "expense");
+  const relatedExpenseConcepts = data.finance.concepts.filter((concept) => concept.active && data.finance.conceptCategories.some((relation) => relation.active && relation.categoryId === f.expenseCategoryId && relation.conceptId === concept.id));
+  const financialReady = data.finance.settings.schemaV18Ready === true;
+  const submit = async (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const fields=Object.fromEntries(new FormData(e.currentTarget).entries()); setSaving(true); setFormError(""); try { await save({ ...fields, parentId, tags: String(fields.tags || "").split(",").map((x) => x.trim()).filter(Boolean), ...(financialReady ? { estimatedExpenseMinor: f.estimatedExpense === "" ? null : Math.round(Number(f.estimatedExpense) * 100), expenseCategoryId: f.expenseCategoryId || null, expenseConceptId: f.expenseConceptId || null } : {}) }); } catch (error) { setFormError(error instanceof Error ? error.message : "No se pudo guardar la tarea"); } finally { setSaving(false); } };
   return <Modal title={t ? "Editar tarea" : value.parentId ? "Nueva subtarea" : "Nueva tarea"} onClose={close} wide><form className="form" onSubmit={submit}>
     <label>Nombre de la tarea*<input name="title" required autoFocus value={f.title} onChange={(e) => change("title", e.target.value)} /></label>
     <div className="formgrid"><label>Prioridad<select name="priority" value={f.priority} onChange={(e) => change("priority", e.target.value)}>{priorities.map((x) => <option key={x}>{x}</option>)}</select></label><label>Complejidad<select name="effort" value={f.effort} onChange={(e) => change("effort", e.target.value)}><option value="baja">Fácil</option><option value="media">Media</option><option value="alta">Compleja</option></select></label></div>
@@ -247,8 +292,8 @@ function TaskEditor({ value, data, close, save }: { value: { task?: Task; parent
     <label>Descripción<textarea name="description" value={f.description} onChange={(e) => change("description", e.target.value)} /></label>
     <div className="formgrid"><label>Inicio planificado<input name="startDate" type="date" min={startMin} max={startMax} value={f.startDate} onChange={(e) => change("startDate", e.target.value)} /></label><label>Fecha para hacerla<input name="scheduledDate" type="date" min={scheduledMin} max={scheduledMax} value={f.scheduledDate} onChange={(e) => change("scheduledDate", e.target.value)} /></label><label>Hora de inicio<input name="scheduledStartTime" type="time" value={f.scheduledStartTime} onChange={(e) => change("scheduledStartTime", e.target.value)} /></label><label>Hora final<input name="scheduledEndTime" type="time" min={f.scheduledStartTime || undefined} value={f.scheduledEndTime} onChange={(e) => change("scheduledEndTime", e.target.value)} /></label><label>Fecha límite<input name="dueDate" type="date" min={dueMin} max={dueMax} value={f.dueDate} onChange={(e) => change("dueDate", e.target.value)} /></label><label>Responsable<input name="owner" value={f.owner} onChange={(e) => change("owner", e.target.value)} /></label></div>
     <p className="taskDateGuidance">Las fechas de las subtareas deben quedar dentro del período de su tarea madre. Al ajustar una tarea madre, sus fechas también deben abarcar las fechas planificadas de sus subtareas.</p>
-    <div className="formgrid"><label>Estimado RD$<input name="estimate" type="number" min="0" step="0.01" value={f.estimate} onChange={(e) => change("estimate", e.target.value)} /></label><label>Etiquetas<input name="tags" value={f.tags} onChange={(e) => change("tags", e.target.value)} placeholder="hogar, compra, urgente" /></label></div>
-    <div className="infoBox"><b>El gasto real ya no se edita aquí</b><span>Registra una transacción en Finanzas y vincúlala a esta tarea. Así el importe se refleja en todos los módulos una sola vez.</span></div>
+    <div className="formgrid"><label>Estimado operativo RD$<input name="estimate" type="number" min="0" step="0.01" value={f.estimate} onChange={(e) => change("estimate", e.target.value)} /></label><label>Etiquetas<input name="tags" value={f.tags} onChange={(e) => change("tags", e.target.value)} placeholder="hogar, compra, urgente" /></label></div>
+    <section className="taskExpensePlanning"><div><h3>Planificación financiera</h3><p className="soft">El estimado total se compara con los gastos confirmados vinculados a esta tarea.</p></div>{financialReady ? <><label>Estimado total de gasto RD$<input type="number" min="0" step="0.01" value={f.estimatedExpense} onChange={(e) => change("estimatedExpense", e.target.value)} placeholder="Sin estimado" /></label><div className="formgrid"><label>Partida<select value={f.expenseCategoryId} onChange={(e) => { const next=e.target.value; setF((current)=>({ ...current, expenseCategoryId:next, expenseConceptId:data.finance.conceptCategories.some((relation)=>relation.active&&relation.categoryId===next&&relation.conceptId===current.expenseConceptId)?current.expenseConceptId:"" })); }}><option value="">Por definir</option>{expenseCategories.map((item)=><option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Concepto<select value={f.expenseConceptId} onChange={(e) => change("expenseConceptId",e.target.value)}><option value="">Por definir</option>{relatedExpenseConcepts.map((item)=><option value={item.id} key={item.id}>{item.concept}</option>)}</select></label></div>{f.expenseCategoryId && !relatedExpenseConcepts.length && <p className="soft">Relaciona un concepto activo con esta partida desde Finanzas → Presupuesto → Gestionar conceptos.</p>}<div className="infoBox"><b>No se incorpora automáticamente al presupuesto</b><span>La previsión aparecerá en el mes de la tarea. Desde Finanzas → Presupuesto puedes incorporar manualmente una parte, elegir el mes y conservar el resto como pendiente.</span><small>Los movimientos confirmados vinculados a esta tarea no se editan al cambiar el estimado. El estimado no puede quedar por debajo del gasto real.</small></div></> : <div className="warningBox"><b>Planificación financiera no disponible todavía</b><span>Se habilitará al instalar el esquema v18 autorizado.</span></div>}</section>
     <label>Riesgo o bloqueo<textarea name="risk" value={f.risk} onChange={(e) => change("risk", e.target.value)} /></label>
     {formError && <p className="taskDateFormError" role="alert">{formError}</p>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Guardando…" : "Guardar tarea"}</button></div>
   </form></Modal>;

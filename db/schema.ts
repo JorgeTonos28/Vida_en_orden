@@ -1,4 +1,5 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 export const homeWorkspaces = sqliteTable("home_workspaces", {
   userId: text("user_id").primaryKey(),
@@ -23,6 +24,10 @@ export const homeTasks = sqliteTable("home_tasks", {
   scheduledDate: text("scheduled_date").notNull().default(""),
   scheduledStartTime: text("scheduled_start_time").notNull().default(""),
   scheduledEndTime: text("scheduled_end_time").notNull().default(""),
+  estimatedExpenseMinor: integer("estimated_expense_minor"),
+  expenseCategoryId: text("expense_category_id"),
+  expenseConceptId: text("expense_concept_id"),
+  expenseAdjustmentPending: integer("expense_adjustment_pending").notNull().default(0),
   dueDate: text("due_date").notNull().default(""),
   createdAt: text("created_at"),
   updatedAt: text("updated_at").notNull(),
@@ -120,18 +125,32 @@ export const financeCategories = sqliteTable("finance_categories", {
 
 export const financeConcepts = sqliteTable("finance_concepts", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), concept: text("concept").notNull(),
-  normalized: text("normalized").notNull(), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+  normalized: text("normalized").notNull(), active: integer("active").notNull().default(1),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });
+
+export const financeConceptCategories = sqliteTable("finance_concept_categories", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), conceptId: text("concept_id").notNull(),
+  categoryId: text("category_id").notNull(), active: integer("active").notNull().default(1),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_concept_categories_owner_concept_category_unique").on(table.ownerId, table.conceptId, table.categoryId),
+  index("finance_concept_categories_owner_category_active_idx").on(table.ownerId, table.categoryId, table.active),
+  index("finance_concept_categories_owner_concept_idx").on(table.ownerId, table.conceptId),
+  check("finance_concept_categories_active_check", sql`${table.active} IN (0, 1)`),
+]);
 
 export const financeTransactions = sqliteTable("finance_transactions", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), type: text("type").notNull(),
   accountId: text("account_id").notNull(), destinationAccountId: text("destination_account_id"),
   amountMinor: integer("amount_minor").notNull(), occurredOn: text("occurred_on").notNull(),
   transferMode: text("transfer_mode"), feeMinor: integer("fee_minor").notNull().default(0),
+  rechargeTaxMinor: integer("recharge_tax_minor").notNull().default(0),
   paymentMethod: text("payment_method").notNull().default("standard"), counterpartyBank: text("counterparty_bank").notNull().default(""),
   feeCategoryId: text("fee_category_id"), goalId: text("goal_id"),
   goalReservationConsumedMinor: integer("goal_reservation_consumed_minor").notNull().default(0),
-  status: text("status").notNull().default("confirmed"), categoryId: text("category_id"),
+  status: text("status").notNull().default("confirmed"), categoryId: text("category_id"), conceptId: text("concept_id"),
+  detail: text("detail").notNull().default(""), conceptReviewStatus: text("concept_review_status").notNull().default("pending"),
   taskId: text("task_id"), projectId: text("project_id"), description: text("description").notNull().default(""),
   obligationOccurrenceId: text("obligation_occurrence_id"),
   reservationConsumedMinor: integer("reservation_consumed_minor").notNull().default(0),
@@ -142,9 +161,21 @@ export const financeTransactions = sqliteTable("finance_transactions", {
 export const financeBudgets = sqliteTable("finance_budgets", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), month: text("month").notNull(),
   categoryId: text("category_id").notNull(), assignedMinor: integer("assigned_minor").notNull().default(0),
-  concept: text("concept").notNull().default("Asignación base"), allocationType: text("allocation_type").notNull().default("base"),
+  concept: text("concept").notNull().default("Asignación base"), conceptId: text("concept_id"), sourceTaskId: text("source_task_id"),
+  allocationType: text("allocation_type").notNull().default("base"),
   createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });
+
+export const financeTaskBudgetAllocations = sqliteTable("finance_task_budget_allocations", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), taskId: text("task_id").notNull(),
+  budgetId: text("budget_id").notNull(), amountMinor: integer("amount_minor").notNull(),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_task_budget_allocations_owner_task_budget_unique").on(table.ownerId, table.taskId, table.budgetId),
+  index("finance_task_budget_allocations_owner_task_idx").on(table.ownerId, table.taskId),
+  index("finance_task_budget_allocations_owner_budget_idx").on(table.ownerId, table.budgetId),
+  check("finance_task_budget_allocations_amount_nonnegative_check", sql`${table.amountMinor} >= 0`),
+]);
 
 export const financeObligations = sqliteTable("finance_obligations", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), title: text("title").notNull(), concept: text("concept").notNull().default(""),
@@ -196,8 +227,92 @@ export const financeSettings = sqliteTable("finance_settings", {
   transferAchFeeMinor: integer("transfer_ach_fee_minor").notNull().default(0),
   transferLbtrFeeMinor: integer("transfer_lbtr_fee_minor").notNull().default(0),
   transferBankFeesJson: text("transfer_bank_fees_json").notNull().default("{}"),
+  rechargeTaxRateBps: integer("recharge_tax_rate_bps").notNull().default(20),
   updatedAt: text("updated_at").notNull(),
 });
+
+// Shopping catalog and purchase records. Historical purchase rows keep display snapshots so later catalog edits do not rewrite history.
+export const shoppingProducts = sqliteTable("shopping_products", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), normalized:text("normalized").notNull(),
+  categoryId:text("category_id"), notes:text("notes").notNull().default(""), active:integer("active").notNull().default(1),
+  createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[
+  uniqueIndex("shopping_products_owner_normalized_unique").on(table.ownerId,table.normalized),
+  uniqueIndex("shopping_products_owner_id_unique").on(table.ownerId,table.id),
+  index("shopping_products_owner_category_idx").on(table.ownerId,table.categoryId,table.active),
+  check("shopping_products_active_check",sql`${table.active} IN (0,1)`),
+]);
+export const shoppingBrands = sqliteTable("shopping_brands", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), normalized:text("normalized").notNull(),
+  notes:text("notes").notNull().default(""), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_brands_owner_normalized_unique").on(table.ownerId,table.normalized),uniqueIndex("shopping_brands_owner_id_unique").on(table.ownerId,table.id)]);
+export const shoppingVariants = sqliteTable("shopping_variants", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), productId:text("product_id").notNull().references(()=>shoppingProducts.id), brandId:text("brand_id").references(()=>shoppingBrands.id),
+  name:text("name"), recipient:text("recipient"), attributesJson:text("attributes_json").notNull().default("{}"),
+  createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_variants_owner_id_unique").on(table.ownerId,table.id),index("shopping_variants_owner_product_idx").on(table.ownerId,table.productId),index("shopping_variants_owner_brand_idx").on(table.ownerId,table.brandId)]);
+export const shoppingPresentations = sqliteTable("shopping_presentations", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), variantId:text("variant_id").notNull().references(()=>shoppingVariants.id),
+  name:text("name"), contentQuantity:real("content_quantity"), contentUnit:text("content_unit"), unitsPerPackage:real("units_per_package"), barcode:text("barcode"),
+  normalized:text("normalized").notNull(), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_presentations_owner_variant_normalized_unique").on(table.ownerId,table.variantId,table.normalized),uniqueIndex("shopping_presentations_owner_id_unique").on(table.ownerId,table.id),index("shopping_presentations_owner_variant_idx").on(table.ownerId,table.variantId)]);
+export const shoppingTerms = sqliteTable("shopping_terms", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), kind:text("kind").notNull(), term:text("term").notNull(), normalized:text("normalized").notNull(),
+  createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_terms_owner_kind_normalized_unique").on(table.ownerId,table.kind,table.normalized),uniqueIndex("shopping_terms_owner_id_unique").on(table.ownerId,table.id),check("shopping_terms_kind_check",sql`${table.kind} IN ('tag','alias','preference')`)]);
+export const shoppingTermLinks = sqliteTable("shopping_term_links", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), termId:text("term_id").notNull().references(()=>shoppingTerms.id), entityType:text("entity_type").notNull(), entityId:text("entity_id").notNull(), createdAt:text("created_at").notNull(),
+},table=>[uniqueIndex("shopping_term_links_unique").on(table.ownerId,table.termId,table.entityType,table.entityId),uniqueIndex("shopping_term_links_owner_id_unique").on(table.ownerId,table.id),index("shopping_term_links_entity_idx").on(table.ownerId,table.entityType,table.entityId)]);
+export const shoppingCategories = sqliteTable("shopping_categories", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), normalized:text("normalized").notNull(), active:integer("active").notNull().default(1), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_categories_owner_normalized_unique").on(table.ownerId,table.normalized),uniqueIndex("shopping_categories_owner_id_unique").on(table.ownerId,table.id),check("shopping_categories_active_check",sql`${table.active} IN (0,1)`)]);
+export const shoppingEstablishments = sqliteTable("shopping_establishments", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), kind:text("kind").notNull(), normalized:text("normalized").notNull(), active:integer("active").notNull().default(1), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_establishments_owner_normalized_unique").on(table.ownerId,table.normalized),uniqueIndex("shopping_establishments_owner_id_unique").on(table.ownerId,table.id),check("shopping_establishments_active_check",sql`${table.active} IN (0,1)`)]);
+export const shoppingBranches = sqliteTable("shopping_branches", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), establishmentCode:text("establishment_code").notNull(), name:text("name").notNull(), address:text("address"),
+  openingHoursJson:text("opening_hours_json"), specialHoursJson:text("special_hours_json"), notes:text("notes").notNull().default(""), confirmationStatus:text("confirmation_status").notNull().default("unconfirmed"), source:text("source"), active:integer("active").notNull().default(1), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_branches_owner_establishment_name_unique").on(table.ownerId,table.establishmentCode,table.name),uniqueIndex("shopping_branches_owner_id_unique").on(table.ownerId,table.id),index("shopping_branches_owner_establishment_idx").on(table.ownerId,table.establishmentCode,table.active)]);
+export const shoppingTaxRules = sqliteTable("shopping_tax_rules", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), targetType:text("target_type").notNull(), targetId:text("target_id").notNull(), treatment:text("treatment").notNull(), rateBps:integer("rate_bps"), confirmed:integer("confirmed").notNull().default(0), effectiveFrom:text("effective_from").notNull(), effectiveTo:text("effective_to"), source:text("source"), notes:text("notes").notNull().default(""), createdAt:text("created_at").notNull(),
+},table=>[uniqueIndex("shopping_tax_rules_owner_id_unique").on(table.ownerId,table.id),index("shopping_tax_rules_lookup_idx").on(table.ownerId,table.targetType,table.targetId,table.effectiveFrom)]);
+export const shoppingPriceObservations = sqliteTable("shopping_price_observations", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), presentationId:text("presentation_id").notNull().references(()=>shoppingPresentations.id), establishmentCode:text("establishment_code").notNull(), branchId:text("branch_id").references(()=>shoppingBranches.id),
+  observedAt:text("observed_at").notNull(), shelfPriceMinor:integer("shelf_price_minor"), currency:text("currency").notNull().default("DOP"), taxTreatment:text("tax_treatment"), taxRateBps:integer("tax_rate_bps"), taxMinor:integer("tax_minor"), discountMinor:integer("discount_minor"), totalMinor:integer("total_minor"), promotion:text("promotion"), conditions:text("conditions"), source:text("source").notNull().default("user_observation"), status:text("status").notNull().default("observed"), validUntil:text("valid_until"), createdAt:text("created_at").notNull(),
+},table=>[uniqueIndex("shopping_price_observations_owner_id_unique").on(table.ownerId,table.id),index("shopping_prices_presentation_store_history_idx").on(table.ownerId,table.presentationId,table.establishmentCode,table.branchId,table.observedAt)]);
+export const shoppingLists = sqliteTable("shopping_lists", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), status:text("status").notNull().default("draft"), isTemplate:integer("is_template").notNull().default(0), lastUsedAt:text("last_used_at"), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_lists_owner_id_unique").on(table.ownerId,table.id),index("shopping_lists_owner_status_idx").on(table.ownerId,table.status,table.updatedAt)]);
+export const shoppingListItems = sqliteTable("shopping_list_items", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), listId:text("list_id").notNull().references(()=>shoppingLists.id), productId:text("product_id").references(()=>shoppingProducts.id), variantId:text("variant_id").references(()=>shoppingVariants.id), presentationId:text("presentation_id").references(()=>shoppingPresentations.id),
+  requestedName:text("requested_name").notNull(), plannedQuantity:real("planned_quantity"), unit:text("unit"), establishmentCode:text("establishment_code"), branchId:text("branch_id").references(()=>shoppingBranches.id), status:text("status").notNull().default("pending"), note:text("note").notNull().default(""), orderIndex:integer("order_index").notNull().default(0), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_list_items_owner_id_unique").on(table.ownerId,table.id),index("shopping_list_items_list_order_idx").on(table.ownerId,table.listId,table.orderIndex),index("shopping_list_items_product_idx").on(table.ownerId,table.productId,table.presentationId)]);
+export const shoppingSessions = sqliteTable("shopping_sessions", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), listId:text("list_id").references(()=>shoppingLists.id), status:text("status").notNull().default("active"), establishmentCode:text("establishment_code"), branchId:text("branch_id").references(()=>shoppingBranches.id), startedAt:text("started_at").notNull(), completedAt:text("completed_at"), notes:text("notes").notNull().default(""), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_sessions_owner_id_unique").on(table.ownerId,table.id),index("shopping_sessions_owner_status_idx").on(table.ownerId,table.status,table.startedAt)]);
+export const shoppingAisles = sqliteTable("shopping_aisles", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), branchId:text("branch_id").notNull().references(()=>shoppingBranches.id), name:text("name").notNull(), orderIndex:integer("order_index").notNull().default(0), notes:text("notes").notNull().default(""), active:integer("active").notNull().default(1), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_aisles_owner_branch_name_unique").on(table.ownerId,table.branchId,table.name),uniqueIndex("shopping_aisles_owner_id_unique").on(table.ownerId,table.id),index("shopping_aisles_branch_order_idx").on(table.ownerId,table.branchId,table.orderIndex)]);
+export const shoppingLocations = sqliteTable("shopping_locations", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), entityType:text("entity_type").notNull(), entityId:text("entity_id").notNull(), branchId:text("branch_id").notNull().references(()=>shoppingBranches.id), aisleId:text("aisle_id").references(()=>shoppingAisles.id), notes:text("notes").notNull().default(""), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_locations_owner_entity_branch_unique").on(table.ownerId,table.entityType,table.entityId,table.branchId),uniqueIndex("shopping_locations_owner_id_unique").on(table.ownerId,table.id),index("shopping_locations_branch_aisle_idx").on(table.ownerId,table.branchId,table.aisleId)]);
+export const shoppingSessionItems = sqliteTable("shopping_session_items", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), sessionId:text("session_id").notNull().references(()=>shoppingSessions.id), listItemId:text("list_item_id").references(()=>shoppingListItems.id), productId:text("product_id").references(()=>shoppingProducts.id), variantId:text("variant_id").references(()=>shoppingVariants.id), presentationId:text("presentation_id").references(()=>shoppingPresentations.id),
+  requestedName:text("requested_name").notNull(), observedText:text("observed_text"), productSnapshot:text("product_snapshot"), brandSnapshot:text("brand_snapshot"), variantSnapshot:text("variant_snapshot"), recipientSnapshot:text("recipient_snapshot"), presentationSnapshot:text("presentation_snapshot"), plannedQuantity:real("planned_quantity"), purchasedQuantity:real("purchased_quantity"), unit:text("unit"), status:text("status").notNull().default("pending"), establishmentCode:text("establishment_code"), branchId:text("branch_id").references(()=>shoppingBranches.id), aisleId:text("aisle_id").references(()=>shoppingAisles.id),
+  shelfPriceMinor:integer("shelf_price_minor"), currency:text("currency").notNull().default("DOP"), taxTreatment:text("tax_treatment"), taxRateBps:integer("tax_rate_bps"), taxMinor:integer("tax_minor"), discountMinor:integer("discount_minor"), totalEstimateMinor:integer("total_estimate_minor"), actualSubtotalMinor:integer("actual_subtotal_minor"), actualDiscountMinor:integer("actual_discount_minor"), actualTaxMinor:integer("actual_tax_minor"), actualTotalMinor:integer("actual_total_minor"), note:text("note").notNull().default(""), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_session_items_owner_id_unique").on(table.ownerId,table.id),index("shopping_session_items_session_idx").on(table.ownerId,table.sessionId,table.status),index("shopping_session_items_list_item_idx").on(table.ownerId,table.listItemId)]);
+export const shoppingReceipts = sqliteTable("shopping_receipts", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), sessionId:text("session_id").references(()=>shoppingSessions.id), establishmentCode:text("establishment_code"), branchId:text("branch_id").references(()=>shoppingBranches.id), invoiceId:text("invoice_id"), fingerprint:text("fingerprint").notNull(), fingerprintStrength:text("fingerprint_strength").notNull(), status:text("status").notNull().default("pending"), occurredOn:text("occurred_on"), currency:text("currency").notNull().default("DOP"), subtotalMinor:integer("subtotal_minor"), discountMinor:integer("discount_minor"), taxMinor:integer("tax_minor"), totalMinor:integer("total_minor"), paidTotalMinor:integer("paid_total_minor"), sourceName:text("source_name"), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_receipts_owner_fingerprint_unique").on(table.ownerId,table.fingerprint),uniqueIndex("shopping_receipts_owner_id_unique").on(table.ownerId,table.id),index("shopping_receipts_owner_date_idx").on(table.ownerId,table.occurredOn,table.createdAt)]);
+export const shoppingReceiptLines = sqliteTable("shopping_receipt_lines", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), receiptId:text("receipt_id").notNull().references(()=>shoppingReceipts.id), sessionItemId:text("session_item_id").references(()=>shoppingSessionItems.id), lineNumber:integer("line_number").notNull(), sourceText:text("source_text").notNull(), candidateProductIdsJson:text("candidate_product_ids_json").notNull().default("[]"), confidence:text("confidence").notNull().default("none"), matchedProductId:text("matched_product_id").references(()=>shoppingProducts.id), matchedVariantId:text("matched_variant_id").references(()=>shoppingVariants.id), matchedPresentationId:text("matched_presentation_id").references(()=>shoppingPresentations.id), resolution:text("resolution").notNull().default("pending"), quantity:real("quantity"), unitPriceMinor:integer("unit_price_minor"), subtotalMinor:integer("subtotal_minor"), discountMinor:integer("discount_minor"), taxMinor:integer("tax_minor"), totalMinor:integer("total_minor"), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+},table=>[uniqueIndex("shopping_receipt_lines_owner_id_unique").on(table.ownerId,table.id),uniqueIndex("shopping_receipt_lines_receipt_line_unique").on(table.ownerId,table.receiptId,table.lineNumber),index("shopping_receipt_lines_resolution_idx").on(table.ownerId,table.receiptId,table.resolution)]);
+export const shoppingFinanceLinks = sqliteTable("shopping_finance_links", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), receiptId:text("receipt_id").notNull().references(()=>shoppingReceipts.id), transactionId:text("transaction_id").notNull().references(()=>financeTransactions.id), amountMinor:integer("amount_minor").notNull(), createdAt:text("created_at").notNull(),
+},table=>[uniqueIndex("shopping_finance_links_transaction_unique").on(table.ownerId,table.transactionId),uniqueIndex("shopping_finance_links_owner_id_unique").on(table.ownerId,table.id),index("shopping_finance_links_receipt_idx").on(table.ownerId,table.receiptId)]);
+export const shoppingImportBatches = sqliteTable("shopping_import_batches", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), sourceKey:text("source_key").notNull(), inputHash:text("input_hash").notNull(), addedCount:integer("added_count").notNull(), matchedCount:integer("matched_count").notNull(), duplicateCount:integer("duplicate_count").notNull(), createdAt:text("created_at").notNull(),
+},table=>[uniqueIndex("shopping_import_batches_owner_source_unique").on(table.ownerId,table.sourceKey),uniqueIndex("shopping_import_batches_owner_id_unique").on(table.ownerId,table.id)]);
 
 export const auditLog = sqliteTable("audit_log", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), entityType: text("entity_type").notNull(),

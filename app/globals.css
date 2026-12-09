@@ -341,6 +341,14 @@ header>div>p{margin:5px 0 0;color:var(--muted);font-size:12px}header{position:st
 .metricComparison{display:flex;align-items:center;min-height:20px;margin-top:3px}.percentChange,.budgetChange{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;line-height:1.35}.percentChange.up,.budgetChange.up{color:#17804a}.percentChange.down,.budgetChange.down{color:#b54742}.percentChange.flat,.budgetChange.flat{color:#778397}.percentChange.new,.budgetChange.new{color:#3567bc}.metricDetail .percentChange{margin-left:5px}.calendarDoneMark{width:18px;height:18px;flex:none;color:#18834f;margin-left:auto}.calendarRow.isDone>i{opacity:.55}.calendarRow.isDone .calendarRowText b,.calendarRow.isDone>button b{color:#526174}.calendarRow .calendarDoneMark{margin-left:8px}.calendarRow.obligation.isDone .calendarDoneMark{margin-left:2px}.budgetOverviewMetrics>div{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.budgetCategory .budgetChange{margin-top:3px}.budgetRowComparisons{display:flex;flex-wrap:wrap;gap:3px 10px;margin-top:3px}.budgetCategory>strong .budgetChange{display:flex;justify-content:flex-end}
 @media(max-width:720px){.calendarDoneMark{width:16px;height:16px}.budgetRowComparisons{gap:2px 7px}.budgetChange{font-size:9px}}
 .calendarStatusMark{display:flex;flex:0 0 18px;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;margin-top:3px}.calendarStatusMark>i{display:block;width:8px;height:8px;flex:none;border-radius:50%;background:var(--blue);box-shadow:0 0 0 4px var(--blue-soft)}.calendarRow.event .calendarStatusMark>i{background:var(--purple);box-shadow:0 0 0 4px #f2edff}.calendarRow.obligation .calendarStatusMark>i{background:var(--green);box-shadow:0 0 0 4px #eaf7ef}.calendarStatusMark .calendarDoneMark{width:15px;height:15px;margin:0}.calendarRow.obligation .calendarStatusMark{margin-top:5px}.calendarRow.isDone .calendarStatusMark>i{opacity:.55}
+
+/* Issue 45: compact date-cut availability beside calendar indicators. */
+.calendarMetrics{grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}.calendarMetrics>.calendarAvailability{grid-column:span 2}.calendarAvailability{min-width:0;padding:13px 14px}.calendarAvailabilityHead{display:flex;justify-content:space-between;align-items:flex-start;gap:7px;margin-bottom:7px}.calendarAvailabilityHead>span{font-weight:700;color:#42536a;font-size:14px}.calendarAvailabilityHead>b{font-size:12px;color:var(--muted);text-align:right}.calendarAvailabilityValue{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:6px}.calendarAvailabilityValue>span{font-size:14px;color:var(--muted)}.calendarAvailabilityValue>strong{font-size:17px;letter-spacing:-.3px;white-space:nowrap}.calendarAvailabilityValue.secondary>strong{font-size:14px;color:var(--blue)}.calendarAvailabilityFoot{display:flex;align-items:center;justify-content:space-between;gap:7px;margin-top:8px}.calendarAvailabilityFoot>span,.calendarAvailabilityScenario{font-size:12px;color:var(--muted)}.calendarAvailabilityFoot label{display:flex;align-items:center;gap:4px;font-size:12px;color:#43566e;white-space:nowrap}.calendarAvailabilityFoot input{accent-color:var(--blue)}.calendarAvailabilityScenario{display:block;margin-top:2px}.calendarAvailabilityUnavailable{display:grid;gap:4px}.calendarAvailabilityUnavailable>b{font-size:14px;color:#945c10}.calendarAvailabilityUnavailable>small{font-size:13px;line-height:1.35;color:var(--muted)}
+@media(max-width:1100px){.calendarMetrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* Issue 46: searchable task hierarchy and estimated-cost summary. */
+.scheduleSection{border-top:1px solid var(--line);margin-top:18px;padding-top:15px}.scheduleSectionHead h3{margin:0;font-size:15px}.scheduleSectionHead p{margin:3px 0 10px}.scheduleSearch{display:flex;align-items:center;gap:8px;border:1px solid #dce5ec;border-radius:10px;padding:0 11px;background:#fff;color:var(--muted)}.scheduleSearch:focus-within{border-color:#9bb7ef;box-shadow:0 0 0 3px #2463eb18}.scheduleSearch input{width:100%;min-width:0;min-height:43px;border:0;outline:0;background:transparent;font-size:14px}.scheduleCostSummary{margin-top:12px;padding:12px;border:1px solid #dce8fb;border-radius:12px;background:#f8fbff}.scheduleCostSummaryHead{display:flex;align-items:center;justify-content:space-between;gap:10px}.scheduleCostSummaryHead b,.scheduleCostSummaryHead small{display:block}.scheduleCostSummaryHead b{font-size:14px}.scheduleCostSummaryHead small{margin-top:2px;color:var(--muted);font-size:12px}.scheduleCostSummaryHead>strong{font-size:15px;white-space:nowrap}.scheduleCostList{display:grid;gap:5px;margin-top:8px}.scheduleCostItem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:9px;width:100%;min-height:44px;padding:8px 9px;text-align:left}.scheduleCostItem.selected,.scheduleTreeRow.selected{border-color:#8aa9e8;background:#f2f6ff}.scheduleCostItem>span:first-child{min-width:0}.scheduleCostItem b,.scheduleCostItem small{display:block;overflow-wrap:anywhere}.scheduleCostItem b{font-size:14px}.scheduleCostItem small{margin-top:2px;color:var(--muted);font-size:12px}.scheduleCostItem>strong{font-size:14px;white-space:nowrap}.scheduleTreePick{color:var(--blue);font-size:12px;font-weight:700;white-space:nowrap}.scheduleShowCosts{margin-top:8px;padding:4px 0;min-height:44px;border:0;background:transparent;color:var(--blue);font-size:14px;font-weight:700}.scheduleNoCosts{margin:9px 0 0}.scheduleTreeHead{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:15px 0 7px}.scheduleTreeHead h4{margin:0;font-size:14px}.scheduleTaskTree,.scheduleTaskTree ul{list-style:none;margin:0;padding:0}.scheduleTaskTree{max-height:430px;overflow:auto;border:1px solid var(--line);border-radius:11px;background:#fff}.scheduleTaskTree ul ul{margin-left:9px;border-left:1px solid #dce5f1}.scheduleTreeRow{display:flex;align-items:center;gap:5px;min-width:0;border-bottom:1px solid #eef1f5;padding-block:5px;padding-inline-end:7px}.scheduleTreeToggle{display:grid;place-items:center;flex:0 0 36px;width:36px;height:38px;padding:0;border:0;background:transparent;color:#566b87;font-size:18px}.scheduleTreeSpacer{flex:0 0 36px}.scheduleTreeSelect{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;flex:1;padding:5px 7px;border:0;background:transparent;text-align:left}.scheduleTreeSelect:hover{background:#f7faff}.scheduleTreeTitle{display:block;min-width:0}.scheduleTreeTitle b,.scheduleTreeTitle small{display:block;overflow-wrap:anywhere}.scheduleTreeTitle b{font-size:14px}.scheduleTreeTitle small{margin-top:2px;color:var(--muted);font-size:12px}.scheduleTreeTitle .scheduleHiddenAncestors{color:#8a5b16}.scheduleSelection{display:grid;gap:8px;margin-top:12px;padding:13px;border:1px solid #cbdaf5;border-radius:12px;background:#f8fbff}.scheduleSelection h4{margin:3px 0 6px;font-size:16px}.scheduleSelection p{margin:2px 0;color:#526174;font-size:13px}.scheduleSelectionEyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--blue);font-weight:800}.scheduleValidation{margin:0}.scheduleValidation span{overflow-wrap:anywhere}
+@media(max-width:720px){.calendarMetrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.calendarMetrics>.calendarAvailability{grid-column:1/-1}.calendarAvailability{padding:12px}.calendarAvailabilityHead>span{font-size:14px}.calendarAvailabilityHead>b{font-size:12px}.calendarAvailabilityValue>span{font-size:14px}.calendarAvailabilityValue>strong{font-size:15px}.calendarAvailabilityValue.secondary>strong{font-size:14px}.scheduleCostSummary{padding:10px}.scheduleCostItem{grid-template-columns:minmax(0,1fr) auto;gap:4px 7px}.scheduleCostItem .scheduleTreePick{grid-column:1/-1;text-align:right}.scheduleTreeHead{align-items:flex-start;flex-direction:column;gap:2px}.scheduleTreeRow{padding-inline-end:4px}.scheduleTreeToggle{flex-basis:40px;width:40px;height:44px}.scheduleTreeSpacer{flex-basis:40px}.scheduleTreeSelect{min-height:44px}.scheduleTreeSelect{gap:5px;padding-inline:4px}.scheduleTreePick{font-size:12px}.scheduleSelection .formActions{display:grid;grid-template-columns:1fr}.scheduleSelection .formActions button{min-height:44px}}
 .metricValueRow{display:flex;align-items:baseline;gap:9px;min-width:0;margin:2px 0 3px}.metricValueRow>b{font-size:23px;line-height:1.25;letter-spacing:-.6px;white-space:nowrap}.metricValueRow .percentChange{font-size:10px;white-space:nowrap}.metricValueRow .percentChange.new{font-size:10px}.metricValueRow+.metricComparison{display:none}.metricDetail{display:block}.budgetOverviewMetrics>div{display:block}.budgetValueRow{display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:wrap}.budgetOverviewMetrics .budgetValueRow>b{margin-top:5px}.budgetValueRow .budgetChange{margin-top:0;font-size:10px;white-space:nowrap}.budgetNewDot{display:inline-block;width:8px;height:8px;flex:none;border-radius:50%;background:#3478e5;box-shadow:0 0 0 2px #e7f0ff;vertical-align:middle;cursor:help}.budgetDetailMetrics .budgetValueRow{gap:7px}.budgetDetailMetrics .budgetValueRow>b{margin-top:3px}.budgetDetailMetrics .budgetValueRow .budgetChange{font-size:10px;white-space:nowrap}
 @media(max-width:720px){.metricValueRow{gap:6px}.metricValueRow>b{font-size:19px}.metricValueRow .percentChange{font-size:9px}.budgetValueRow{gap:6px}}
 .financeMetrics .metricDetail>span{display:block;margin:2px 0 0;color:var(--muted);font-size:10px}.metricDetailAmount{display:flex;align-items:baseline;gap:7px}.metricDetailAmount>b{font-size:11px;color:var(--blue);white-space:nowrap}.metricDetailAmount .percentChange{font-size:9px}
@@ -374,3 +382,249 @@ header>div>p{margin:5px 0 0;color:var(--muted);font-size:12px}header{position:st
 .projectionScenarioPanel{margin-bottom:14px}.projectionScenarioPanel .panelHead{align-items:center;flex-wrap:wrap;gap:8px}.projectionScenarioBadge{display:inline-flex;align-items:center;min-height:28px;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:800}.projectionScenarioBadge.complete{background:#eaf7ef;color:#17663c}.projectionScenarioBadge.conservative{background:#fff3d9;color:#77510d}.projectionScenarioToggle{width:fit-content;margin:2px 0 13px;font-size:14px}.projectionScenarioTotals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.projectionScenarioTotals>div{padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:#f8fafc}.projectionScenarioTotals span,.projectionScenarioTotals b{display:block}.projectionScenarioTotals span{font-size:12px;color:var(--muted)}.projectionScenarioTotals b{margin-top:4px;font-size:18px}.projectionScenarioPanel>.soft{margin:10px 0 0;font-size:12px}.projectionUnclassified{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:13px}.projectionUnclassified button{border:0;padding:6px 0;background:transparent;color:var(--blue);font-size:13px;font-weight:700;text-align:right}.incomeReliabilityBadge{width:fit-content;margin:3px 0 2px;padding:2px 7px;border-radius:999px;font-size:11px!important;font-weight:700!important}.incomeReliabilityBadge.unclassified{background:#fff3d9;color:#77510d}.incomeReliabilityBadge.reliable{background:#eaf7ef;color:#17663c}.incomeReliabilityBadge.uncertain{background:#fff0f1;color:#9d3238}
 @media(max-width:560px){.projectionScenarioTotals{grid-template-columns:1fr}.projectionUnclassified{align-items:flex-start;flex-direction:column}.projectionUnclassified button{text-align:left}}
 .projectionSummaryHeading{min-width:0}.projectionSummaryTitleRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}.projectionSummaryTitleRow h2{margin:0}.projectionSummaryToggle{width:fit-content;margin:0;font-size:14px}.projectionSummaryHeading>.projectionScenarioBadge{margin-top:7px}@media(max-width:560px){.projectionSummaryTitleRow{align-items:flex-start;flex-direction:column;gap:4px}}
+
+.conceptManager{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.4fr);gap:18px;max-height:min(72vh,760px);overflow:auto}.conceptManagerList{display:flex;flex-direction:column;align-items:stretch;gap:7px;min-width:0;max-height:72vh;overflow:auto;padding-right:3px}.conceptManagerList>button:not(.primary){display:grid;gap:3px;width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;text-align:left}.conceptManagerList>button.active{border-color:#9ab7ee;background:#f3f7ff}.conceptManagerList>button b{font-size:12px;overflow-wrap:anywhere}.conceptManagerList>button small{font-size:10px;color:var(--muted)}.conceptSearch{display:grid;gap:5px;font-size:11px;font-weight:700;color:#47596b}.conceptSearch input{width:100%;min-width:0}.conceptManager>.form{min-width:0}.conceptCategoryChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px;max-height:220px;overflow:auto;margin:0;padding:10px;border:1px solid var(--line);border-radius:10px}.conceptCategoryChoices legend{padding:0 5px;font-size:12px;font-weight:700}.conceptCategoryChoices .checkLabel{min-width:0;overflow-wrap:anywhere}.conceptManager .warningBox small{display:block;margin-top:7px;overflow-wrap:anywhere}.taskForecastContext{display:block;color:var(--muted);font-size:11px}
+.conceptManagerList>button.conceptArchiveToggle{font-weight:700;color:var(--blue);background:var(--soft-blue)}
+@media(max-width:720px){.conceptManager{grid-template-columns:minmax(0,1fr);max-height:76vh;gap:12px}.conceptManagerList{max-height:190px;padding:0 0 4px}.conceptCategoryChoices{grid-template-columns:minmax(0,1fr);max-height:190px}.conceptManager .formActions{flex-wrap:wrap}.conceptManager .formActions button{flex:1 1 auto;min-height:40px}}
+
+/* Planificación: cifras legibles y navegador de tareas a ancho completo. */
+.calendarAvailability{min-width:0;padding:15px 17px}
+.calendarAvailabilityHead{display:flex;align-items:flex-start;justify-content:space-between;margin:0 0 12px}
+.calendarAvailabilityHead>div{display:grid;gap:2px}
+.calendarAvailabilityHead>div>span{color:#42536a;font-size:14px;font-weight:750}
+.calendarAvailabilityHead>div>b{color:var(--muted);font-size:12px;font-weight:550}
+.calendarAvailabilityValues{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.calendarAvailabilityValue{display:grid;align-content:start;gap:3px;min-width:0;margin:0;padding:0 0 0 12px;border-left:2px solid #d9e5f7}
+.calendarAvailabilityValue>span{font-size:12px;line-height:1.35;color:#56677b}
+.calendarAvailabilityValue>strong{font-size:20px;line-height:1.2;letter-spacing:-.5px;white-space:nowrap;color:var(--ink)}
+.calendarAvailabilityValue.secondary{border-left-color:#82a9f5}
+.calendarAvailabilityValue.secondary>strong{font-size:18px;color:var(--blue)}
+.calendarAvailabilityValue>small{font-size:11px;line-height:1.35;color:var(--muted)}
+.calendarAvailabilityHelp{margin-top:9px;color:var(--muted);font-size:11px}
+.calendarAvailabilityHelp summary{width:fit-content;cursor:pointer;color:#52677f;font-weight:650}
+.calendarAvailabilityHelp summary:focus-visible{outline:2px solid #8db2f5;outline-offset:3px;border-radius:3px}
+.calendarAvailabilityHelp p{margin:5px 0 0;line-height:1.4}
+.calendarAvailabilityFoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid #edf0f4}
+.calendarAvailabilityFoot>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.calendarAvailability .calendarAvailabilityScenarioBadge{display:inline-flex;align-items:center;min-height:24px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:750;white-space:nowrap}
+.calendarAvailabilityScenarioBadge.complete{background:#eaf7ef;color:#17663c}
+.calendarAvailabilityScenarioBadge.conservative{background:#fff3d9;color:#77510d}
+.calendarAvailabilityFoot>div>small{font-size:11px;color:var(--muted)}
+.calendarAvailabilityFoot label{display:flex;align-items:center;gap:6px;color:#43566e;font-size:12px;white-space:nowrap}
+.calendarAvailabilityFoot input{width:15px;height:15px;margin:0;accent-color:var(--blue)}
+.calendarAvailabilityUnavailable{padding:10px 12px;border:1px solid #f0d9ae;border-radius:9px;background:#fffaf0}
+.calendarAvailabilityUnavailable>b{font-size:13px}
+.calendarAvailabilityUnavailable>small{font-size:12px;line-height:1.4}
+.scheduleSection.panel{margin:0;padding:18px 20px;border-top:1px solid var(--line)}
+.scheduleSectionHead{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.8fr);align-items:center;gap:16px;margin-bottom:14px}
+.scheduleSectionHead h3{margin:0;font-size:17px;letter-spacing:-.25px}
+.scheduleSectionHead p{margin:3px 0 0;font-size:12px}
+.scheduleSearch{min-width:0;margin:0}
+.scheduleSearch input{min-width:0}
+.scheduleBrowserGrid{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.25fr);align-items:start;gap:14px}
+.scheduleCostSummary{min-width:0;margin:0;padding:13px}
+.scheduleCostList{max-height:390px;overflow:auto;overscroll-behavior:contain;padding-right:2px}
+.scheduleTaskBrowser{min-width:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fbfcfe}
+.scheduleTaskBrowser .scheduleTreeHead{margin:0 0 8px}
+.scheduleTaskBrowser .scheduleTaskTree{max-height:430px}
+.scheduleTaskBrowser>.empty{padding:24px 12px}
+.scheduleSection .scheduleSelection{margin-top:14px}
+.planningGrid{align-items:stretch}
+.planningGrid .dayPanel{display:flex;flex-direction:column;min-height:0}
+.planningGrid .dayPanel>.compactEmpty{display:grid;flex:1;place-items:center;min-height:120px;padding:18px}
+@media(max-width:1100px){.calendarAvailabilityValues{gap:11px}.calendarAvailabilityValue{padding-left:9px}.calendarAvailabilityValue>strong{font-size:18px}.calendarAvailabilityValue.secondary>strong{font-size:16px}}
+@media(max-width:720px){
+  .calendarAvailability{padding:13px}
+  .calendarAvailabilityValues{gap:9px}
+  .calendarAvailabilityValue{padding-left:8px}
+  .calendarAvailabilityValue>span{font-size:12px}
+  .calendarAvailabilityValue>strong{font-size:17px}
+  .calendarAvailabilityValue.secondary>strong{font-size:15px}
+  .calendarAvailabilityValue>small{font-size:10px}
+  .calendarAvailabilityFoot{align-items:flex-start;flex-direction:column;gap:8px}
+  .scheduleSection.panel{padding:14px}
+  .scheduleSectionHead{grid-template-columns:minmax(0,1fr);gap:10px}
+  .scheduleBrowserGrid{grid-template-columns:minmax(0,1fr);gap:11px}
+  .scheduleCostList{max-height:min(48vh,390px)}
+}
+@media(max-width:390px){
+  .calendarAvailabilityValues{grid-template-columns:minmax(0,1fr);gap:12px}
+  .calendarAvailabilityValue>strong,.calendarAvailabilityValue.secondary>strong{font-size:18px}
+  .scheduleSection.panel{padding:12px}
+  .scheduleCostItem{grid-template-columns:minmax(0,1fr) auto;}
+}
+
+/* Compras: experiencia progresiva, precios históricos y controles táctiles. */
+.shoppingModule{display:grid;gap:16px;min-width:0;color:var(--ink)}
+.shoppingModule h2,.shoppingModule h3,.shoppingModule p{margin-top:0}
+.shoppingHero{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,.9fr);align-items:center;gap:18px;padding:20px}
+.shoppingHero h2{margin:4px 0 5px;font-size:clamp(22px,2.2vw,29px);letter-spacing:-.5px}
+.shoppingHero p,.shoppingSectionHead p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
+.shoppingEyebrow{color:#526882;font-size:11px;font-weight:800;letter-spacing:.1em}
+.shoppingStart{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+.shoppingStart label,.shoppingModule label{display:grid;gap:6px;min-width:0;color:#465970;font-size:14px;font-weight:700}
+.shoppingStart select,.shoppingModule input:not([type=checkbox]),.shoppingModule select,.shoppingModule textarea{box-sizing:border-box;width:100%;min-width:0;min-height:44px;border:1px solid #d3dbe6;border-radius:9px;background:#fff;color:#1f2d3d;padding:10px 11px;font:inherit;font-size:14px}
+.shoppingModule textarea{min-height:78px;resize:vertical;line-height:1.45}
+.shoppingModule input:focus-visible,.shoppingModule select:focus-visible,.shoppingModule textarea:focus-visible,.shoppingModule button:focus-visible,.shoppingModule summary:focus-visible{outline:3px solid #9bbaf5;outline-offset:2px}
+.shoppingStartButton{grid-column:1/-1;justify-content:center;min-height:48px}
+.shoppingLiveBadge{display:flex;align-items:center;gap:10px;min-height:44px;padding:10px 13px;border-radius:12px;background:#eff8f2;color:#1e5b38}
+.shoppingLiveBadge>div{display:grid;gap:3px}.shoppingLiveBadge small{color:#4f6c5b;font-size:12px}
+.shoppingStatusDot{display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;background:#9aa7b5}
+.shoppingStatusDot.active,.shoppingStatusDot.purchased{background:#20804b}.shoppingStatusDot.partial{background:#c1871d}.shoppingStatusDot.unavailable,.shoppingStatusDot.omitted{background:#8b96a3}
+.shoppingWorkspace{display:grid;grid-template-columns:minmax(0,1.24fr) minmax(320px,.76fr);align-items:start;gap:16px}
+.shoppingWorkColumn,.shoppingCartColumn{display:grid;gap:14px;min-width:0}
+.shoppingPanel,.shoppingListsPanel,.shoppingSuggestionsPanel,.shoppingHistoryPanel,.shoppingAdminPanel,.shoppingCartPanel,.shoppingCategoryPanel{min-width:0;padding:16px}
+.shoppingSectionHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:13px}
+.shoppingSectionHead h2,.shoppingCartHead h2{margin:0;font-size:18px;letter-spacing:-.2px}
+.shoppingSectionHead p{margin-top:4px}
+.shoppingSectionHead>span,.shoppingCountBadge{flex:none;padding:5px 9px;border-radius:999px;background:#f1f4f8;color:#44556b;font-size:12px;font-weight:700}
+.shoppingSearch{display:flex!important;grid-template-columns:none!important;align-items:center;gap:9px!important;min-height:48px;margin:12px 0;padding:0 12px;border:1px solid #cfd8e5;border-radius:12px;background:#fff;color:#53677e!important}
+.shoppingSearch input{border:0!important;outline:0!important;box-shadow:none!important;padding:10px 0!important}
+.shoppingSearch input:focus-visible{outline:0!important}
+.shoppingSearchResults{display:grid;gap:6px;max-height:330px;overflow:auto;margin:8px 0 10px;padding-right:2px}
+.shoppingSearchResults button{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:54px;padding:9px 11px;border:1px solid #e0e6ee;border-radius:10px;background:#fff;text-align:left;color:var(--ink);cursor:pointer}
+.shoppingSearchResults button:hover{border-color:#9db7e7;background:#f8fbff}
+.shoppingSearchResults button>span:first-child{display:grid;gap:3px;min-width:0}.shoppingSearchResults b,.shoppingSearchResults small{overflow-wrap:anywhere}.shoppingSearchResults small{color:var(--muted);font-size:12px}
+.shoppingCandidateBadge{flex:none;padding:5px 8px;border-radius:7px;background:#edf3ff;color:#315a9b;font-size:12px;font-weight:750}
+.shoppingEmptyHint{margin:10px 0;padding:12px;border-radius:9px;background:#f7f9fc;color:#637286;font-size:13px;line-height:1.5}
+.shoppingInlineNotice{margin-bottom:10px;padding:10px 12px;border:1px solid #d8e5f6;border-radius:9px;background:#f5f9ff;color:#405c7d;font-size:13px;line-height:1.45}
+.shoppingListAddControls{display:grid;grid-template-columns:minmax(0,1fr) 90px auto;align-items:end;gap:8px;margin:10px 0;padding:11px;border:1px solid #dce5f2;border-radius:10px;background:#f9fbfe}
+.shoppingListAddControls button,.shoppingListAddControls input{min-height:44px}
+.shoppingExactPricePanel{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin:10px 0;padding:11px;border:1px solid #e1e7ef;border-radius:11px;background:#fbfcfe}
+.shoppingExactPricePanel>div:first-child{display:grid;align-content:center;gap:4px}.shoppingExactPricePanel>div:first-child small,.shoppingExactPriceRow small{color:var(--muted);font-size:12px;line-height:1.35}
+.shoppingExactPriceRow{display:grid;gap:4px;padding:9px;border:1px solid #e5eaf1;border-radius:8px;background:#fff;font-size:13px}.shoppingExactPriceRow b{font-size:16px}
+.shoppingAddFree{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;margin-top:13px;padding-top:12px;border-top:1px solid #e8edf3}
+.shoppingAddFree>label:first-child{grid-column:1/-1}
+.shoppingAddFree>.shoppingCheck{grid-column:1/-1}
+.shoppingAddFree>button{min-height:44px}
+.shoppingProgressiveDetails{grid-column:1/-1;padding:10px 11px;border:1px solid #e0e6ee;border-radius:10px;background:#fbfcfe}
+.shoppingProgressiveDetails summary{min-height:28px;color:#3d5776;font-size:13px;font-weight:700;cursor:pointer}
+.shoppingFormGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin:12px 0}
+.shoppingWideField{grid-column:1/-1}
+.shoppingCreateList{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:end;gap:9px;margin-bottom:14px}
+.shoppingCheck{display:flex!important;grid-template-columns:none!important;align-items:center;gap:8px!important;color:#4d5e72!important;font-size:13px!important;font-weight:600!important;line-height:1.4}
+.shoppingCheck input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;accent-color:#315f9f}
+.shoppingListCards{display:grid;gap:9px}
+.shoppingListCard{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px 12px;padding:12px;border:1px solid #e2e8ef;border-radius:11px;background:#fff}
+.shoppingListCard>div:first-child{display:grid;gap:4px;min-width:0}.shoppingListCard small{color:var(--muted);font-size:12px}
+.shoppingListCard.expanded{border-color:#b9cbe2;box-shadow:0 2px 10px #1b35500a}
+.shoppingListToggle{display:flex;align-items:center;justify-content:space-between;gap:12px;grid-column:1/-1;width:100%;min-width:0;min-height:52px;padding:3px 2px;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;touch-action:manipulation}
+.shoppingListToggle>span:first-child{display:grid;gap:5px;min-width:0}.shoppingListToggle b{font-size:15px;overflow-wrap:anywhere}.shoppingListToggle small{line-height:1.4}
+.shoppingListStateBadge{width:fit-content;padding:3px 8px;border-radius:999px;background:#eef3f9;color:#49617c;font-size:11px;font-weight:700}
+.shoppingListToggleState{display:flex;align-items:center;gap:7px;flex:none;color:#365c91;font-size:12px;font-weight:750}
+.shoppingListToggleState>span{display:grid;place-items:center;width:27px;height:27px;border:1px solid #d4e0ee;border-radius:50%;background:#f5f8fc;font-size:19px;line-height:1}
+.shoppingListCardActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.shoppingListCardActions button,.shoppingCreateList button,.shoppingAdminContent button{min-height:40px}
+.shoppingListDetails{display:grid;grid-column:1/-1;gap:10px;min-width:0}
+.shoppingListItemPreview{grid-column:1/-1;display:grid;gap:6px;padding-top:8px;border-top:1px solid #edf0f4}
+.shoppingListItemPreview>div{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(115px,.5fr);align-items:center;gap:8px;padding:5px 0;font-size:13px}
+.shoppingListItemPreview>div>span:first-child{overflow-wrap:anywhere;font-weight:650}.shoppingListItemPreview>div>span:nth-child(2){color:var(--muted);font-size:12px}
+.shoppingListCostCompare{grid-column:1/-1;display:grid;gap:7px;margin-top:3px;padding:11px;border-radius:10px;background:#f7f9fc}
+.shoppingListCostCompare>b{font-size:13px}.shoppingListCostCompare>small{color:var(--muted);font-size:12px;line-height:1.4}
+.shoppingListCostRow{display:flex;justify-content:space-between;gap:10px;font-size:13px}.shoppingListCostRow b{text-align:right}
+.shoppingSuggestionsPanel .shoppingSectionHead{margin-bottom:8px}.shoppingSuggestionRows{display:grid;gap:6px}
+.shoppingSuggestionRows>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #edf0f4}
+.shoppingSuggestionRows>div>span{display:grid;gap:3px;min-width:0}.shoppingSuggestionRows small,.shoppingSuggestionHint{color:var(--muted);font-size:12px;line-height:1.4}.shoppingSuggestionRows button{flex:none;min-height:40px}
+.shoppingDisclosureButton{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:2px 0;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.shoppingDisclosureButton>span:first-child{display:grid;gap:3px}.shoppingDisclosureButton small{color:var(--muted);font-size:12px;line-height:1.4}
+.shoppingDisclosureButton>span:last-child{font-size:20px;font-weight:700;color:#52677f}
+.shoppingHistoryContent,.shoppingAdminContent{display:grid;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid #e8edf3}
+.shoppingHistoryRows{display:grid;gap:6px}.shoppingHistoryRows>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:9px;border:1px solid #e7ebf1;border-radius:9px;font-size:13px}
+.shoppingHistoryRows small{grid-column:1/-1;color:var(--muted);font-size:12px}
+.shoppingReceiptRow{display:flex;justify-content:space-between;gap:9px;padding:8px 10px;border-radius:9px;background:#f8f9fb;font-size:13px}
+.shoppingAdminContent h3{margin:0;font-size:15px}.shoppingAdminContent .shoppingLineEditor{padding:13px;border:1px solid #e3e8ef;border-radius:11px;background:#fbfcfe}
+.shoppingSettingsNav{display:flex;gap:7px;overflow-x:auto;margin:0 -2px;padding:2px 2px 8px;overscroll-behavior-inline:contain;scrollbar-width:thin}
+.shoppingSettingsNav button{flex:none;min-height:46px;padding:8px 12px;border:1px solid #dbe3ed;border-radius:10px;background:#fff;color:#465a72;font:inherit;font-size:13px;font-weight:650;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.shoppingSettingsNav button.active{border-color:#adc5e5;background:#eef5ff;color:#214f91;box-shadow:inset 0 0 0 1px #dce9fa}
+.shoppingSettingsPanel{min-width:0}
+.shoppingCartPanel{position:sticky;top:14px}.shoppingCartHead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:13px}
+.shoppingCartHead h2{margin:3px 0 4px}.shoppingCartHead small{color:var(--muted);font-size:12px}
+.shoppingLiveBadge.compact{min-height:30px;padding:6px 9px;font-size:12px;white-space:nowrap}
+.shoppingStoreControls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding-bottom:12px;border-bottom:1px solid #e9edf2}
+.shoppingCartMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px 0}
+.shoppingCartMetrics>div{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid #e6ebf1;border-radius:9px;background:#fafbfd}
+.shoppingCartMetrics span{color:#59697e;font-size:12px;line-height:1.35}.shoppingCartMetrics b{font-size:15px;overflow-wrap:anywhere}
+.shoppingCartTotal{grid-column:1/-1;background:#eef4ff!important;border-color:#d4e1f8!important}.shoppingCartTotal b{font-size:20px;color:#214f91}
+.shoppingCartWarnings{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}.shoppingCartWarnings span{padding:5px 8px;border-radius:999px;background:#fff4df;color:#795618;font-size:12px;line-height:1.3}
+.shoppingCartStatusFilters{display:flex;gap:7px;overflow-x:auto;margin:12px -2px 8px;padding:2px 2px 7px;overscroll-behavior-inline:contain;scrollbar-width:thin}
+.shoppingCartStatusFilters button{display:flex;align-items:center;gap:8px;flex:none;min-height:44px;padding:7px 10px;border:1px solid #dbe3ed;border-radius:999px;background:#fff;color:#485b71;font:inherit;font-size:12px;font-weight:650;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.shoppingCartStatusFilters button.active{border-color:#adc5e5;background:#eef5ff;color:#214f91}
+.shoppingCartStatusFilters button span,.shoppingStatusGroup>h3 span{display:grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#edf1f6;color:#4a5f77;font-size:11px;font-weight:750}
+.shoppingOmissionNotice{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0;padding:8px 10px;border:1px solid #eee0bd;border-radius:10px;background:#fff9e9;color:#6e571e;font-size:12px;line-height:1.4}
+.shoppingOmissionNotice button{min-height:38px;flex:none}
+.shoppingCartLines{display:grid;gap:13px;max-height:60vh;overflow:auto;overscroll-behavior:contain;padding-right:2px;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+.shoppingStatusGroup{display:grid;gap:8px;min-width:0}
+.shoppingStatusGroup>h3{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 0;padding:8px 10px;border-radius:9px;background:#f1f5fa;color:#334c68;font-size:14px}
+.shoppingStatusGroup.status-purchased>h3{background:#eff8f1;color:#316543}.shoppingStatusGroup.status-unavailable>h3{background:#fff4e8;color:#81531e}.shoppingStatusGroup.status-partial>h3{background:#f4f0ff;color:#5f4a83}.shoppingStatusGroup.status-omitted>h3{background:#f5f5f5;color:#656a72}
+.shoppingAisleGroup{display:grid;gap:7px}.shoppingAisleGroup h4{margin:2px 0 0;padding:4px 4px;color:#53657b;font-size:12px;font-weight:700}
+.shoppingLine{min-width:0;padding:10px;border:1px solid #e0e6ee;border-radius:11px;background:#fff}.shoppingLine.purchased{border-color:#d5eadc;background:#fbfefc}
+.shoppingLineMain{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.shoppingLineIdentity{display:flex;align-items:flex-start;gap:8px;min-width:0}.shoppingLineIdentity .shoppingStatusDot{margin-top:5px}
+.shoppingLineIdentity>div{display:grid;gap:3px;min-width:0}.shoppingLineIdentity b{overflow-wrap:anywhere;font-size:14px}.shoppingLineIdentity small{color:var(--muted);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.shoppingLineIdentity .shoppingSubstitution{color:#815b14;font-weight:700}
+.shoppingLineValue{display:grid;gap:2px;justify-items:end;white-space:nowrap}.shoppingLineValue span{color:var(--muted);font-size:11px}.shoppingLineValue b{font-size:15px}
+.shoppingLineActions{grid-column:1/-1;display:flex;align-items:center;justify-content:flex-end;gap:7px}.shoppingLineActions select{width:auto;min-width:145px;min-height:40px}
+.shoppingIconButton{display:inline-grid;place-items:center;min-width:44px;min-height:44px;border:1px solid #d9e1eb;border-radius:9px;background:#fff;color:#315a91;cursor:pointer}
+.shoppingLineMeta{display:flex;flex-wrap:wrap;gap:5px 10px;margin-top:7px;color:#56677d;font-size:12px}.shoppingLineEditor{display:grid;gap:8px;margin-top:11px;padding-top:10px;border-top:1px solid #e7ebf0}
+.shoppingLineMeta .shoppingKnownAisle,.shoppingLineMeta .shoppingUnknownAisle{padding:3px 7px;border-radius:999px;background:#eef3f9;color:#465e7a;font-size:11px;font-weight:700}.shoppingLineMeta .shoppingUnknownAisle{background:#f3f3f1;color:#6a6353}
+.shoppingLabelEditor{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,.55fr);gap:9px}.shoppingLabelEditor label span{color:var(--muted);font-size:12px;font-weight:500}
+.shoppingEditorActions{display:flex;justify-content:flex-end;gap:8px;margin-top:5px}.shoppingEditorActions button{min-height:44px}
+.shoppingCartEmpty{display:grid;justify-items:center;gap:8px;padding:30px 15px;color:#62738a;text-align:center}.shoppingCartEmpty b{color:#344b66;font-size:15px}.shoppingCartEmpty span{font-size:13px}
+.shoppingCartFooter{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-top:13px;padding-top:12px;border-top:1px solid #e8edf3}.shoppingCartFooter button{min-height:44px}
+.shoppingCategoryChips{display:flex;flex-wrap:wrap;gap:6px}.shoppingCategoryChips>span{display:inline-flex;align-items:center;gap:5px;padding:6px 9px;border:1px solid #e0e6ee;border-radius:999px;background:#fff;color:#45566c;font-size:12px}.shoppingCategoryChips small{color:#7b6a41;font-size:10px}.shoppingCategoryChips .reserved{background:#faf8f0}
+.shoppingModule [hidden]{display:none!important}
+.shoppingSectionNav{display:flex;gap:7px;overflow-x:auto;padding:2px 1px 7px;overscroll-behavior-inline:contain;scrollbar-width:thin}
+.shoppingSectionNav button{flex:none;min-height:46px;padding:9px 14px;border:1px solid #dce4ef;border-radius:11px;background:#fff;color:#465970;font:inherit;font-size:13px;font-weight:750;cursor:pointer;white-space:nowrap}
+.shoppingSectionNav button.active{border-color:#b6c9ef;background:#edf3ff;color:#244f91;box-shadow:inset 0 0 0 1px #d4e1f8}
+.shoppingSectionNav button:focus-visible,.shoppingCategoryJumps button:focus-visible,.shoppingCatalogProduct button:focus-visible,.shoppingCategoryManager button:focus-visible,.shoppingReviewRows button:focus-visible{outline:3px solid #9bbaf5;outline-offset:2px}
+.shoppingCatalogPanel{min-width:0;padding:18px}
+.shoppingCatalogHead{align-items:flex-start;gap:16px}
+.shoppingCatalogHead h2{margin:4px 0;font-size:20px}
+.shoppingCatalogControls{display:grid;grid-template-columns:repeat(2,minmax(150px,1fr));align-items:end;gap:9px;min-width:min(100%,460px)}
+.shoppingCatalogControls label{font-size:12px!important}
+.shoppingCatalogControls button{min-height:44px}
+.shoppingCatalogPanel>.shoppingSearch{margin:10px 0 12px}
+.shoppingCatalogNotice{margin:7px 0;padding:9px 12px;border-radius:9px;background:#eef8f1;color:#205a37;font-size:13px}
+.shoppingCategoryJumps{display:flex;gap:7px;overflow-x:auto;margin:5px 0 16px;padding:3px 1px 8px;overscroll-behavior-inline:contain;scrollbar-width:thin}
+.shoppingCategoryJumps button{display:inline-flex;align-items:center;gap:7px;flex:none;min-height:42px;padding:8px 11px;border:1px solid #dce4ed;border-radius:999px;background:#fff;color:#40556f;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.shoppingCategoryJumps button span{display:grid;place-items:center;min-width:21px;height:21px;padding:0 5px;border-radius:999px;background:#f1f4f8;color:#53677f;font-weight:750}
+.shoppingCatalogGroups{display:grid;gap:16px}
+.shoppingCatalogGroup{min-width:0;scroll-margin-top:12px}
+.shoppingCatalogGroupHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:7px 1px;border-bottom:1px solid #e8edf3}
+.shoppingCatalogGroupHead h3{margin:0;color:#283b53;font-size:16px}
+.shoppingCatalogGroupHead span{color:#68798d;font-size:12px}
+.shoppingUnclassifiedNote{margin:8px 0;color:#66778c;font-size:12px;line-height:1.45}
+.shoppingCatalogRows{display:grid;gap:7px;margin-top:8px}
+.shoppingCatalogProduct{min-width:0;padding:10px 12px;border:1px solid #e1e7ef;border-radius:11px;background:#fff}
+.shoppingCatalogProductMain{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.shoppingCatalogProductMain>div{display:grid;gap:3px;min-width:0}
+.shoppingCatalogProductMain b{font-size:14px;overflow-wrap:anywhere}
+.shoppingCatalogProductMain small{color:#748298;font-size:12px}
+.shoppingCatalogProduct button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;min-height:44px;padding:8px 12px}
+.shoppingCatalogOptions{margin:8px 0 0;padding-top:7px;border-top:1px solid #edf0f4}
+.shoppingCatalogOptions summary{min-height:36px;padding:8px 3px;color:#3d5776;font-size:13px;font-weight:700;cursor:pointer}
+.shoppingCatalogOptions>div{display:grid;gap:6px}
+.shoppingCatalogOptions>div>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:8px;background:#f8fafc}
+.shoppingCatalogOptions>div>div>span{min-width:0;color:#52647c;font-size:12px;overflow-wrap:anywhere}
+.shoppingCatalogOptions button{min-height:40px}
+.shoppingCategoryManager,.shoppingCategoryReview{display:grid;gap:10px;margin-top:19px;padding-top:16px;border-top:1px solid #e8edf3}
+.shoppingCategoryManager h3,.shoppingCategoryReview h3{margin:0;font-size:15px}
+.shoppingCategoryManager>p,.shoppingCategoryReview>div>p{margin:0;color:#66778c;font-size:12px;line-height:1.45}
+.shoppingCategoryForm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:9px;padding:11px;border:1px solid #e1e7ef;border-radius:10px;background:#fafbfd}
+.shoppingCategoryForm>div{display:flex;gap:7px}.shoppingCategoryForm button{min-height:44px}
+.shoppingManagedCategories{display:grid;gap:6px;max-height:360px;overflow:auto;overscroll-behavior:contain}
+.shoppingManagedCategories>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid #e8edf3;border-radius:9px;background:#fff}
+.shoppingManagedCategories>div>span{display:grid;gap:3px;min-width:0}.shoppingManagedCategories small{color:#68798d;font-size:12px}
+.shoppingManagedCategories>div>div{display:flex;flex:none;gap:6px}.shoppingManagedCategories button{min-height:40px}
+.shoppingCategoryReview>label{max-width:440px}
+.shoppingReviewRows{display:grid;gap:7px;max-height:72vh;overflow:auto;padding-right:2px;overscroll-behavior:contain}
+.shoppingReviewRows>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,.8fr) auto;align-items:end;gap:10px;padding:10px;border:1px solid #e5eaf1;border-radius:10px;background:#fff}
+.shoppingReviewRows>div>span{display:grid;gap:4px;min-width:0;align-self:center}.shoppingReviewRows b{font-size:13px;overflow-wrap:anywhere}.shoppingReviewRows small{color:#718198;font-size:11px}
+.shoppingReviewRows label{font-size:12px!important}.shoppingReviewRows button{min-height:44px}
+.shoppingWorkspace:not([data-view="cart"]){grid-template-columns:minmax(0,1fr)}
+.shoppingWorkspace:not([data-view="cart"]) .shoppingWorkColumn,.shoppingWorkspace:not([data-view="cart"]) .shoppingCartColumn{display:contents}
+@media(max-width:1000px){.shoppingWorkspace{grid-template-columns:minmax(0,1fr)}.shoppingCartPanel{position:static}.shoppingCartLines{max-height:none;overflow:visible;overscroll-behavior:auto;touch-action:pan-y;-webkit-overflow-scrolling:auto}.shoppingHero{grid-template-columns:1fr}}
+@media(max-width:640px){.shoppingModule{gap:11px}.shoppingHero,.shoppingPanel,.shoppingListsPanel,.shoppingSuggestionsPanel,.shoppingHistoryPanel,.shoppingAdminPanel,.shoppingCartPanel,.shoppingCategoryPanel{padding:13px}.shoppingStart{grid-template-columns:1fr}.shoppingStartButton{grid-column:auto}.shoppingSectionHead{align-items:flex-start}.shoppingSectionHead h2,.shoppingCartHead h2{font-size:17px}.shoppingListAddControls{grid-template-columns:minmax(0,1fr) 76px}.shoppingListAddControls button{grid-column:1/-1}.shoppingAddFree{grid-template-columns:1fr}.shoppingAddFree>label:first-child{grid-column:auto}.shoppingFormGrid,.shoppingStoreControls,.shoppingLabelEditor{grid-template-columns:1fr}.shoppingWideField{grid-column:auto}.shoppingCreateList{grid-template-columns:1fr}.shoppingCreateList button{width:100%}.shoppingListCard{grid-template-columns:1fr}.shoppingListCardActions{justify-content:flex-start}.shoppingListCardActions button{flex:1 1 100px}.shoppingListItemPreview>div{grid-template-columns:minmax(0,1fr) auto}.shoppingListItemPreview>div select{grid-column:1/-1}.shoppingSuggestionRows>div{align-items:flex-start;flex-direction:column}.shoppingSuggestionRows button{width:100%}.shoppingLineMain{grid-template-columns:minmax(0,1fr) auto}.shoppingLineActions{justify-content:flex-start}.shoppingLineActions select{flex:1;min-width:0}.shoppingCartMetrics{gap:6px}.shoppingCartMetrics>div{padding:8px}.shoppingCartMetrics b{font-size:14px}.shoppingCartTotal b{font-size:18px}.shoppingCartWarnings{display:grid}.shoppingCartWarnings span{width:fit-content;max-width:100%}.shoppingCartFooter{display:grid;grid-template-columns:1fr}.shoppingCartFooter button{width:100%}.shoppingHistoryRows>div{grid-template-columns:minmax(0,1fr) auto}.shoppingReceiptRow{align-items:flex-start;flex-direction:column}}
+@media(max-width:380px){.shoppingLineMain{grid-template-columns:1fr}.shoppingLineValue{justify-items:start}.shoppingListItemPreview>div{grid-template-columns:1fr}.shoppingListItemPreview>div select{grid-column:auto}.shoppingExactPricePanel{grid-template-columns:1fr}}
+@media(max-width:720px){.shoppingCatalogPanel{padding:13px}.shoppingCatalogHead{display:grid}.shoppingCatalogControls{grid-template-columns:1fr;min-width:0;width:100%}.shoppingCatalogControls button{width:100%}.shoppingCatalogPanel>.shoppingSearch{margin-top:4px}.shoppingCategoryJumps{margin-inline:-3px}.shoppingCatalogGroupHead{align-items:flex-start;flex-direction:column;gap:3px}.shoppingCatalogProduct{padding:9px}.shoppingCatalogProductMain{align-items:flex-start}.shoppingCatalogProductMain>div{padding-top:3px}.shoppingCatalogProductMain button{min-width:82px}.shoppingCatalogOptions>div>div{align-items:flex-start;flex-direction:column}.shoppingCatalogOptions button{width:100%}.shoppingCategoryForm{grid-template-columns:1fr}.shoppingCategoryForm>div{display:grid;grid-template-columns:1fr 1fr}.shoppingCategoryForm button{width:100%}.shoppingManagedCategories>div{align-items:flex-start;flex-direction:column}.shoppingManagedCategories>div>div{width:100%}.shoppingManagedCategories button{flex:1}.shoppingReviewRows>div{grid-template-columns:1fr;align-items:stretch}.shoppingReviewRows button{width:100%}.shoppingSectionNav{margin-inline:-2px}.shoppingSectionNav button{min-height:48px;padding-inline:12px}}
+@media(max-width:380px){.shoppingCatalogProductMain{align-items:stretch;flex-direction:column}.shoppingCatalogProductMain button{width:100%}.shoppingCategoryForm>div{grid-template-columns:1fr}.shoppingSectionNav button{font-size:12px;padding-inline:10px}}

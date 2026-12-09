@@ -1,0 +1,308 @@
+import type { FinanceState } from "./app-types.ts";
+import { calculateAccountBalance, calculateCommitments, obligationActiveForMonth } from "./finance-math.ts";
+import { calculateCashflowProjectionThroughDate, calculateExpectedIncomeDetailsThroughDate, type CashflowEvent, type ExpectedIncomeItem } from "./finance-projection.ts";
+
+export type FinanceAvailabilityBudgetRow = {
+  categoryId: string;
+  manualAssignedMinor: number;
+  manualBaseMinor: number;
+  manualAdditionalMinor: number;
+  obligationPlannedMinor: number;
+  effectiveAssignedMinor: number;
+  spentMinor: number;
+  goalAllocatedMinor: number;
+  remainingMinor: number;
+};
+export type FinanceAvailabilityExpenseObligation = {
+  occurrenceId: string;
+  obligationId: string;
+  categoryId: string | null;
+  dueDate: string;
+  expectedMinor: number;
+  paidMinor: number;
+  remainingMinor: number;
+  status: string;
+  commitmentTreatment: "monthly_category_envelope" | "monthly_uncategorized_envelope" | "prior_month_arrears_envelope" | "excluded_closed";
+};
+
+export type FinanceAvailabilityAtDate = {
+  status: "available" | "insufficient_history";
+  asOfDate: string;
+  includeUncertain: boolean;
+  liquidMinor: number | null;
+  committedMinor: number | null;
+  uncommittedMinor: number | null;
+  afterIncomeMinor: number | null;
+  excludedIncomeMinor: number;
+  budgetRemainingMinor: number | null;
+  obligationReservedMinor: number | null;
+  goalReservedMinor: number | null;
+  safetyMinor: number | null;
+  flowMinor: number | null;
+  confirmedIncomeMinor: number | null;
+  confirmedExpenseDebitMinor: number | null;
+  budgetMonth: string;
+  coveredByBudgetMinor: number | null;
+  budgetBreakdown: FinanceAvailabilityBudgetRow[];
+  expenseObligations: FinanceAvailabilityExpenseObligation[];
+  expectedIncome: ExpectedIncomeItem[];
+  excludedIncome: ExpectedIncomeItem[];
+  closedIncome: ExpectedIncomeItem[];
+  cashflowMode: "confirmed_history" | "projected" | null;
+  cashflowProjectedMinor: number | null;
+  cashflowChangeMinor: number | null;
+  cashflowEvents: CashflowEvent[];
+  cashflowDetailsTruncated: boolean;
+  reason?: string;
+};
+
+function validDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`))
+    && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+function day(value: string | null | undefined) { return value?.slice(0, 10) || ""; }
+function isBeforeCutoff(value: string | null | undefined, asOfDate: string) {
+  const date = day(value || "");
+  return validDate(date) && date <= asOfDate;
+}
+
+function historicalLimitation(finance: FinanceState, asOfDate: string, today: string) {
+  const accounts = finance.accounts.filter((account) => !account.archived && account.type !== "credit");
+  if (accounts.length === 0) return "No hay cuentas líquidas para reconstruir el saldo.";
+  if (accounts.some((account) => !validDate(account.openingBalanceDate))) {
+    return "Una cuenta no conserva una fecha de saldo inicial válida.";
+  }
+  if (asOfDate < today && accounts.some((account) => !validDate(day(account.createdAt)) || day(account.createdAt) > asOfDate)) {
+    return "Una cuenta se incorporó después de la fecha consultada; su saldo histórico no puede reconstruirse con certeza.";
+  }
+  if (asOfDate < today && finance.accounts.some((account) => account.type !== "credit"
+    && day(account.createdAt) <= asOfDate && account.openingBalanceDate <= asOfDate
+    && !isBeforeCutoff(account.updatedAt, asOfDate))) {
+    return "Una cuenta cambió después de la fecha consultada y no hay una versión histórica del saldo inicial.";
+  }
+  if (accounts.some((account) => account.openingBalanceDate <= asOfDate && account.currency !== "DOP")) {
+    return "Hay cuentas líquidas en una moneda distinta de DOP y el sistema no dispone de una conversión histórica para esa fecha.";
+  }
+
+  // Current rows are not historical snapshots. If a relevant row changed after the
+  // requested day, fail closed instead of presenting today's configuration as past truth.
+  if (asOfDate < today) {
+    const archivedAccountsWithoutDate = finance.accounts.filter((account) => account.archived && account.type !== "credit"
+      && account.createdAt.slice(0, 10) <= asOfDate && account.openingBalanceDate <= asOfDate)
+      .some((account) => !finance.audits.some((audit) => audit.entityType === "account" && audit.entityId === account.id && audit.action === "archived"));
+    if (archivedAccountsWithoutDate) return "No se conoce la fecha de archivo de una cuenta líquida.";
+    if (!isBeforeCutoff(finance.settings.updatedAt, asOfDate)) {
+      return "La configuración financiera cambió después de la fecha consultada.";
+    }
+    if (finance.budgetAllocations.some((row) => row.month === asOfDate.slice(0, 7)
+      && (!isBeforeCutoff(row.createdAt, asOfDate) || !isBeforeCutoff(row.updatedAt, asOfDate)))) {
+      return "Una asignación presupuestaria del mes se creó o modificó después de la fecha consultada.";
+    }
+    const relevantOccurrences = finance.occurrences.filter((row) => row.dueDate <= asOfDate || row.dueDate.startsWith(asOfDate.slice(0, 7)));
+    const occurrenceIds = new Set(relevantOccurrences.map((row) => row.id));
+    const relevantObligationIds = new Set([
+      ...relevantOccurrences.map((row) => row.obligationId),
+      ...finance.obligations.filter((row) => row.kind === "expense" && row.active && row.reservedMinor > 0).map((row) => row.id),
+    ]);
+    if (finance.obligations.some((row) => relevantObligationIds.has(row.id)
+      && !isBeforeCutoff(row.updatedAt, asOfDate))) {
+      return "Una obligación con vencimientos aplicables cambió después de la fecha consultada.";
+    }
+    if (finance.occurrences.some((row) => occurrenceIds.has(row.id)
+      && ((!isBeforeCutoff(row.createdAt, asOfDate)) || (!isBeforeCutoff(row.updatedAt, asOfDate))))) {
+      return "Un vencimiento aplicable se creó o modificó después de la fecha consultada.";
+    }
+    if (finance.goals.some((row) => !isBeforeCutoff(row.updatedAt, asOfDate))) {
+      return "Una meta cambió después de la fecha consultada y no hay una versión histórica completa.";
+    }
+    if (finance.goalEntries.some((row) => row.occurredOn <= asOfDate && !isBeforeCutoff(row.updatedAt, asOfDate))) {
+      return "Un aporte aplicable a una meta se modificó después de la fecha consultada.";
+    }
+    if (finance.transactions.some((row) => row.occurredOn <= asOfDate
+      && (!validDate(day(row.createdAt)) || day(row.createdAt) > asOfDate))) {
+      return "Hay movimientos fechados antes del corte, pero registrados después; no se puede afirmar el saldo histórico exacto.";
+    }
+    if (finance.transactions.some((row) => row.occurredOn <= asOfDate && row.status !== "voided"
+      && !isBeforeCutoff(row.updatedAt, asOfDate))) {
+      return "Un movimiento anterior al corte se editó después y no hay una versión histórica completa.";
+    }
+    if (finance.transactions.some((row) => row.occurredOn <= asOfDate && row.status === "voided" && !row.voidedAt)) {
+      return "Un movimiento anulado no conserva la fecha de anulación necesaria para reconstruir el corte.";
+    }
+    if (finance.audits.some((audit) => audit.occurredAt.slice(0, 10) > asOfDate
+      && ((audit.entityType === "transaction" && ["updated", "reclassified", "concept_reclassified", "voided"].includes(audit.action))
+        || (audit.entityType === "budget" && ["set", "updated", "addition_created", "reconciled", "deleted"].includes(audit.action))))) {
+      return "Hay cambios financieros posteriores que pueden alterar la clasificación o asignación histórica.";
+    }
+  }
+  return null;
+}
+
+/**
+ * Reconstructs available funds at a calendar-day cutoff using the same balance,
+ * budget, obligation, goal, and income functions used by Finance. Task estimates
+ * are intentionally absent: only ledger entries and real commitments participate.
+ */
+export function calculateFinanceAvailabilityAtDate(
+  finance: FinanceState,
+  asOfDate: string,
+  includeUncertain = true,
+  today = asOfDate,
+): FinanceAvailabilityAtDate {
+  const unavailable = (reason: string): FinanceAvailabilityAtDate => ({
+    status: "insufficient_history", asOfDate, includeUncertain, liquidMinor: null, committedMinor: null,
+    uncommittedMinor: null, afterIncomeMinor: null, excludedIncomeMinor: 0,
+    budgetRemainingMinor: null, obligationReservedMinor: null, goalReservedMinor: null, safetyMinor: null,
+    flowMinor: null, confirmedIncomeMinor: null, confirmedExpenseDebitMinor: null, budgetMonth: asOfDate.slice(0, 7), coveredByBudgetMinor: null, budgetBreakdown: [], expenseObligations: [],
+    expectedIncome: [], excludedIncome: [], closedIncome: [], cashflowMode: null, cashflowProjectedMinor: null,
+    cashflowChangeMinor: null, cashflowEvents: [], cashflowDetailsTruncated: false, reason,
+  });
+  if (!validDate(asOfDate)) return unavailable("La fecha consultada no es válida.");
+  const limitation = historicalLimitation(finance, asOfDate, today);
+  if (limitation) return unavailable(limitation);
+
+  const month = asOfDate.slice(0, 7);
+  const allTransactions = finance.transactions.map((transaction) => {
+    const voidedAfterCutoff = transaction.status === "voided" && transaction.voidedAt && day(transaction.voidedAt) > asOfDate;
+    return { ...transaction, asOfStatus: transaction.status === "confirmed" || voidedAfterCutoff ? "confirmed" : transaction.status };
+  }).filter((transaction) => transaction.occurredOn <= asOfDate && transaction.asOfStatus === "confirmed");
+  const balanceTransactions = allTransactions.map((transaction) => ({
+    type: transaction.type, accountId: transaction.accountId, destinationAccountId: transaction.destinationAccountId,
+    amountMinor: transaction.amountMinor, rechargeTaxMinor: transaction.rechargeTaxMinor || 0,
+    feeMinor: transaction.feeMinor, occurredOn: transaction.occurredOn, status: transaction.asOfStatus,
+  }));
+  const eligibleAccounts = finance.accounts.filter((account) => {
+    if (account.type === "credit" || account.openingBalanceDate > asOfDate || day(account.createdAt) > asOfDate) return false;
+    if (!account.archived) return true;
+    const archivedAt = finance.audits.find((audit) => audit.entityType === "account" && audit.entityId === account.id && audit.action === "archived")?.occurredAt;
+    return Boolean(archivedAt && archivedAt.slice(0, 10) > asOfDate);
+  });
+  const liquidMinor = eligibleAccounts.reduce((sum, account) => sum + calculateAccountBalance(
+    account.id, account.openingBalanceMinor, account.openingBalanceDate, asOfDate, balanceTransactions,
+  ), 0);
+
+  const paidByOccurrence = new Map<string, number>();
+  const allPaidByOccurrence = new Map<string, number>();
+  for (const transaction of allTransactions) {
+    if (!transaction.obligationOccurrenceId || (transaction.type !== "income" && transaction.type !== "expense")) continue;
+    paidByOccurrence.set(transaction.obligationOccurrenceId, (paidByOccurrence.get(transaction.obligationOccurrenceId) || 0) + transaction.amountMinor);
+  }
+  for (const transaction of finance.transactions) {
+    if (transaction.status !== "confirmed" || !transaction.obligationOccurrenceId || (transaction.type !== "income" && transaction.type !== "expense")) continue;
+    allPaidByOccurrence.set(transaction.obligationOccurrenceId, (allPaidByOccurrence.get(transaction.obligationOccurrenceId) || 0) + transaction.amountMinor);
+  }
+  if (finance.occurrences.some((occurrence) => (allPaidByOccurrence.get(occurrence.id) || 0) !== Math.max(0, occurrence.paidMinor))) {
+    return unavailable("El importe pagado de un vencimiento no concilia con sus movimientos confirmados vinculados.");
+  }
+  const occurrencesAtCutoff = finance.occurrences.map((occurrence) => {
+    const paidMinor = paidByOccurrence.get(occurrence.id) || 0;
+    const isCancelled = occurrence.status === "cancelled";
+    // A persisted paid state is a closed business decision. A shortfall remains
+    // historical variance; it must not reopen the occurrence as a forecast.
+    const status = isCancelled ? "cancelled" : occurrence.status === "paid" ? "paid"
+      : paidMinor >= occurrence.expectedMinor ? "paid" : paidMinor > 0 ? "partial" : "pending";
+    return { ...occurrence, paidMinor, status };
+  });
+
+  const periodTransactions = allTransactions.filter((transaction) => transaction.occurredOn.startsWith(month));
+  const spend = new Map<string, number>();
+  const goalSpend = new Map<string, number>();
+  const addSpend = (id: string | null, amount: number) => {
+    if (id === null) return;
+    spend.set(id, (spend.get(id) || 0) + amount);
+  };
+  for (const transaction of periodTransactions) {
+    if (transaction.type === "expense") {
+      addSpend(transaction.categoryId, transaction.amountMinor + (transaction.rechargeTaxMinor || 0));
+      addSpend(transaction.feeCategoryId, transaction.feeMinor);
+      if (transaction.goalReservationConsumedMinor > 0 && transaction.categoryId) {
+        goalSpend.set(transaction.categoryId, (goalSpend.get(transaction.categoryId) || 0) + transaction.goalReservationConsumedMinor);
+      }
+    } else if (transaction.type === "transfer") {
+      addSpend(transaction.feeCategoryId || transaction.categoryId, transaction.feeMinor);
+    }
+  }
+
+  const obligations = finance.obligations.filter((obligation) => !obligation.createdAt || day(obligation.createdAt) <= asOfDate);
+  const obligationById = new Map(obligations.map((obligation) => [obligation.id, obligation]));
+  const obligationPayments = periodTransactions.filter((transaction) => transaction.obligationOccurrenceId)
+    .map((transaction) => ({ occurrenceId: transaction.obligationOccurrenceId!, amountMinor: transaction.amountMinor, occurredOn: transaction.occurredOn, status: "confirmed" }));
+
+  // Unpaid prior-month expense occurrences remain real liabilities. Add their
+  // portion to this snapshot's commitment calculation without creating a budget row.
+  const arrearsByCategory = new Map<string, number>();
+  for (const occurrence of occurrencesAtCutoff) {
+    if (occurrence.dueDate >= `${month}-01` || occurrence.dueDate > asOfDate || occurrence.status === "cancelled") continue;
+    const obligation = obligationById.get(occurrence.obligationId);
+    if (!obligation || obligation.kind !== "expense" || !obligationActiveForMonth(obligation, occurrence.dueDate.slice(0, 7))) continue;
+    const paidBeforeMonth = allTransactions.filter((transaction) => transaction.obligationOccurrenceId === occurrence.id
+      && transaction.type === "expense" && transaction.occurredOn < `${month}-01`).reduce((sum, transaction) => sum + transaction.amountMinor, 0);
+    const amountToCoverInCurrentMonth = Math.max(0, occurrence.expectedMinor - paidBeforeMonth);
+    const categoryId = obligation.categoryId || "";
+    if (amountToCoverInCurrentMonth > 0) arrearsByCategory.set(categoryId, (arrearsByCategory.get(categoryId) || 0) + amountToCoverInCurrentMonth);
+  }
+  const budgets = finance.budgetAllocations.filter((allocation) => allocation.month === month)
+    .map((allocation) => ({ categoryId: allocation.categoryId, assignedMinor: allocation.assignedMinor, allocationType: allocation.allocationType }));
+  for (const [categoryId, assignedMinor] of arrearsByCategory) budgets.push({ categoryId, assignedMinor, allocationType: "additional" as const });
+
+  const goalReservedById = new Map<string, number>();
+  for (const entry of finance.goalEntries) {
+    if (entry.occurredOn > asOfDate) continue;
+    const voidedBeforeOrOnCutoff = entry.voidedAt && day(entry.voidedAt) <= asOfDate;
+    if (!voidedBeforeOrOnCutoff) goalReservedById.set(entry.goalId, (goalReservedById.get(entry.goalId) || 0) + entry.amountMinor);
+  }
+  for (const transaction of allTransactions) {
+    if (transaction.type === "expense" && transaction.goalId && transaction.goalReservationConsumedMinor > 0) {
+      goalReservedById.set(transaction.goalId, Math.max(0, (goalReservedById.get(transaction.goalId) || 0) - transaction.goalReservationConsumedMinor));
+    }
+  }
+  const goals = finance.goals.filter((goal) => !goal.createdAt || day(goal.createdAt) <= asOfDate).map((goal) => {
+    const reservedMinor = goalReservedById.get(goal.id) || 0;
+    return { id: goal.id, status: reservedMinor > 0 ? "active" : goal.status, reservedMinor, categoryId: goal.categoryId, coveredByBudget: goal.coveredByBudget };
+  });
+  const goalContributions = finance.goalEntries.filter((entry) => entry.occurredOn <= asOfDate && (!entry.voidedAt || day(entry.voidedAt) > asOfDate))
+    .map((entry) => ({ goalId: entry.goalId, amountMinor: entry.amountMinor, occurredOn: entry.occurredOn }));
+  const result = calculateCommitments({
+    // Availability protects the selected month's full budget horizon. Due dates
+    // shape cashflow, but do not make already-committed funds temporarily free.
+    month, liquidMinor, safetyMinor: finance.settings.safetyBufferMinor,
+    budgets, expenseSpendByCategory: spend, goalSpendByCategory: goalSpend,
+    obligations: obligations.map((item) => ({ id: item.id, kind: item.kind, active: item.active, stoppedFromMonth: item.stoppedFromMonth, reservedMinor: item.reservedMinor, categoryId: item.categoryId, coveredByBudget: item.coveredByBudget, reserveMonth: item.reserveMonth })),
+    obligationOccurrences: occurrencesAtCutoff.map((item) => ({ id: item.id, obligationId: item.obligationId, dueDate: item.dueDate, expectedMinor: item.expectedMinor, paidMinor: item.paidMinor, status: item.status })),
+    obligationPayments, goals, goalContributions,
+  });
+  const expectedIncome = calculateExpectedIncomeDetailsThroughDate(
+    obligations, occurrencesAtCutoff, asOfDate, includeUncertain,
+  );
+  const cashflow = calculateCashflowProjectionThroughDate(finance, asOfDate, today, includeUncertain, liquidMinor, 100);
+  const flowMinor = periodTransactions.reduce((sum, transaction) => sum + (transaction.type === "income" ? transaction.amountMinor
+    : transaction.type === "expense" ? -(transaction.amountMinor + (transaction.rechargeTaxMinor || 0) + transaction.feeMinor)
+      : transaction.type === "transfer" ? -transaction.feeMinor : 0), 0);
+  const confirmedIncomeMinor = allTransactions.filter((transaction) => transaction.type === "income").reduce((sum, transaction) => sum + transaction.amountMinor, 0);
+  const confirmedExpenseDebitMinor = allTransactions.filter((transaction) => transaction.type === "expense")
+    .reduce((sum, transaction) => sum + transaction.amountMinor + (transaction.rechargeTaxMinor || 0) + transaction.feeMinor, 0);
+  const expenseObligations: FinanceAvailabilityExpenseObligation[] = occurrencesAtCutoff.flatMap((occurrence) => {
+    const obligation = obligationById.get(occurrence.obligationId);
+    const dueMonth = occurrence.dueDate.slice(0, 7);
+    if (!obligation || obligation.kind !== "expense" || !obligationActiveForMonth(obligation, dueMonth) || dueMonth > month) return [];
+    const remainingMinor = occurrence.status === "paid" || occurrence.status === "cancelled" ? 0 : Math.max(0, occurrence.expectedMinor - occurrence.paidMinor);
+    const commitmentTreatment = occurrence.status === "paid" || occurrence.status === "cancelled" ? "excluded_closed"
+      : dueMonth < month ? "prior_month_arrears_envelope"
+        : obligation.categoryId ? "monthly_category_envelope" : "monthly_uncategorized_envelope";
+    return [{ occurrenceId: occurrence.id, obligationId: obligation.id, categoryId: obligation.categoryId, dueDate: occurrence.dueDate,
+      expectedMinor: occurrence.expectedMinor, paidMinor: occurrence.paidMinor, remainingMinor, status: occurrence.status, commitmentTreatment }];
+  });
+
+  return {
+    status: "available", asOfDate, includeUncertain, liquidMinor, committedMinor: result.committedMinor,
+    uncommittedMinor: result.uncommittedMinor, afterIncomeMinor: result.uncommittedMinor + expectedIncome.remainingMinor,
+    excludedIncomeMinor: expectedIncome.excludedMinor, budgetRemainingMinor: result.budgetRemainingMinor,
+    obligationReservedMinor: result.obligationReservedMinor, goalReservedMinor: result.goalReservedMinor,
+    safetyMinor: finance.settings.safetyBufferMinor, flowMinor, confirmedIncomeMinor, confirmedExpenseDebitMinor, budgetMonth: month,
+    coveredByBudgetMinor: result.coveredByBudgetMinor, budgetBreakdown: result.budgetRows, expenseObligations,
+    expectedIncome: expectedIncome.considered, excludedIncome: expectedIncome.excluded, closedIncome: expectedIncome.closed,
+    cashflowMode: cashflow.mode, cashflowProjectedMinor: cashflow.balanceMinor, cashflowChangeMinor: cashflow.changeMinor,
+    cashflowEvents: cashflow.events, cashflowDetailsTruncated: cashflow.truncated,
+  };
+}

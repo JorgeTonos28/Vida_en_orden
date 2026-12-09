@@ -1,4 +1,15 @@
-# Matriz de paridad MCP · corte 30 de noviembre de 2026
+# Matriz de paridad MCP
+
+## Estado vigente · 9 de diciembre de 2026
+
+El código MCP de la fuente productiva v84 se sincroniza con GitHub mediante el PR #61. La acción `finance.transaction.reclassify` forma parte del catálogo de propuestas y usa la autorización existente. La versión activa y el estado WebAuthn no se derivan de esta matriz. No se realizan escrituras financieras al sincronizar.
+
+Los casos y estados operativos de las secciones fechadas más abajo son evidencia histórica de sus respectivos cortes; no describen el runtime actual. El estado de los issues #51 y #54 permanece abierto y separado de esta sincronización.
+
+
+## Suplemento Sites-first · 2026-12-04
+
+La matriz fechada más abajo describe el código público de GitHub y conserva su corte histórico. La matriz histórica describe la cobertura de contratos MCP en el corte fechado a continuación; no certifica la publicación actual ni grants activos.
 
 Esta matriz describe el código vigente en GitHub y distingue la superficie MCP, las acciones internas y los flujos de la interfaz. La instalación privada del propietario mantiene su propio esquema y configuración; no se deben deducir desde este archivo.
 

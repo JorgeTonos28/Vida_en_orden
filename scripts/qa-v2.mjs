@@ -83,8 +83,12 @@ try {
   check(state.finance.goals.find((x) => x.id === goal.id)?.reservedMinor === pesos(40), "el gasto consume automáticamente la reserva vinculada");
   state = await post("finance.transaction.void", { id: goalExpense.id, reason: "QA reversión" });
   check(state.finance.goals.find((x) => x.id === goal.id)?.reservedMinor === pesos(90), "anular el gasto restaura la reserva de la meta");
-  state = await post("finance.budget.addition.create", { month: qaMonth, categoryId: homeCategory.id, concept: "QA adicional", assignedMinor: pesos(25) });
-  check(state.finance.budgetAllocations.some((x) => x.concept === "QA adicional" && x.allocationType === "additional"), "registra adicionales presupuestarios por concepto");
+  const forecastConceptName = `QA adicional ${stamp}`;
+  state = await post("finance.concept.create", { concept: forecastConceptName, categoryIds: [homeCategory.id] });
+  const forecastConcept = state.finance.concepts.find((x) => x.concept === forecastConceptName);
+  if (!forecastConcept) throw new Error("No se pudo confirmar el concepto sintético de QA");
+  state = await post("finance.budget.addition.create", { month: qaMonth, categoryId: homeCategory.id, conceptId: forecastConcept.id, assignedMinor: pesos(25) });
+  check(state.finance.budgetAllocations.some((x) => x.conceptId === forecastConcept.id && x.allocationType === "additional"), "registra adicionales presupuestarios por concepto");
 
   state = await post("finance.obligation.create", { title: `QA Servicio ${stamp}`, kind: "expense", expectedAmountMinor: pesos(200), reservedMinor: pesos(50), accountId: accountA.id, categoryId: homeCategory.id, frequency: "monthly", nextDueDate: qaDate(5) });
   const obligation = state.finance.obligations.find((x) => x.title === `QA Servicio ${stamp}`);

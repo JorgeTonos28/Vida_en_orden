@@ -1,30 +1,32 @@
 # Estado actual reproducible
 
-Actualizado el 2 de diciembre de 2026. Esta guía describe el estado público comprobable. La fuente de Sites, su configuración, hashes de artefactos y datos reales se mantienen en la ficha privada `.openai/sites-sync-state.json`.
+Actualizado el 9 de diciembre de 2026. Esta nota resume el estado público del código y la entrega. Los SHA privados completos, la configuración de runtime, el registro Sites, los artefactos y los datos de la instalación permanecen fuera de GitHub.
 
-## GitHub y fuente de Sites
+## Producción y fuente Sites
 
-- GitHub `main` está en `24d878751dd411be820f3d50f4d1f05b72027cd0`. PR #49 está fusionado y su CI de `main` terminó correctamente en el run `46761053000`, con todos los pasos aprobados y ninguno omitido.
-- La fuente remota interna y el registro privado se guardaron con el helper oficial de Sites y se verificaron al reabrir la fuente. El código y los documentos quedaron guardados sin guardar otra versión ni desplegar.
-- Los seis ajustes de compatibilidad de PR #49 están en GitHub `main` y en la fuente interna: navegación con `next/link`, binding booleano nullable como entero, actualizaciones de `ws`/`terser` y ajustes del lockfile; la diferencia en `lib/finance-projection.ts` era solo un salto de línea.
-- Las seis divergencias documentales anteriores se conservaron como historial y se armonizaron con el estado operativo, sin copiar encima del contenido histórico más completo de Sites.
+- La versión productiva del Site original es v84, basada en el código funcional verificado en el registro privado Sites-first. La v83 queda disponible como rollback.
+- La v84 incluye el refinamiento móvil de Compras del issue #60. El propietario confirmó personalmente la prueba táctil desde su teléfono.
+- La D1 productiva está en v19, instalada antes de esta sincronización. Este trabajo de GitHub no ejecuta DDL, migraciones ni escrituras en D1.
+- El issue #58 quedó validado con 128 productos distribuidos en 22 categorías, según confirmación del propietario. Los registros reales permanecen en D1 y no se exportan.
+- Las correcciones del respaldo lógico y su documentación se incorporaron en v83. El código de respaldo no contiene un respaldo real ni datos del propietario.
 
-## Site productivo y esquema
+## Funcionalidades incluidas
 
-- La versión productiva vigente sigue siendo v71 y su deployment figura como exitoso. Se conservan la audiencia owner-only y el binding privado `DB`; en este cierre no se guardó otra versión ni se desplegó.
-- El diagnóstico autenticado de `/admin/mcp-schema` informa manifiesto 16, `ready=true`, `compatible=true`, sin objetos faltantes ni conflictos. Eso confirma la estructura requerida por el manifiesto, incluidas las columnas nullable `income_reliable` en `finance_obligations` y `mcp_stage_finance_obligations`.
-- La migración canónica `0016_income_reliability.sql` permanece versionada para instalaciones nuevas. Este cierre no la ejecutó ni modificó `d1_migrations`; el estado de ese historial nativo no se infiere del marcador del instalador.
-- Las ocho obligaciones de ingreso conservan sus clasificaciones: cuatro confiables y cuatro inciertas; ninguna está sin clasificar. No se alteraron obligaciones, movimientos, presupuestos, saldos ni otra fila de negocio.
+El código vigente conserva las mejoras de conceptos y previsiones de los issues #39 y #44; recargas e impuestos configurables de #41; disponibilidad diaria y árbol de tareas/costos de #45 y #46; disponibilidad «Después de ingresos» de #47; reclasificación financiera por propuesta MCP de #52; y Compras de #31, #58 y #60.
 
-## MCP y verificación funcional
+La interfaz de Compras abre en «Armar lista», mantiene navegación por categorías y secciones, permite expandir y contraer listas, organiza la configuración por subsecciones, admite desplazamiento táctil en «En compra», agrupa estados, cuenta los filtros y ordena por pasillo conocido sin inventar ubicaciones desconocidas.
 
-- La salud MCP confirmó coincidencia de release, esquema y metadatos listos, ejecución productiva preparada, autorización WebAuthn R1/R2 vigente y escrituras habilitadas. No se modificaron compuertas, credenciales productivas, permisos ni configuración. Para guardar la fuente se utilizó una credencial temporal de escritura del repositorio emitida por Sites; no se almacenó ni se aplicó al runtime.
-- La validación de referencias devolvió cero incidencias. La lectura productiva de Resumen y Reportes mostró ambos escenarios; el escenario conservador excluyó solo ingresos inciertos pendientes y mantuvo cobros confirmados, gastos y reservas. Se restauró el selector a «Incluir ingresos inciertos» activado.
-- La UI de planificación, calendario, tareas y navegación cargó correctamente. La prueba fue de lectura; no se crearon datos sintéticos ni se realizaron escrituras productivas.
-- Las correcciones de compatibilidad de PR #49 están en GitHub `main` y en el checkout local de reconciliación, pero no forman parte del artefacto v71. La funcionalidad de proyecciones ya estaba operativa en v71; no se generó un release nuevo por ajustes de navegación, empaquetado o dependencias. Una publicación posterior requeriría la autorización WebAuthn correspondiente.
+## Sincronización Sites-first
 
-## Issues y cambios públicos pendientes
+La sincronización del issue #61 compara la fuente privada vigente con main y preserva los cambios de ambas fuentes en un PR. El merge y sus checks se verifican en GitHub. La sincronización no publica una versión nueva del Site ni altera D1.
 
-- Issue #38 está cerrada como completada después de publicar la evidencia de aceptación en GitHub. La comprobación de interfaz se hizo en escritorio; la compatibilidad móvil se revisó en las reglas responsive, sin sesión en dispositivo móvil.
-- La actualización de documentación compartida se encuentra en el PR #50, con CI aprobado y pendiente de revisión/merge humano. No modifica el deployment de Sites.
-- Las decisiones de merge y cambios futuros de producción siguen los controles descritos en `AGENTS.md`, `DEPLOYMENT.md` y `SITES_GITHUB_SYNC.md`.
+Los archivos .openai/ —incluido el registro privado de sincronización y los identificadores de instalación— se conservan solo en la fuente privada. El estado exacto de GitHub, los hashes y los artefactos quedan en ese registro; no se copian aquí.
+
+## Issues y seguridad
+
+- Los issues #31, #58 y #60 están cerrados.
+- Los issues #51 y #54 siguen abiertos; esta sincronización no los resuelve ni cambia su estado.
+- El issue #61 se cierra únicamente después de verificar merge, CI, persistencia del registro privado y contenido final.
+- La sincronización no cambia la política owner-only, WebAuthn, permisos MCP ni datos de negocio. La autorización activa de un release se verifica por separado y no se infiere del estado de GitHub.
+
+Las pruebas del repositorio usan datos sintéticos y entornos locales; no se conectan a la D1 productiva.
