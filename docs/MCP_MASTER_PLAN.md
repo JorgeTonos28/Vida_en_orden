@@ -357,9 +357,9 @@ Las herramientas deben devolver códigos estables y explicación en español, co
 
 ### 9.3 Ejemplo de gasto inferido
 
-> Usuario: «Registra un gasto de prueba en una cuenta de ejemplo».  
-> ChatGPT: consulta cuentas, categorías, conceptos, presupuestos y duplicados; propone «Limpieza del hogar» (categoría existente o creación), concepto «Productos de limpieza», cuenta de ejemplo identificada, fecha consultada o solicitada según regla.  
-> Resumen: «Prepararé el gasto de prueba en la cuenta, partida y concepto elegidos. Revisaré duplicados y el impacto antes de pedir confirmación».  
+> Usuario: «Registra un gasto de prueba en una cuenta de ejemplo».\
+> ChatGPT: consulta cuentas, categorías, conceptos, presupuestos y duplicados; propone «Limpieza del hogar» (categoría existente o creación), concepto «Productos de limpieza», cuenta de ejemplo identificada, fecha consultada o solicitada según regla.\
+> Resumen: «Prepararé el gasto de prueba en la cuenta, partida y concepto elegidos. Revisaré duplicados y el impacto antes de pedir confirmación».\
 > Solo tras aprobación auténtica: `commit_approved_change_plan`.
 
 ## 10. Reglas de consistencia e invariantes del dominio
