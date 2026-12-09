@@ -73,7 +73,9 @@ export const BUSINESS_TABLES = [
       "created_at",
       "updated_at",
       "concept",
-      "allocation_type"
+      "allocation_type",
+      "concept_id",
+      "source_task_id"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -95,6 +97,13 @@ export const BUSINESS_TABLES = [
     "shared": false
   },
   {
+    "name": "finance_concept_categories",
+    "columns": ["id", "owner_id", "concept_id", "category_id", "active", "created_at", "updated_at"],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
     "name": "finance_concepts",
     "columns": [
       "id",
@@ -102,7 +111,8 @@ export const BUSINESS_TABLES = [
       "concept",
       "normalized",
       "created_at",
-      "updated_at"
+      "updated_at",
+      "active"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -210,7 +220,8 @@ export const BUSINESS_TABLES = [
       "transfer_bank_fees_json",
       "transfer_same_bank_rate_bps",
       "transfer_ach_rate_bps",
-      "transfer_lbtr_surcharge_minor"
+      "transfer_lbtr_surcharge_minor",
+      "recharge_tax_rate_bps"
     ],
     "primaryKey": "owner_id",
     "scopeColumn": "owner_id",
@@ -243,7 +254,11 @@ export const BUSINESS_TABLES = [
       "counterparty_bank",
       "fee_category_id",
       "goal_id",
-      "goal_reservation_consumed_minor"
+      "goal_reservation_consumed_minor",
+      "recharge_tax_minor",
+      "concept_id",
+      "detail",
+      "concept_review_status"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -341,11 +356,22 @@ export const BUSINESS_TABLES = [
       "area_id",
       "project_id",
       "scheduled_start_time",
-      "scheduled_end_time"
+      "scheduled_end_time",
+      "estimated_expense_minor",
+      "expense_category_id",
+      "expense_concept_id",
+      "expense_adjustment_pending"
     ],
     "primaryKey": "id",
     "scopeColumn": "user_id",
     "shared": true
+  },
+  {
+    "name": "finance_task_budget_allocations",
+    "columns": ["id", "owner_id", "task_id", "budget_id", "amount_minor", "created_at", "updated_at"],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
   },
   {
     "name": "home_workspaces",
@@ -359,6 +385,424 @@ export const BUSINESS_TABLES = [
     "primaryKey": "user_id",
     "scopeColumn": "user_id",
     "shared": true
+  },
+
+  {
+    "name": "shopping_products",
+    "columns": [
+      "id",
+      "owner_id",
+      "name",
+      "normalized",
+      "category_id",
+      "notes",
+      "active",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_brands",
+    "columns": [
+      "id",
+      "owner_id",
+      "name",
+      "normalized",
+      "notes",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_variants",
+    "columns": [
+      "id",
+      "owner_id",
+      "product_id",
+      "brand_id",
+      "name",
+      "recipient",
+      "attributes_json",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_presentations",
+    "columns": [
+      "id",
+      "owner_id",
+      "variant_id",
+      "name",
+      "content_quantity",
+      "content_unit",
+      "units_per_package",
+      "barcode",
+      "normalized",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_terms",
+    "columns": [
+      "id",
+      "owner_id",
+      "kind",
+      "term",
+      "normalized",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_term_links",
+    "columns": [
+      "id",
+      "owner_id",
+      "term_id",
+      "entity_type",
+      "entity_id",
+      "created_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_categories",
+    "columns": [
+      "id",
+      "owner_id",
+      "name",
+      "normalized",
+      "active",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_establishments",
+    "columns": [
+      "id",
+      "owner_id",
+      "name",
+      "kind",
+      "normalized",
+      "active",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_branches",
+    "columns": [
+      "id",
+      "owner_id",
+      "establishment_code",
+      "name",
+      "address",
+      "opening_hours_json",
+      "special_hours_json",
+      "notes",
+      "confirmation_status",
+      "source",
+      "active",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_tax_rules",
+    "columns": [
+      "id",
+      "owner_id",
+      "target_type",
+      "target_id",
+      "treatment",
+      "rate_bps",
+      "confirmed",
+      "effective_from",
+      "effective_to",
+      "source",
+      "notes",
+      "created_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_price_observations",
+    "columns": [
+      "id",
+      "owner_id",
+      "presentation_id",
+      "establishment_code",
+      "branch_id",
+      "observed_at",
+      "shelf_price_minor",
+      "currency",
+      "tax_treatment",
+      "tax_rate_bps",
+      "tax_minor",
+      "discount_minor",
+      "total_minor",
+      "promotion",
+      "conditions",
+      "source",
+      "status",
+      "valid_until",
+      "created_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_lists",
+    "columns": [
+      "id",
+      "owner_id",
+      "name",
+      "status",
+      "is_template",
+      "last_used_at",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_list_items",
+    "columns": [
+      "id",
+      "owner_id",
+      "list_id",
+      "product_id",
+      "variant_id",
+      "presentation_id",
+      "requested_name",
+      "planned_quantity",
+      "unit",
+      "establishment_code",
+      "branch_id",
+      "status",
+      "note",
+      "order_index",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_sessions",
+    "columns": [
+      "id",
+      "owner_id",
+      "list_id",
+      "status",
+      "establishment_code",
+      "branch_id",
+      "started_at",
+      "completed_at",
+      "notes",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_aisles",
+    "columns": [
+      "id",
+      "owner_id",
+      "branch_id",
+      "name",
+      "order_index",
+      "notes",
+      "active",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_locations",
+    "columns": [
+      "id",
+      "owner_id",
+      "entity_type",
+      "entity_id",
+      "branch_id",
+      "aisle_id",
+      "notes",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_session_items",
+    "columns": [
+      "id",
+      "owner_id",
+      "session_id",
+      "list_item_id",
+      "product_id",
+      "variant_id",
+      "presentation_id",
+      "requested_name",
+      "observed_text",
+      "product_snapshot",
+      "brand_snapshot",
+      "variant_snapshot",
+      "recipient_snapshot",
+      "presentation_snapshot",
+      "planned_quantity",
+      "purchased_quantity",
+      "unit",
+      "status",
+      "establishment_code",
+      "branch_id",
+      "aisle_id",
+      "shelf_price_minor",
+      "currency",
+      "tax_treatment",
+      "tax_rate_bps",
+      "tax_minor",
+      "discount_minor",
+      "total_estimate_minor",
+      "actual_subtotal_minor",
+      "actual_discount_minor",
+      "actual_tax_minor",
+      "actual_total_minor",
+      "note",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_receipts",
+    "columns": [
+      "id",
+      "owner_id",
+      "session_id",
+      "establishment_code",
+      "branch_id",
+      "invoice_id",
+      "fingerprint",
+      "fingerprint_strength",
+      "status",
+      "occurred_on",
+      "currency",
+      "subtotal_minor",
+      "discount_minor",
+      "tax_minor",
+      "total_minor",
+      "paid_total_minor",
+      "source_name",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_receipt_lines",
+    "columns": [
+      "id",
+      "owner_id",
+      "receipt_id",
+      "session_item_id",
+      "line_number",
+      "source_text",
+      "candidate_product_ids_json",
+      "confidence",
+      "matched_product_id",
+      "matched_variant_id",
+      "matched_presentation_id",
+      "resolution",
+      "quantity",
+      "unit_price_minor",
+      "subtotal_minor",
+      "discount_minor",
+      "tax_minor",
+      "total_minor",
+      "created_at",
+      "updated_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_finance_links",
+    "columns": [
+      "id",
+      "owner_id",
+      "receipt_id",
+      "transaction_id",
+      "amount_minor",
+      "created_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "shopping_import_batches",
+    "columns": [
+      "id",
+      "owner_id",
+      "source_key",
+      "input_hash",
+      "added_count",
+      "matched_count",
+      "duplicate_count",
+      "created_at"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
   }
 ] as const;
 export type BusinessTable = (typeof BUSINESS_TABLES)[number];

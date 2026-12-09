@@ -59,9 +59,11 @@ test("publica únicamente herramientas de lectura", async () => {
   const listResult = result.body.result as { resultType: string; ttlMs: number; cacheScope: string; tools: typeof MCP_TOOL_DEFINITIONS };
   assert.deepEqual({ resultType: listResult.resultType, ttlMs: listResult.ttlMs, cacheScope: listResult.cacheScope }, { resultType: "complete", ttlMs: 0, cacheScope: "private" });
   const tools = listResult.tools;
-  assert.equal(tools.length, 31);
+  assert.equal(tools.length, 39);
   assert.ok(tools.every((tool) => tool.annotations.readOnlyHint && !tool.annotations.destructiveHint));
   assert.ok(tools.every((tool) => !/prepare|approve|commit|create|update|delete|void/i.test(tool.name)));
+  const dailyProjection = tools.find((tool) => tool.name === "get_financial_day_projection");
+  assert.ok(dailyProjection?.annotations.readOnlyHint && !dailyProjection.annotations.destructiveHint);
 });
 
 test("deniega antes de listar herramientas cuando falta identidad", async () => {
@@ -88,6 +90,14 @@ test("get_capabilities declara escrituras deshabilitadas", async () => {
   const capabilities = (result.body.result as { structuredContent: { readOnly: boolean; businessWritesEnabled: boolean } }).structuredContent;
   assert.equal(capabilities.readOnly, true);
   assert.equal(capabilities.businessWritesEnabled, false);
+});
+
+test("una lectura de Compras devuelve migration_required durante la transición del esquema", async () => {
+  const result = await call({ jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "search_shopping_catalog", arguments: { query: "Leche" } } });
+  const tool = result.body.result as { structuredContent: { error: string; message: string }; isError: boolean };
+  assert.equal(tool.isError, true);
+  assert.equal(tool.structuredContent.error, "migration_required");
+  assert.match(tool.structuredContent.message, /esquema de Compras todavía no está instalado/i);
 });
 
 test("rechaza headers MCP ausentes", async () => {

@@ -9,7 +9,7 @@ const base = (overrides: Partial<FinanceTransaction> = {}): FinanceTransaction =
   occurredOn: "2026-11-15", status: "confirmed", categoryId: "food", taskId: null, projectId: null,
   description: "Supermercado", voidedAt: null, createdAt: "2026-11-15T12:00:00.000Z",
   obligationOccurrenceId: null, reservationConsumedMinor: 0, reservationMonth: "", goalId: null,
-  goalReservationConsumedMinor: 0, ...overrides,
+  goalReservationConsumedMinor: 0, conceptId: null, detail: "", conceptReviewStatus: "reviewed", ...overrides,
 });
 
 const empty = { query: "", dateFrom: "", dateTo: "", accountId: "", direction: "all" as const };

@@ -1,5 +1,13 @@
 # Historial de cambios
 
+## Producción v84 · 9 de diciembre de 2026
+
+- v83 incorporó las correcciones del respaldo lógico y su documentación.
+- v84 refinó la experiencia móvil de Compras: listas expandibles en Mi lista, subsecciones navegables en Configuración, desplazamiento táctil en En compra, agrupación y filtros por estado con contadores, y orden por pasillo conocido.
+- La experiencia de categorías de #58 está publicada; el propietario confirmó 128 productos en 22 categorías y completó la validación táctil real de #60.
+- Los datos de productos, listas, facturas y finanzas permanecen en D1; esta sincronización GitHub no publica datos ni ejecuta DDL.
+
+
 El changelog canónico está en [../CHANGELOG.md](../CHANGELOG.md). Este archivo se conserva para no romper enlaces de la transferencia inicial.
 
 ## Transferencia pública · 2026-11-24

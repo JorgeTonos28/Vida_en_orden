@@ -4,13 +4,22 @@ GitHub `main` conserva el código oficial estable. Para el Site original, el rep
 
 Para una conciliación con diferencias entre ambas fuentes, aplica también [la guía de reconciliación Sites-first](SITES_FIRST_RECONCILIATION.md). La declaración de que un archivo público está actualizado no certifica por sí sola que el blob privado de Sites sea idéntico; coteja el contenido y registra el resultado en el manifiesto privado.
 
-El estado inicial verificado y los cambios acumulados se registran en `.openai/sites-sync-state.json`. Ese archivo es privado del Site. No lo exportes a GitHub ni al TAR publicado. Tampoco exportes `.openai/hosting.json`, valores privados de configuración, datos reales, respaldos, logs o identificadores específicos de la instalación.
+El estado inicial verificado y los cambios acumulados se registran en .openai/sites-sync-state.json. Ese archivo es privado del Site. No exportes a GitHub ni al TAR ningún archivo de .openai/, valores privados de configuración, datos reales, respaldos, logs o identificadores específicos de la instalación. La sincronización pública parte del árbol seguro de código/documentación; no copies manifiestos privados de hosting o build.
+
+Antes de una migración o recuperación consulta primero [el runbook de respaldo lógico](MCP_BACKUP_RECOVERY.md). El JSON es una alternativa aceptada para cambios aditivos cuando Sites no ofrece exportación nativa disponible, con sus comprobaciones y riesgo residual documentados; no es una imagen completa de D1 ni habilita un restore destructivo.
+
+### Manejo de exposición de credenciales
+
+- Usa únicamente la ruta oficial de Sites/repositorio. `work_proxy` está diseñado para operar Git sin entregar un token de escritura al agente; no sustituyas el helper por credenciales copiadas a comandos, archivos, variables visibles o conversación.
+- Si una operación pudiera devolver un secreto en bruto y ya se conoce esa exposición, no la invoques para probarla. Busca solo un mecanismo oficial alternativo que mantenga el secreto dentro de la plataforma o de una interfaz autenticada; si no existe, detén esa operación concreta y registra el bloqueo sin declarar el guardado completado.
+- En una exposición confirmada clasifica el material: credencial Git temporal, token SIWC o grant WebAuthn. Con una autorización previa que cubra la contención, permisos suficientes y una operación oficial cuya expiración/revocación sea verificable, revoca o rota de inmediato y comprueba el estado sin leer el secreto. Respeta cualquier paso WebAuthn exigido por Sites; no pidas confirmación conversacional adicional si la autorización técnica vigente ya cubre la acción.
+- Revocar un grant WebAuthn de la aplicación no rota el autenticador del propietario. La rotación de un token no corrige la ruta que lo expuso. Si no existe una operación de contención verificable, documenta exactamente la limitación y bloquea solo los flujos afectados; no crees bypass ni cierres el incidente por la rotación.
 
 ## Modo A: modificaciones cotidianas en Sites
 
 Este es el modo habitual para solicitudes sobre el Site original.
 
-1. Abre la última fuente remota con el helper oficial y revisa `git status`, el registro privado y solo los documentos pertinentes. No reconstruyas desde GitHub. Ante divergencia, conserva ambos estados y reconcilia antes de editar.
+1. Abre la última fuente remota con el helper oficial y revisa `git status`, el registro privado y solo los documentos pertinentes. No reconstruyas desde GitHub. Ante divergencia, conserva ambos estados y reconcilia antes de editar. Si el acceso de escritura requiere autenticación, confirma primero el modo seguro oficial; no solicites ni vuelques material de autenticación al contexto.
 2. Clasifica el impacto mirando archivos, importaciones, flujos y dependencias tocados; el número de líneas no decide el riesgo. Usa esta tabla como regla operativa.
 
 | Nivel | Alcance | Verificaciones de rutina |

@@ -50,7 +50,7 @@ test("proyección Sites conserva esquema/triggers y bytes de 0000–0007, sin ej
  const full=testDatabase(),sites=testDatabase(Infinity,project);try{
   const schema=(db:typeof full)=>db.sqlite.prepare("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all().map(row=>({...row,sql:String(row.sql).replace(/\s+/g," ").trim()}));
   assert.deepEqual(schema(sites),schema(full));
-  assert.equal(sites.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger'").get()?.n,54);
+  assert.equal(sites.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger'").get()?.n,123);
   assert.equal(sites.sqlite.prepare("SELECT COUNT(*) n FROM mcp_installation").get()?.n,0);
   for(const file of full.migrations){const source=readFileSync(new URL(`../drizzle/${file}`,import.meta.url),"utf8"),result=projectSitesMigration(file,source);assert.deepEqual(inspectHostingMigration(result.sql),[]);if(Number(file.slice(0,4))<=7)assert.equal(result.sql,source);}
   assert.throws(()=>projectSitesMigration("0010_mcp_hardening.sql","DELETE FROM finance_transactions;"),/unsupported data/);

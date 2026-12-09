@@ -14,7 +14,7 @@
 | 1 · identidad y lecturas MCP | Implementado y observado | El conector autenticado reconoció al propietario, devolvió 42 herramientas y health disponible. No se hizo una consulta masiva de datos personales durante este sprint. |
 | 1.1 · transporte y conformidad | Implementado y probado | Suite de transporte/conformidad del servidor y Worker. |
 | 2 · paridad de lecturas | Implementado; referencias observadas | El validador autenticado informó cero incidencias. Las 31 herramientas base y sus límites están en la matriz; el Site se mantiene como fuente de datos. |
-| 3 · propuesta y autorización | Implementado y activo en el Site observado | R1/R2 WebAuthn por cinco días; R3 por propuesta y revisión, 60 segundos. Health reportó autorización R1/R2 activa y escrituras efectivas habilitadas. No se alteraron. |
+| 3 · propuesta y autorización | Implementado en el código de ese corte | R1/R2 WebAuthn temporal; R3 por propuesta y revisión. La disponibilidad de runtime y grants no se publica aquí ni se infiere de esta evidencia histórica. |
 | 4 · acciones no financieras | Implementado y probado sintéticamente | 19 acciones presentes en el catálogo y ejercitadas en SQLite y D1/workerd local; no todas aceptadas individualmente en producción. |
 | 5 · acciones financieras | Implementado y probado sintéticamente | 26 acciones en el catálogo; centavos, transferencias, comisiones, reservas, obligaciones, idempotencia y reversión cubiertos. No se usó D1 productiva para pruebas ficticias. |
 | 6 · lecturas ampliadas | Implementado, opt-in y no habilitado en el plugin observado | Dos herramientas; evaluación en sección F. La ausencia de cuota/telemetría del host impide certificar límites de producción. |
@@ -47,7 +47,7 @@ Las 45 operaciones se ejercitan en **57 ejecuciones sintéticas** y se comparan 
 - R3 exige firma por propuesta/revisión/digest y ventana de 60 segundos desde `approved_at`.
 - El servidor calcula riesgo; RD$50,000 es umbral provisional por propuesta. Las propuestas R2 distintas no se agregan; esa exposición acumulada fue aceptada provisionalmente por el propietario.
 - Identidad owner-only, referencias, staging, autorización, idempotencia y auditoría se mantienen. Cualquier fallo crítico requiere cierre/revocación mediante el mecanismo oficial; este PR no cambia gates.
-- `get_capabilities` marca `platformHumanApprovalVerified=false` por contrato del servidor; ello no sustituye el health de la autorización propia WebAuthn. Health autenticado sí reportó autorización R1/R2 activa.
+- `get_capabilities` marca `platformHumanApprovalVerified=false` por contrato del servidor; ello no sustituye el health de la autorización propia WebAuthn. El estado de autorización se consulta en el Site por el procedimiento privado vigente.
 
 ## E. Fase 6
 
@@ -103,5 +103,5 @@ La reconciliación de este informe no despliega el Site. Antes de publicar la ca
 
 ## J. Veredicto
 
-**Listo con limitaciones aceptadas** para el cierre del código: PR #33/#34 están revisados, integrados y con CI aprobado; las correcciones se reconciliaron con la fuente Sites sin tocar D1. La preparación de una candidata no equivale a publicación, activación ni reautorización. El código y las 45 operaciones tienen amplia cobertura sintética; los límites son aceptación productiva individual incompleta, R3 real deliberadamente no ejecutada, métricas de host no accesibles, compatibilidad móvil/voz no verificada y respaldo lógico no integral ya aceptado. La publicación y WebAuthn del nuevo release permanecen pendientes de autorización/acción del propietario.
+**Corte histórico de QA (30 de noviembre de 2026), no es estado operativo vigente.** El código de ese corte fue revisado: PR #33/#34 están revisados, integrados y con CI aprobado; las correcciones se reconciliaron con la fuente Sites sin tocar D1. La preparación de una candidata no equivale a publicación, activación ni reautorización. Los límites, versiones y estados incluidos corresponden a esa fecha. Posteriormente el propietario validó Compras #60 en teléfono; las autorizaciones activas se consultan por el procedimiento privado del Site.
 

@@ -198,7 +198,8 @@ test("presupuesto y obligación cubiertos no duplican compromisos; fallo del rec
 test("actualización de catálogos/presupuestos/metas y movimientos de tarea conserva la paridad",async()=>{
  const f=domainFixture();try{
   const [,zero,category]=await setup(f);
-  const initial=await f.run([a("b","finance.budget.addition.create",{month:"2026-11",categoryId:category,concept:"Synthetic addition",assignedMinor:1000}),a("g","finance.goal.create",{title:"Synthetic goal",targetMinor:10000,categoryId:category}),a("t","task.create",{title:"Synthetic task"}),a("m","task.movement.create",{taskId:ref("t"),amountMinor:123,description:"Synthetic legacy"})]);
+  const concept=await f.run([a("concept","finance.concept.create",{concept:"Synthetic addition",categoryIds:[category]})]);
+  const initial=await f.run([a("b","finance.budget.addition.create",{month:"2026-11",categoryId:category,conceptId:concept.receipt.results[0].entityId!,assignedMinor:1000}),a("g","finance.goal.create",{title:"Synthetic goal",targetMinor:10000,categoryId:category}),a("t","task.create",{title:"Synthetic task"}),a("m","task.movement.create",{taskId:ref("t"),amountMinor:123,description:"Synthetic legacy"})]);
   const [budget,goal,,movement]=initial.receipt.results.map(r=>r.entityId!);
   await f.run([a("c","finance.category.update",{id:category,name:"Synthetic revised category",kind:"expense",color:"#112233"}),a("b","finance.budget.update",{id:budget,month:"2026-12",categoryId:category,assignedMinor:2000,concept:"Synthetic revised",allocationType:"additional"}),a("g","finance.goal.update",{id:goal,title:"Synthetic revised goal",targetMinor:20000,categoryId:category}),a("a","finance.account.archive",{id:zero})]);
   assert.equal(f.sqlite.prepare("SELECT month FROM finance_budgets WHERE id=?").get(budget)?.month,"2026-12");

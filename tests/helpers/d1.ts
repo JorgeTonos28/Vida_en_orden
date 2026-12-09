@@ -1,10 +1,14 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
+import { MCP_SCHEMA_MANIFEST } from "../../lib/mcp/schema/manifest.generated.ts";
 
 export function testDatabase(through = Number.POSITIVE_INFINITY, transform?: (file:string,sql:string)=>string) {
   const sqlite = new DatabaseSync(":memory:");
   const migrations = readdirSync(new URL("../../drizzle/", import.meta.url)).filter((file) => /^\d{4}_.+\.sql$/.test(file) && Number(file.slice(0,4))<=through).sort();
   for (const file of migrations) {const sql=readFileSync(new URL(`../../drizzle/${file}`, import.meta.url), "utf8");sqlite.exec(transform?transform(file,sql):sql);}
+  if (migrations.includes("0019_bizarre_sister_grimm.sql")) {
+    sqlite.prepare("INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,?,?,1,'synthetic-owner')").run(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest);
+  }
   const sync = Symbol("synchronous-test-execution");
   let fail: ((sql: string) => boolean) | undefined;
   const prepare = (sql: string) => {

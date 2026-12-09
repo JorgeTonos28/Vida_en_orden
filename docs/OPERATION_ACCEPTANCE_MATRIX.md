@@ -1,5 +1,9 @@
 # Matriz de aceptación de las 45 operaciones · 30 de noviembre de 2026
 
+## Validación adicional de Sites · issue #52 · 2026-12-04
+
+`finance.transaction.reclassify` se añadió al registro de acciones como una operación R2 preparada por `prepare_change_plan`. En una base sintética aislada se verificaron la reclasificación de concepto/partida/detalle, la ruta tipada de `review_legacy`, las referencias válidas y no válidas, autorización WebAuthn sintética, commit y replay, auditoría, atomicidad, concurrencia, relaciones con obligación/meta/tarea/reserva, conciliación de presupuesto/reporte/saldo, ejecución a través de `tools/call` y rechazo de la ruta directa de la interfaz. Resultado específico: 8/8 aprobadas. La corrección está publicada en v78; en el MCP productivo, una preparación con IDs sintéticos inexistentes confirmó la acción y fue rechazada con `reference_not_found`, sin dejar staging ni cambiar movimientos. La ejecución de negocio sigue cerrada hasta renovar WebAuthn para v78. Véase [ISSUE52_IMPLEMENTATION](ISSUE52_IMPLEMENTATION.md).
+
 El catálogo actual se obtiene del registro en código: 19 acciones no financieras y 26 financieras. `tests/mcp-business-roundtrip.test.ts` verifica todas en SQLite aislado y D1/workerd local, con un total de 57 ejecuciones sintéticas y comparación del delta, persistencia, lectura, auditoría, recibo, verificación y replay idempotente. La cobertura no equivale a 57 pruebas productivas ni a aceptación individual alojada.
 
 El propietario confirmó previamente operaciones reales seleccionadas de tareas y finanzas, pero no todas las operaciones de esta tabla. No se usó la D1 productiva para pruebas sintéticas. R3 no se probará en producción sin una operación real específicamente indicada por el propietario. La antigua etiqueta de “bloqueada” de esta tabla correspondía al periodo anterior a la activación productiva; ya no describe el runtime actual.

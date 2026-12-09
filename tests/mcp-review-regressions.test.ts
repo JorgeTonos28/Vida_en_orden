@@ -121,7 +121,7 @@ for(const seeded of [false,true]){
    const plan=await f.engine.prepare([{actionId:"a",kind:"finance.account.create",input:{name:"Synthetic large-history account",type:"cash",openingBalanceMinor:1000,openingBalanceDate:"2026-11-24"}}]);
    assert.equal(observedContext,seeded?1:0);assert.equal(history(),before);
    const additions=plan.payload.changes.filter(c=>c.table==="audit_log");assert.ok(additions.length>0);assert.ok(additions.every(c=>c.before===null&&c.after!==null));
-   assert.equal(additions.filter(c=>c.after?.action==="seeded").length,seeded?0:1);
+   assert.equal(additions.filter(c=>c.after?.action==="seeded").length,0,"Forecast/concept catalog setup must never classify historical movement rows automatically.");
    await f.approve(plan.proposalId);await f.engine.commit(plan.proposalId,1,plan.digest,"large-history-commit");assert.equal(history(),before);
    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id=?").get(actor.userId)?.n,5000+Number(seeded)+additions.length+1);
    const report=await createMcpReadService(f.database,actor).listAuditLog({limit:2}) as {items:unknown[];page:{total:number}};assert.equal(report.items.length,2);assert.ok(report.page.total>5000);
@@ -146,7 +146,7 @@ test("contexto parcial de auditoría solo admite inserts y las dos lecturas de d
  for(const sql of ["DELETE FROM audit_log WHERE owner_id=?","UPDATE audit_log SET metadata=? WHERE owner_id=?","SELECT COUNT(*) FROM audit_log WHERE owner_id=?"]){assert.throws(()=>stageSql(sql,id),/audit/i);}
 });
 
-test("upgrade 0011→0016 conserva historial y falla cerrado mientras falten migraciones",async()=>{
+test("upgrade 0011→0019 conserva historial y falla cerrado mientras falten migraciones",async()=>{
  const f=testDatabase(11);try{
   const insert=f.sqlite.prepare("INSERT INTO audit_log VALUES(?,?,'task','synthetic','updated','{}','2020-01-01')");
   f.sqlite.exec("BEGIN");for(let i=0;i<2500;i++)insert.run("synthetic-upgrade-"+i,actor.userId);f.sqlite.exec("COMMIT");
@@ -170,6 +170,18 @@ test("upgrade 0011→0016 conserva historial y falla cerrado mientras falten mig
   assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
   await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});
   f.sqlite.exec(readFileSync(new URL("../drizzle/0016_income_reliability.sql",import.meta.url),"utf8"));
+  assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
+  assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
+  await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});
+  f.sqlite.exec(readFileSync(new URL("../drizzle/0017_issue41_recharge_accounting.sql",import.meta.url),"utf8"));
+  assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
+  assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
+  await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});
+  f.sqlite.exec(readFileSync(new URL("../drizzle/0018_issue39_44_concepts_and_task_forecasts.sql",import.meta.url),"utf8"));
+  assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
+  assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
+  await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});
+  f.sqlite.exec(readFileSync(new URL("../drizzle/0019_bizarre_sister_grimm.sql",import.meta.url),"utf8"));
   assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
   assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
   await engine.prepare(task());const health=await engine.health();assert.equal(health.limits.rows,2000);assert.equal(health.limits.auditContextRows,1);assert.equal(health.limits.auditHistoryIncluded,false);assert.equal(health.limits.rowLimitScope,"non_audit_source_rows");

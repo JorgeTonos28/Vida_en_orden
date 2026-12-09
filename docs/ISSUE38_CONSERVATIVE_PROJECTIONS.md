@@ -1,14 +1,20 @@
 # Issue #38 · Proyecciones conservadoras de ingresos
 
-## Aceptación productiva · 2 de diciembre de 2026
+# Issue #38 — Proyección completa/conservadora y disponibilidad «Después de ingresos»
 
-- PR #49 se fusionó en GitHub `main` como `24d878751dd411be820f3d50f4d1f05b72027cd0`; el CI posterior al merge (run `46761053000`) pasó completo.
-- En el Site productivo v71 se comprobó el selector en Finanzas > Resumen y Finanzas > Reportes. Ambas pantallas muestran «Proyección completa» por defecto; al desactivarlo muestran «Escenario conservador» y el total excluido. En el escenario conservador se excluye solo el remanente pendiente incierto/no clasificado, mientras los cobros confirmados y los gastos se mantienen. El control se restauró al estado completo.
+> Estado vigente al 9 de diciembre de 2026: esta funcionalidad forma parte del código productivo v84. La nota inferior conserva evidencia histórica de las entregas anteriores y no describe el release actual.
+
+
+
+## Aceptación histórica · 2 de diciembre de 2026
+
+- PR #49 se fusionó en GitHub `main` como `[sha privado omitido]`; el CI posterior al merge (run `[sha privado omitido]`) pasó completo.
+- En aquel corte se comprobó el selector de escenario en Resumen e Informes. La anotación describe el resultado de una sesión anterior y no certifica el runtime actual.
 - El estado del selector se comparte entre Resumen e Informes mediante `localStorage` del navegador; no se guarda en D1 ni se sincroniza entre dispositivos o perfiles. Sin almacenamiento local vuelve al escenario completo al iniciar.
-- La lectura de las obligaciones de ingreso devolvió ocho clasificaciones: cuatro confiables, cuatro inciertas y cero sin clasificar. No se reclasificó ni modificó ninguna obligación.
-- `/admin/mcp-schema` confirmó el manifiesto v16 compatible y listo, sin objetos faltantes ni conflictos. Eso confirma ambas columnas nullable `income_reliable` conforme al manifiesto. La migración canónica 0016 no se ejecutó en este cierre; no se modificó el ledger nativo, cuyo historial exacto no fue inspeccionado por el instalador.
-- La UI conservó los indicadores de presupuesto y reservas al cambiar de escenario; no se escribieron movimientos, presupuestos, obligaciones ni filas reales. El calendario, tareas y navegación cargaron correctamente.
-- Issue #38 está cerrada como completada con evidencia de UI productiva, inspección administrativa y CI. La interfaz fue comprobada en escritorio; las reglas responsive se inspeccionaron en código, sin una prueba en dispositivo móvil.
+- La revisión de esa fecha confirmó el comportamiento de la proyección. No se publican conteos ni filas productivas.
+- El diagnóstico del manifiesto confirmó compatibilidad en el corte histórico. Esta evidencia no sustituye la verificación del esquema vigente, y la sincronización actual no ejecuta migraciones.
+- Las pruebas de esa fecha no escribieron registros de negocio. El comportamiento actual forma parte del código v84.
+- El issue #38 está cerrado. La validación móvil posterior de #60 fue realizada por el propietario desde su teléfono.
 
 ## Alcance implementado
 
@@ -23,7 +29,8 @@
 - Se proyecta `max(0, importe esperado − importe cobrado/pagado)` para cada vencimiento pendiente o parcial.
 - Los pagos y cobros confirmados registrados hasta hoy ya forman parte del saldo líquido y no se vuelven a agregar. Un movimiento confirmado con fecha futura continúa en ambas proyecciones.
 - Las obligaciones inactivas o detenidas respetan `stopped_from_month`; los vencimientos pagados o cancelados no se proyectan. Los vencimientos atrasados elegibles se muestran con fecha de hoy, siguiendo la regla previa del Site.
-- Los gastos no cambian entre escenarios. El indicador «Después de ingresos» suma al disponible sin comprometer solo los ingresos pendientes del mes que permita el escenario; el ingreso ya recibido sigue reflejado en el saldo líquido.
+- Los gastos no cambian entre escenarios. El indicador «Después de ingresos» suma al disponible sin comprometer los ingresos pendientes con vencimiento hasta el mes seleccionado, incluyendo saldos atrasados de meses anteriores, y siempre utiliza el escenario completo. El ingreso ya recibido sigue reflejado en el saldo líquido.
+- Los vencimientos atrasados se asumen cobrables durante el mes consultado solo para calcular disponibilidad proyectada. Su fecha original, ocurrencia y estado histórico no se trasladan ni duplican. Los vencimientos futuros posteriores al mes seleccionado no se agregan a este indicador.
 - Las cantidades permanecen en centavos enteros (DOP). El cálculo es de solo lectura y no escribe ni altera movimientos, presupuestos, obligaciones, saldos o reservas.
 - El horizonte coincide con las ocurrencias y los movimientos futuros ya entregados a la interfaz; no se aplica un límite adicional ni se recortan fechas lejanas.
 
@@ -31,7 +38,23 @@
 
 La clasificación se guarda en la obligación. Al editarla, se aplica a los vencimientos abiertos asociados y a los vencimientos recurrentes que se creen después. Cambiarla requiere una acción expresa en el formulario; los cobros registrados y su historial permanecen intactos. Los registros previos siguen por clasificar hasta que el usuario los revise.
 
-La elección del selector se comparte entre Resumen e Informes dentro del módulo de Finanzas y se conserva en `localStorage` del navegador. No se guarda en D1 ni se sincroniza entre dispositivos o perfiles de navegador. Si el almacenamiento local no está disponible, el cambio solo se conserva durante la visita y el inicio vuelve a la proyección completa.
+La elección del selector se comparte entre Resumen, Finanzas e Informes mediante `localStorage` del navegador. No se guarda en D1 ni se sincroniza entre dispositivos o perfiles de navegador. Si el almacenamiento local no está disponible, el cambio solo se conserva durante la visita y el inicio vuelve a la proyección completa. El indicador global del encabezado «Después de ingresos» permanece siempre en el escenario completo, con independencia del selector.
+
+## Corrección Sites-first del indicador de ingresos atrasados · 2 de diciembre de 2026
+
+La fórmula anterior del indicador leía filas de `incomeBudgets` filtradas al mes exacto. Por eso ignoraba una ocurrencia pendiente cuyo vencimiento seguía en un mes anterior; cambiar su importe esperado no alteraba el indicador del mes actual. La corrección calcula el remanente desde las ocurrencias originales de ingreso con vencimiento hasta el mes consultado, aplicando confiabilidad, pagos parciales, estados pagado/cancelado y el mes efectivo de detención. Los importes permanecen en centavos y las fechas no cambian.
+
+Resumen, el indicador compartido del encabezado, Finanzas, Reportes y sus comparaciones históricas usan esta regla común. Los lectores MCP existentes exponen las obligaciones y ocurrencias como datos de origen; no existe un indicador MCP «Después de ingresos» ni un contrato MCP separado que replicar. Las filas presupuestarias y agregados MCP siguen reflejando su mes de vencimiento original, sin convertirse en una cifra de disponibilidad con vencimientos trasladados.
+
+Esta corrección se publicó en Sites v74 con el código `[sha privado omitido]`. Pasaron las pruebas dirigidas de proyección/matemáticas financieras (18), dominio financiero MCP (19), lectura MCP (5), TypeScript y build. La verificación en producción confirmó que el indicador reacciona al escenario conservador y vuelve al completo al restaurar el selector. No se ejecutó DDL ni se alteraron datos de negocio. El release coincidió; la autorización WebAuthn R1/R2 de ese release no se reutiliza en releases posteriores.
+
+## Indicador «Después de ingresos» fijo en escenario completo · Sites-first
+
+El indicador debajo de «Disponible sin comprometer» en Resumen y Finanzas, incluido su valor comparativo histórico y el indicador compartido del encabezado, siempre suma todos los ingresos pendientes elegibles. No depende del selector «Incluir ingresos inciertos». El selector continúa cambiando únicamente las proyecciones de Finanzas y los informes, donde se presentan los escenarios completo y conservador. Así, el indicador conserva la lectura de disponibilidad completa y el selector sigue disponible para consultar el caso conservador en la proyección.
+
+La regla se centraliza en `calculateAfterIncomeAvailabilityMinor`, que solicita explícitamente el escenario completo al cálculo de ingresos esperados; las mismas reglas de vencimientos atrasados, cobros parciales, cancelaciones y detenciones siguen aplicándose. La prueba dirigida comprueba que el indicador devuelve el importe completo aunque la proyección seleccionada sea conservadora. No requiere cambios de MCP, esquema ni D1.
+
+La corrección se publicó en Sites v75 desde el commit `[sha privado omitido]`; v74 permanece disponible como rollback. En producción, al desactivar «Incluir ingresos inciertos», el rótulo y los valores de la proyección cambiaron a conservadores mientras «Después de ingresos» permaneció igual en el encabezado y en Finanzas. La preferencia se restauró al escenario completo. Pasaron las 18 pruebas financieras dirigidas, TypeScript y build; el paquete `existing-site-code-only` no contiene `drizzle/` ni SQL. No se modificaron D1 ni datos de negocio. El release coincide y el Worker está listo para MCP; las escrituras R1/R2 permanecen cerradas hasta renovar WebAuthn para v75.
 
 ## Esquema y autorización
 
@@ -46,7 +69,7 @@ El rollback del código puede mantener las columnas añadidas: la versión previ
 ## Pruebas añadidas
 
 - Proyección completa/conservadora, confianza fija y variable, registros sin clasificar, parcialidades, recibos confirmados, gastos, centavos DOP y falta de doble conteo.
-- Vencimientos atrasados, pagos, cancelaciones, detenciones y fecha futura fuera del mes actual.
+- Remanentes atrasados de meses anteriores, cambios del importe esperado, cobros parciales/totales, cancelaciones, detenciones por mes y vencimientos futuros fuera del mes consultado.
 - Cálculo puro que no muta el estado financiero.
 - Persistencia de la clasificación vía acciones financieras MCP, auditoría del cambio, nulabilidad y exclusión del campo en obligaciones de gasto.
 - Instalador de esquema: columnas aditivas de obligación/staging, compatibilidad de Site fase 2 y preservación de datos.

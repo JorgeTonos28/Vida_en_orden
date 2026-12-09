@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { testDatabase } from "./helpers/d1.ts";
+import { runWithDomainDatabase } from "../lib/domain/context.ts";
+import { v2Action, v2StateFor } from "../lib/domain/v2-service.ts";
+import { isShoppingSchemaReady } from "../lib/shopping-schema.ts";
 import { BUSINESS_TABLES } from "../lib/mcp/plans/tables.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
 import { canonicalize } from "../lib/mcp/plans/canonical.ts";
@@ -15,9 +18,10 @@ const identity = { "oai-authenticated-user-id": actor.userId, "oai-authenticated
 const origin = "https://site.example.test";
 const fixtureRoot = new URL("./fixtures/sites-phase2-migrations/", import.meta.url);
 
-function sitePhase2Database(transform?: (file: string, sql: string) => string) {
+function sitePhase2Database(transform?: (file: string, sql: string) => string, options: { includeShoppingMigration?: boolean } = {}) {
   const fixture = testDatabase(7, transform);
   for (const file of readdirSync(fixtureRoot).sort()) fixture.sqlite.exec(readFileSync(new URL(file, fixtureRoot), "utf8"));
+  if (options.includeShoppingMigration !== false) fixture.sqlite.exec(readFileSync(new URL("../drizzle/0019_bizarre_sister_grimm.sql", import.meta.url), "utf8"));
   const createdAt = "2026-11-24T12:00:00.000Z";
   fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,created_at,updated_at) VALUES(?,?,?,?,?)").run("synthetic-task", "home", "Synthetic preserved task", createdAt, createdAt);
   fixture.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run("synthetic-account", actor.userId, "Synthetic account", "bank", 10000, "2026-11-01", createdAt, createdAt);
@@ -29,11 +33,28 @@ function sitePhase2Database(transform?: (file: string, sql: string) => string) {
   return fixture;
 }
 
+function siteV18Database() {
+  const fixture = sitePhase2Database(undefined, { includeShoppingMigration: false });
+  for (const step of MCP_SCHEMA_MANIFEST.steps.filter(item => item.file !== "0019_bizarre_sister_grimm.sql")) {
+    if (step.kind === "add_column") {
+      const columns = fixture.sqlite.prepare(`PRAGMA table_info("${step.table}")`).all();
+      if (columns.some(column => String(column.name) === step.column)) continue;
+    }
+    fixture.sqlite.exec(step.sql);
+  }
+  fixture.sqlite.prepare("INSERT INTO mcp_installation(id,installation_id,business_revision,metadata_version) VALUES(1,'synthetic-v18-installation',0,0)").run();
+  fixture.sqlite.prepare("INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,18,?,1,?)").run("a".repeat(64), actor.userId);
+  return fixture;
+}
+
 async function businessSnapshot(fixture: ReturnType<typeof sitePhase2Database>) {
   const result: Record<string, unknown[]> = {};
+  const additiveColumns = new Map<string, Set<string>>();
+  for (const target of MCP_SCHEMA_MANIFEST.columnTargets) additiveColumns.set(target.table, new Set<string>(target.columns.filter(column => column.additive).map(column => column.name)));
   for (const table of BUSINESS_TABLES) {
     const available = new Set((await fixture.database.prepare(`PRAGMA table_info("${table.name}")`).all<{ name: string }>()).results.map(row => row.name));
-    const columns = table.columns.filter(column => available.has(column) && column !== "income_reliable");
+    const columns = table.columns.filter(column => available.has(column) && !additiveColumns.get(table.name)?.has(column));
+    if (!columns.length) { result[table.name] = []; continue; }
     const rows = (await fixture.database.prepare(`SELECT ${columns.join(",")} FROM ${table.name} ORDER BY ${table.primaryKey}`).all()).results;
     result[table.name] = rows.map(row => JSON.parse(canonicalize(row)) as unknown);
   }
@@ -50,6 +71,50 @@ async function financialViews(fixture: ReturnType<typeof sitePhase2Database>) {
   });
 }
 
+test("an existing v18 Site installs the complete additive Shopping v19 manifest atomically and preserves finance", async () => {
+  const fixture = siteV18Database();
+  try {
+    const beforeRows = await businessSnapshot(fixture);
+    const beforeViews = await financialViews(fixture);
+    assert.equal(await isShoppingSchemaReady(fixture.database), false, "A v18 marker must keep Shopping disabled.");
+    const beforeAppState = await runWithDomainDatabase(fixture.database, () => v2StateFor(actor.userId));
+    assert.equal(beforeAppState.shopping.available, false, "The published code must not query missing Shopping tables during installation.");
+    await assert.rejects(
+      () => runWithDomainDatabase(fixture.database, () => v2Action(actor.userId, { action: "shopping.session.start" })),
+      /Compras aún no está disponible/,
+    );
+    const initial = await inspectMcpSchema(fixture.database);
+    assert.equal(initial.compatible, true, JSON.stringify(initial.conflicts));
+    assert.equal(initial.ready, false);
+    assert.ok(initial.missing.some(item => item.kind === "create" && item.name === "shopping_products"));
+    assert.ok(initial.missing.some(item => item.kind === "create" && item.name === "mcp_stage_shopping_products"));
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND (name GLOB 'shopping_*' OR name GLOB 'mcp_stage_shopping_*')").get()?.n, 0);
+
+    fixture.failWhen(sql => sql.includes("CREATE TABLE IF NOT EXISTS `shopping_products`"));
+    await assert.rejects(() => installMcpSchema(fixture.database, actor, 1_795_000_000_000, initial.schemaDigest), /Injected batch failure/);
+    fixture.failWhen();
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND (name GLOB 'shopping_*' OR name GLOB 'mcp_stage_shopping_*')").get()?.n, 0, "A failed DDL batch must roll back every Shopping object.");
+    assert.equal(await businessSnapshot(fixture), beforeRows);
+
+    const installed = await installMcpSchema(fixture.database, actor, 1_795_000_000_001, (await inspectMcpSchema(fixture.database)).schemaDigest);
+    assert.equal(installed.status, "installed");
+    assert.equal(installed.inspection.ready, true);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name GLOB 'shopping_*'").get()?.n, 21);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name GLOB 'mcp_stage_shopping_*'").get()?.n, 21);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_shopping_%'").get()?.n, 63);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM shopping_products").get()?.n, 0, "Schema installation must not import products.");
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM shopping_establishments").get()?.n, 0, "Schema installation must not seed store records.");
+    assert.equal(fixture.sqlite.prepare("PRAGMA foreign_key_check").all().length, 0);
+    assert.equal(await businessSnapshot(fixture), beforeRows);
+    assert.equal(await financialViews(fixture), beforeViews);
+    assert.equal(await isShoppingSchemaReady(fixture.database), true, "Shopping becomes available only after the v19 marker and full table set are present.");
+    const afterAppState = await runWithDomainDatabase(fixture.database, () => v2StateFor(actor.userId));
+    assert.equal(afterAppState.shopping.available, true, "The app state enables Shopping only after all business and staging tables exist.");
+    assert.equal(fixture.sqlite.prepare("SELECT business_revision FROM mcp_installation WHERE id=1").get()?.business_revision, 0);
+    assert.equal((await installMcpSchema(fixture.database, actor, 1_795_000_000_002, installed.inspection.schemaDigest)).status, "already_ready");
+  } finally { fixture.close(); }
+});
+
 test("the fixed schema manifest composes an existing Sites phase-2 D1 without changing business rows or calculations", async () => {
   const fixture = sitePhase2Database();
   try {
@@ -59,12 +124,17 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
     const initial = await inspectMcpSchema(fixture.database);
     assert.equal(initial.compatible, true, JSON.stringify(initial.conflicts));
     assert.equal(initial.ready, false);
+    assert.ok(initial.missing.some(item => item.kind === "create" && item.name === "finance_concept_categories"));
+    assert.ok(initial.missing.some(item => item.kind === "create" && item.name === "finance_task_budget_allocations"));
     assert.ok(initial.missing.length > 100);
     assert.ok(initial.missing.some(item => item.name === "finance_obligations.income_reliable"));
     assert.ok(initial.missing.some(item => item.name === "mcp_stage_finance_obligations.income_reliable"));
     const installed = await installMcpSchema(fixture.database, actor, 1_795_000_000_000);
     assert.equal(installed.status, "installed");
     assert.equal(installed.inspection.ready, true);
+    for (const table of ["finance_concept_categories", "finance_task_budget_allocations"]) {
+      assert.ok(fixture.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table), `${table} is created by the fixed additive manifest.`);
+    }
     for (const table of ["finance_obligations", "mcp_stage_finance_obligations"]) {
       const columns = new Set(fixture.sqlite.prepare(`PRAGMA table_info(${table})`).all().map(row => String(row.name)));
       assert.ok(columns.has("income_reliable"), `${table} receives the nullable confidence column.`);
@@ -75,7 +145,7 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
     assert.equal(fixture.sqlite.prepare("SELECT business_revision FROM mcp_installation WHERE id=1").get()?.business_revision, beforeBusinessRevision);
     assert.equal(fixture.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='d1_migrations'").get(), undefined, "Installer must not create or modify the historical migration ledger.");
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE event='schema_installed'").get()?.n, 1);
-    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_%'").get()?.n, 54);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_%'").get()?.n, 123);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name='audit_log_seed_context_idx'").get()?.n, 1);
     const tables = fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name LIKE 'mcp_%'").get()?.n;
     assert.ok(Number(tables) > 20);
@@ -114,8 +184,10 @@ test("a failed installation marker write is recoverable after the atomic DDL bat
     assert.equal(afterMarkerFailure.compatible, true);
     assert.equal(afterMarkerFailure.missing.length, 0, "The successful DDL batch remains installed.");
     assert.equal(afterMarkerFailure.ready, false, "The installer marker is not claimed before it is recorded.");
+    assert.equal(await isShoppingSchemaReady(fixture.database), false, "A complete DDL set without the v19 marker remains unavailable.");
     assert.equal((await installMcpSchema(fixture.database, actor)).status, "installed");
     assert.equal((await inspectMcpSchema(fixture.database)).ready, true);
+    assert.equal(await isShoppingSchemaReady(fixture.database), true);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE event='schema_installed'").get()?.n, 1);
   } finally { fixture.close(); }
 });
@@ -135,10 +207,11 @@ test("an incompatible same-name object blocks all DDL; a D1 batch failure rolls 
   const fixture = sitePhase2Database();
   try {
     const beforeRows = await businessSnapshot(fixture);
+    const beforeMcpObjects = Number(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n ?? 0);
     fixture.failWhen(sql => sql.includes("CREATE TRIGGER IF NOT EXISTS mcp_revision_home_tasks_update"));
     await assert.rejects(() => installMcpSchema(fixture.database, actor), /Injected batch failure/);
     fixture.failWhen();
-    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, 0);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, beforeMcpObjects);
     assert.equal(await businessSnapshot(fixture), beforeRows);
     assert.equal((await installMcpSchema(fixture.database, actor)).status, "installed");
     assert.equal((await inspectMcpSchema(fixture.database)).ready, true);
@@ -172,11 +245,12 @@ test("existing application tables with an incompatible primary key or nullable s
   ];
   for (const { fixture, name, reason } of fixtures) {
     try {
+      const beforeMcpObjects = Number(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n ?? 0);
       const report = await inspectMcpSchema(fixture.database);
       assert.equal(report.compatible, false);
       assert.ok(report.conflicts.some(item => item.name === name && item.reason === reason));
       await assert.rejects(() => installMcpSchema(fixture.database, actor), { code: "schema_conflict" });
-      assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, 0);
+      assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, beforeMcpObjects);
     } finally { fixture.close(); }
   }
 });
@@ -187,6 +261,7 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
   const url = `${origin}/api/admin/mcp-schema`;
   const post = (headers: Record<string, string>, body: unknown) => handleMcpSchemaInstallerRequest(new Request(url, { method: "POST", headers: { ...identity, "content-type": "application/json", ...headers }, body: JSON.stringify(body) }), deps);
   try {
+    const beforeMcpObjects = Number(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n ?? 0);
     const missingIdentity = await handleMcpSchemaInstallerRequest(new Request(url), deps);
     assert.equal(missingIdentity.status, 401);
     const wrongOwner = await handleMcpSchemaInstallerRequest(new Request(url, { headers: { ...identity, "oai-authenticated-user-id": "other-owner" } }), deps);
@@ -206,13 +281,13 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     assert.equal(stale.status, 409, "A plan must be bound to the exact inspected schema.");
     fixture.sqlite.exec("ALTER TABLE home_tasks ADD COLUMN site_extension TEXT");
     assert.equal((await post(headers, { action: "install", manifestVersion: plan.manifestVersion, manifestDigest: plan.manifestDigest, schemaDigest: plan.schemaDigest })).status, 409, "Schema drift after inspection requires a fresh plan.");
-    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, 0);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, beforeMcpObjects);
     const refreshed = await handleMcpSchemaInstallerRequest(new Request(url, { headers: identity }), deps);
     const refreshedPlan = await refreshed.json() as typeof plan;
     const response = await post(headers, { action: "install", manifestVersion: refreshedPlan.manifestVersion, manifestDigest: refreshedPlan.manifestDigest, schemaDigest: refreshedPlan.schemaDigest });
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     assert.equal((await response.json() as { ready: boolean }).ready, true);
-    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 123);
+    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 381);
     assert.equal(MCP_BUSINESS_WRITES_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID, null);

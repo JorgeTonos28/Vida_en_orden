@@ -6,6 +6,7 @@ import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
 import type { McpReadDatabase } from "../lib/mcp/read-service.ts";
 import { handleMcpRequest, MCP_TOOL_DEFINITIONS } from "../lib/mcp/server.ts";
 import { MCP_PROTOCOL_VERSION } from "../lib/mcp/protocol.ts";
+import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
 import type { McpOwnerPolicy } from "../lib/mcp/auth.ts";
 
 type RpcBody = {
@@ -29,12 +30,16 @@ const args: Record<string, Record<string, unknown>> = {
   get_area: { area_id: "area" }, get_project: { project_id: "project" },
   get_calendar_event: { event_id: "event" }, get_account: { account_id: "account" },
   get_transaction: { transaction_id: "transaction" }, get_budget: { month: "2026-11" },
+  get_financial_day_projection: { date: "2026-11-15" },
   get_obligation: { obligation_id: "obligation" }, get_goal: { goal_id: "goal" },
+  search_shopping_catalog: { query: "synthetic" }, get_shopping_price_history: { presentation_id: "presentation" },
+  compare_shopping_prices: { product_id: "product" }, preview_shopping_import: { items: [{ name: "Synthetic product" }] },
+  find_shopping_receipt_candidates: { lines: [{ sourceText: "SYNTHETIC" }] }, get_shopping_reconciliation: { receipt_id: "receipt" },
   search_all: { query: "synthetic" },
 };
 const detailTools = new Set([
   "get_task", "list_task_relations", "get_area", "get_project", "get_calendar_event",
-  "get_account", "get_transaction", "get_obligation", "get_goal",
+  "get_account", "get_transaction", "get_obligation", "get_goal", "get_shopping_price_history", "get_shopping_reconciliation",
 ]);
 
 function installation(label?: string) {
@@ -43,6 +48,7 @@ function installation(label?: string) {
     .filter((file) => /^\d{4}_.+\.sql$/.test(file)).sort();
   assert.ok(migrations.length >= 8);
   for (const migration of migrations) sqlite.exec(readFileSync(new URL(`../drizzle/${migration}`, import.meta.url), "utf8"));
+  sqlite.prepare("INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,?,?,1,'synthetic-owner')").run(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest);
   const insert = (table: string, values: Record<string, SQLInputValue>) => {
     const columns = Object.keys(values);
     sqlite.prepare(`INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).run(...Object.values(values));
@@ -72,7 +78,7 @@ function installation(label?: string) {
   }
   const database: McpReadDatabase = {
     prepare(sql) {
-      assert.match(sql, /^\s*SELECT\b/i, "MCP must only issue SELECT statements");
+      assert.ok(/^\s*SELECT\b/i.test(sql) || /^\s*PRAGMA table_info\([a-z_]+\)$/i.test(sql), "MCP must only issue SELECT or read-only schema checks");
       const statement = sqlite.prepare(sql);
       let values: SQLInputValue[] = [];
       return {
@@ -107,21 +113,24 @@ async function rpc(database: McpReadDatabase, method: string, params: Record<str
 }
 const call = (database: McpReadDatabase, name: string, input = args[name] || {}) => rpc(database, "tools/call", { name, arguments: input });
 
-test("instalación nueva: las 31 herramientas ejecutan SQL real sin modificar registros", async (t) => {
+test("instalación nueva: las 39 herramientas ejecutan SQL real sin modificar registros", async (t) => {
   const instance = installation("instance-a");
   try {
     const before = instance.snapshot();
     const discovery = await rpc(instance.database, "server/discover");
     assert.deepEqual(discovery.body.result.supportedVersions, [MCP_PROTOCOL_VERSION]);
     const catalog = await rpc(instance.database, "tools/list");
-    assert.equal(catalog.body.result.tools.length, 31);
+    assert.equal(catalog.body.result.tools.length, 39);
     for (const tool of MCP_TOOL_DEFINITIONS) await t.test(tool.name, async () => {
       assert.equal(tool.annotations.readOnlyHint, true);
       assert.equal(tool.annotations.destructiveHint, false);
       const result = await call(instance.database, tool.name);
       assert.equal(result.status, 200);
       assert.equal(result.body.error, undefined, JSON.stringify(result.body));
-      assert.equal(result.body.result.isError, undefined, JSON.stringify(result.body));
+      if (tool.name === "get_shopping_price_history" || tool.name === "get_shopping_reconciliation") {
+        assert.equal(result.body.result.isError, true, tool.name);
+        assert.equal(result.body.result.structuredContent.error, "not_found", tool.name);
+      } else assert.equal(result.body.result.isError, undefined, JSON.stringify(result.body));
       assert.ok(result.body.result.structuredContent);
       assert.ok(!JSON.stringify(result.body).includes("foreign-sentinel"));
       if (tool.name === "get_capabilities") {
@@ -134,7 +143,7 @@ test("instalación nueva: las 31 herramientas ejecutan SQL real sin modificar re
   } finally { instance.sqlite.close(); }
 });
 
-test("instalación vacía: las 31 lecturas no crean valores predeterminados ni tablas", async () => {
+test("instalación vacía: las 39 lecturas no crean valores predeterminados ni tablas", async () => {
   const instance = installation();
   try {
     const before = instance.snapshot();
@@ -148,6 +157,40 @@ test("instalación vacía: las 31 lecturas no crean valores predeterminados ni t
       } else assert.equal(body.result.isError, undefined, JSON.stringify(body));
     }
     assert.equal(instance.snapshot(), before);
+  } finally { instance.sqlite.close(); }
+});
+
+test("la proyección financiera diaria MCP comparte el motor, explica los importes y no modifica datos", async () => {
+  const instance = installation("projection");
+  try {
+    const syntheticStamp = "2026-11-01T12:00:00.000Z";
+    instance.sqlite.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("obligation-extra", owner.userId, "Synthetic extra expense", "Synthetic", "expense", 50, 0, "account", "category", "monthly", 1, "", "fixed", "fixed", null, "2026-11-20", 1, null, syntheticStamp, syntheticStamp);
+    instance.sqlite.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run("occurrence-extra", owner.userId, "obligation-extra", "2026-11-20", 50, 0, "pending", null, syntheticStamp, syntheticStamp);
+    const before = instance.snapshot();
+    const response = await call(instance.database, "get_financial_day_projection", { date: "2026-11-15", scenario: "complete", detail_limit: 1 });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.error, undefined, JSON.stringify(response.body));
+    const projection = response.body.result.structuredContent as Record<string, unknown>;
+    assert.equal(projection.scope, "owner_private");
+    assert.equal(projection.methodology, "financial-day-v1");
+    assert.equal(projection.status, "available");
+    assert.equal(projection.date, "2026-11-15");
+    assert.equal((projection.metrics as Record<string, unknown>).liquidConfirmedMinor, 19_900);
+    assert.equal((projection.commitments as Record<string, unknown>).budgetRemainingMinor, 400);
+    const commitments = projection.commitments as { categories: { total: number }; expenseObligations: { items: unknown[]; total: number; truncated: boolean } };
+    assert.equal(commitments.categories.total, 1);
+    assert.equal(commitments.expenseObligations.total, 2);
+    assert.equal(commitments.expenseObligations.items.length, 1);
+    assert.equal(commitments.expenseObligations.truncated, true);
+    assert.equal(projection.detailTruncated, true);
+    assert.ok(!JSON.stringify(response.body).includes("foreign-sentinel"));
+    assert.equal(instance.snapshot(), before, "MCP projection must be strictly read-only.");
+    const invalid = await call(instance.database, "get_financial_day_projection", { date: "2026-02-30" });
+    assert.equal(invalid.body.error, undefined);
+    assert.equal(invalid.body.result.isError, true);
+    assert.equal((invalid.body.result.structuredContent as { error: string }).error, "invalid_input");
   } finally { instance.sqlite.close(); }
 });
 

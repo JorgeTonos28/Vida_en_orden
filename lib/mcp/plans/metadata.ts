@@ -28,6 +28,10 @@ export async function requireRuntimeSchema(database:McpReadDatabase){
   const columns=new Set(info.results.map(row=>row.name));
   if(required.some(column=>!columns.has(column)))throw new PlanError("migration_required","Faltan columnas del contrato MCP vigente.",503);
  }
+ for(const [table,column] of [["finance_settings","recharge_tax_rate_bps"],["finance_transactions","recharge_tax_minor"],["mcp_stage_finance_settings","recharge_tax_rate_bps"],["mcp_stage_finance_transactions","recharge_tax_minor"]] as const){
+  const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
+  if(!info.results.some(row=>row.name===column))throw new PlanError("migration_required","Faltan columnas de contabilización de recargas en el manifiesto MCP vigente.",503);
+ }
  await runtimeMetadata(database);
 }
 

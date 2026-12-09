@@ -19,7 +19,7 @@
     "db:generate": "drizzle-kit generate",
     "audit:public": "node scripts/public-source-audit.mjs",
     "test:audit": "node --experimental-strip-types --test tests/public-source-audit.test.ts",
-    "test:recovery": "node --experimental-strip-types --test tests/recovery-rehearsal.test.mjs",
+  "test:recovery": "node --experimental-strip-types --test tests/logical-backup.test.ts && node --experimental-strip-types --test tests/recovery-rehearsal.test.mjs",
     "prepare:clean": "node scripts/prepare-clean-distribution.mjs",
     "verify:schema": "node scripts/verify-schema.mjs && node --experimental-strip-types scripts/generate-mcp-schema-manifest.mjs --check",
     "verify:worker": "node --experimental-strip-types scripts/verify-worker-integration.mjs",
@@ -84,6 +84,7 @@
     "miniflare": {
       "sharp": "0.35.5"
     },
+    "ws": "8.23.1",
     "esbuild": "0.28.2",
     "ws": "8.23.1",
     "satori": {

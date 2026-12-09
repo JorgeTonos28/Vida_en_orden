@@ -1,5 +1,15 @@
 # Roadmap de Vida en Orden
 
+## Estado actual · 9 de diciembre de 2026
+
+- Producción del Site original: v84; D1: v19.
+- v83 incluye correcciones del respaldo lógico. v84 incluye el refinamiento de Compras de #60.
+- #31, #58 y #60 están cerrados; el propietario confirmó el catálogo de 128 productos en 22 categorías y la prueba táctil real de #60.
+- La sincronización Sites-first de código/documentación se prepara en el PR vinculado al issue #61. El merge no despliega el Site ni cambia D1.
+- #51 y #54 siguen abiertos. La revisión del historial remoto de Git y la contención de seguridad son trabajos separados.
+
+
+
 ## Estado verificado · 2 de diciembre de 2026
 
 - PR #49 se fusionó en GitHub `main` como `24d878751dd411be820f3d50f4d1f05b72027cd0`; el CI de `main` pasó completo.
@@ -24,7 +34,7 @@ El sprint de aceptación está en una rama final sobre GitHub `main` `9250746205
 | 1 | Identidad, acceso owner-only, servidor MCP y lecturas | Implementada y usada en el Site original; el propietario se reconoció y la herramienta de capacidades devolvió 42 herramientas. | Verificar de nuevo solo tras un cambio/publicación autorizados. |
 | 1.1 | Transporte MCP moderno, límites y conformidad | Implementada y cubierta por regresiones de protocolo y Worker. | Mantener suite de conformidad en cada PR. |
 | 2 | Lecturas, relaciones, finanzas, calendario, bitácora y paginación | Implementada; el conector autenticado validó referencias sin incidencias. | Las lecturas ampliadas siguen opt-in; no se anuncia conciliación bancaria externa. |
-| 3 | Propuestas, autorización humana, expiración e idempotencia | Implementada. R1/R2 requieren WebAuthn temporal de cinco días; R3 exige aprobación exacta de 60 segundos. La observación del Site indicó autorización R1/R2 activa. | Conservar identidad, release, catálogo, digest, nonce y revocación. No usar texto como aprobación. |
+| 3 | Propuestas, autorización humana, expiración e idempotencia | Implementada. R1/R2 requieren WebAuthn temporal de cinco días; R3 exige aprobación exacta de 60 segundos. La matriz describe controles de código; no publica estados de grants activos. | Conservar identidad, release, catálogo, digest, nonce y revocación. No usar texto como aprobación. |
 | 4 | Acciones no financieras | 19 acciones cubiertas en la matriz sintética de SQLite y D1/workerd. Operaciones reales seleccionadas fueron confirmadas anteriormente por el propietario. | No afirmar aceptación productiva individual de todas las acciones. |
 | 5 | Acciones financieras | 26 acciones cubiertas en la matriz sintética; cálculos en centavos, comisiones, reservas, obligaciones y auditoría se ejercitan en regresiones. | No probar acciones ficticias en D1 productiva; las acciones R3 requieren una operación real instruida por el propietario. |
 | 6 | Lecturas ampliadas, adjuntos e integridad | Componentes implementados y probados. Solo acepta texto/CSV/JSON acotado; no descarga archivos ni hace OCR. Las dos herramientas ampliadas no están activas en el conector observado. | Medir cuotas/rendimiento del host si Sites expone métricas; el informe interno no concilia con bancos. |

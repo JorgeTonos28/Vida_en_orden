@@ -27,8 +27,8 @@ test("toda consulta del servicio MCP es SELECT y conserva el owner en consultas 
   await service.listGoals({});
   await service.searchAll({ query: "casa" });
   assert.ok(statements.length > 10);
-  assert.ok(statements.every((statement) => /^\s*SELECT\b/i.test(statement.sql)));
-  const privateQueries = statements.filter((statement) => /finance_|calendar_events|audit_log/.test(statement.sql));
+  assert.ok(statements.every((statement) => /^\s*SELECT\b/i.test(statement.sql) || /^\s*PRAGMA table_info\([a-z_]+\)$/i.test(statement.sql)));
+  const privateQueries = statements.filter((statement) => /^\s*SELECT\b/i.test(statement.sql) && /finance_|calendar_events|audit_log/.test(statement.sql));
   assert.ok(privateQueries.length > 0);
   assert.ok(privateQueries.every((statement) => statement.values.includes("owner-id")));
 });
@@ -73,6 +73,8 @@ test("calcula el presupuesto con el mismo líquido y colchón que Finanzas", asy
     incomeRemainingMinor: 0,
     expenseBudgetedMinor: 50000,
     expenseActualMinor: 10000,
+    taskForecastUnbudgetedMinor: 0,
+    taskForecastCount: 0,
   });
   assert.equal(result.comparison.previousMonth.available,false);
   assert.equal(result.comparison.previousMonth.reason,"sin base comparable");
@@ -96,9 +98,9 @@ test("get_task devuelve ancestros, herencia de área/proyecto, estados y discrep
 
 test("agenda separa cuadrícula pendiente del historial y conserva pagos, ACH y auditoría por dominio",async()=>{
  const f=domainFixture();try{
-  const date=dateInTimeZone(new Date(),"America/Santo_Domingo"),made=await f.run([a("pending","task.create",{title:"Synthetic agenda pending",scheduledDate:date,dueDate:date}),a("completed","task.create",{title:"Synthetic agenda completed",scheduledDate:date}),a("event","event.create",{title:"Synthetic agenda event",startDate:date,allDay:true}),a("account","finance.account.create",{name:"Synthetic agenda account",type:"bank",bankName:"Synthetic origin bank",openingBalanceMinor:50000,openingBalanceDate:date}),a("destination","finance.account.create",{name:"Synthetic agenda destination",type:"bank",bankName:"Synthetic destination bank",openingBalanceMinor:0,openingBalanceDate:date}),a("category","finance.category.create",{name:"Synthetic agenda category",kind:"expense"}),a("settings","finance.settings.update",{timezone:"America/Santo_Domingo",safetyBufferMinor:0,transferSameBankRateBps:0,transferAchRateBps:5,transferLbtrSurchargeMinor:100,transferBankFees:{}}),a("obligation","finance.obligation.create",{title:"Synthetic agenda obligation",kind:"expense",expectedAmountMinor:2000,accountId:ref("account"),categoryId:ref("category"),frequency:"monthly",nextDueDate:date})]);
+  const date=dateInTimeZone(new Date(),"America/Santo_Domingo"),made=await f.run([a("pending","task.create",{title:"Synthetic agenda pending",scheduledDate:date,dueDate:date}),a("completed","task.create",{title:"Synthetic agenda completed",scheduledDate:date}),a("event","event.create",{title:"Synthetic agenda event",startDate:date,allDay:true}),a("account","finance.account.create",{name:"Synthetic agenda account",type:"bank",bankName:"Synthetic origin bank",openingBalanceMinor:50000,openingBalanceDate:date}),a("destination","finance.account.create",{name:"Synthetic agenda destination",type:"bank",bankName:"Synthetic destination bank",openingBalanceMinor:0,openingBalanceDate:date}),a("category","finance.category.create",{name:"Synthetic agenda category",kind:"expense"}),a("concept","finance.concept.create",{concept:"Synthetic agenda payment",categoryIds:[ref("category")]}),a("settings","finance.settings.update",{timezone:"America/Santo_Domingo",safetyBufferMinor:0,transferSameBankRateBps:0,transferAchRateBps:5,transferLbtrSurchargeMinor:100,transferBankFees:{}}),a("obligation","finance.obligation.create",{title:"Synthetic agenda obligation",kind:"expense",expectedAmountMinor:2000,accountId:ref("account"),categoryId:ref("category"),frequency:"monthly",nextDueDate:date})]);
   const ids=Object.fromEntries(made.receipt.results.map(r=>[r.actionId,r.entityId!]));
-  await f.run([a("complete","task.complete",{id:ids.completed,done:true}),a("cancel","event.cancel",{id:ids.event}),a("pay","finance.obligation.pay",{occurrenceId:String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(ids.obligation)?.id),accountId:ids.account,amountMinor:2000,occurredOn:date}),a("transfer","finance.transaction.create",{type:"transfer",accountId:ids.account,destinationAccountId:ids.destination,amountMinor:12345,occurredOn:date,description:"Synthetic ACH read",transferMode:"ach"})]);
+  await f.run([a("complete","task.complete",{id:ids.completed,done:true}),a("cancel","event.cancel",{id:ids.event}),a("pay","finance.obligation.pay",{occurrenceId:String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(ids.obligation)?.id),accountId:ids.account,conceptId:ids.concept,amountMinor:2000,occurredOn:date}),a("transfer","finance.transaction.create",{type:"transfer",accountId:ids.account,destinationAccountId:ids.destination,amountMinor:12345,occurredOn:date,description:"Synthetic ACH read",transferMode:"ach"})]);
   const nextUtcDay=new Date(`${date}T12:00:00.000Z`);nextUtcDay.setUTCDate(nextUtcDay.getUTCDate()+1);const rolloverStamp=`${nextUtcDay.toISOString().slice(0,10)}T00:30:00.000Z`;f.sqlite.prepare("UPDATE home_tasks SET created_at=?,completed_at=?,updated_at=? WHERE id=?").run(rolloverStamp,rolloverStamp,rolloverStamp,ids.completed);
   const reads=createMcpReadService(f.database,{userId:"synthetic-owner",email:"owner@example.test",fullName:"Synthetic owner"});
   const agenda=await reads.getAgenda({date_from:date,date_to:date,include_history:true,limit:50}) as {pendingItems:Array<{type:string;id:string;status:string}>;historyItems:Array<{type:string;id:string;date:string;activity:string;transaction?:{transferMode:string;feeMinor:number;totalDebitMinor:number;destinationBankName:string|null}}>;items:{obligations:Array<{status:string;paymentMode:string}>}};

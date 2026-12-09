@@ -32,7 +32,7 @@ yarn-error.log*
 *.pem
 
 # Never commit a real ChatGPT Sites identity manifest.
-/.openai/hosting.local.json
+/.openai/site-build.json
 
 # Checkout-local tool state
 /.wrangler/
@@ -46,3 +46,6 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Never publish any ChatGPT Sites identity, build, or synchronization metadata.
+/.openai/

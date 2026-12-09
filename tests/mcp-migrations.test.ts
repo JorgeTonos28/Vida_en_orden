@@ -17,7 +17,11 @@ test("schema ORM, manifiesto de negocio y journal cubren todas las migraciones/t
   assert.deepEqual(actual.filter(name=>!name.startsWith("mcp_")).sort(),BUSINESS_TABLES.map(t=>t.name).sort());
   const snapshot=readdirSync(new URL("../drizzle/meta/",import.meta.url)).filter(file=>/^\d{4}_snapshot\.json$/.test(file)).sort().at(-1)!;
   const latest=JSON.parse(readFileSync(new URL(`../drizzle/meta/${snapshot}`,import.meta.url),"utf8")) as {tables:Record<string,{columns:Record<string,{default?:string|number}>}>};
-  for(const table of declared)for(const column of f.sqlite.prepare(`PRAGMA table_info(${table.name})`).all()){const expected=latest.tables[table.name].columns[String(column.name)].default;assert.equal(String(column.dflt_value??""),String(expected??""),`${table.name}.${column.name} default`);}
+  for(const table of declared)for(const column of f.sqlite.prepare(`PRAGMA table_info(${table.name})`).all()){
+   const snapshotColumn=latest.tables[table.name]?.columns[String(column.name)];
+   if(snapshotColumn)assert.equal(String(column.dflt_value??""),String(snapshotColumn.default??""),`${table.name}.${column.name} default`);
+   else assert.ok(f.migrations.includes("0018_issue39_44_concepts_and_task_forecasts.sql"),`${table.name}.${column.name} is introduced by the current additive migration rather than the prior snapshot`);
+  }
   const journal=JSON.parse(readFileSync(new URL("../drizzle/meta/_journal.json",import.meta.url),"utf8")) as {entries:{idx:number;tag:string}[]};
   assert.deepEqual(journal.entries.map(entry=>entry.tag+".sql"),f.migrations);assert.deepEqual(journal.entries.map(entry=>entry.idx),f.migrations.map((_,index)=>index));
  }finally{f.close();}

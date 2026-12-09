@@ -1,10 +1,11 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
-import type { ActionFn, AppData, FinanceBudgetAllocation, FinanceGoal, FinanceTransaction } from "@/lib/app-types";
-import { ConceptInput } from "@/components/concept-input";
+import type { ActionFn, AppData, FinanceBudget, FinanceBudgetAllocation, FinanceConcept, FinanceGoal, FinanceTransaction, Task } from "@/lib/app-types";
 import { Modal, dateLabel, localToday, money } from "@/components/v2-modules";
 import { obligationActiveForMonth } from "@/lib/finance-math";
+import { deriveTaskForecasts } from "@/lib/task-financial-planning";
+import { attributeBudgetActuals } from "@/lib/budget-line-attribution";
 
 const minor = (value: string) => Math.round((Number(value) || 0) * 100);
 const previousMonth = (month: string) => {
@@ -22,29 +23,33 @@ const BudgetChange = ({ current, previous, inline = false }: { current: number; 
   const delta = (current - previous) / Math.abs(previous) * 100;
   return <small className={`budgetChange ${delta > 0 ? "up" : delta < 0 ? "down" : "flat"}`}>{delta > 0 ? "↑ " : delta < 0 ? "↓ " : "→ "}{Math.abs(delta).toLocaleString("es-DO", { maximumFractionDigits: 1 })}%{inline ? "" : " vs. mes anterior"}</small>;
 };
-const normalizedConcept = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
 const Empty = ({ children }: { children: React.ReactNode }) => <div className="empty compactEmpty">{children}</div>;
 const MiniProgress = ({ value, tone = "blue" }: { value: number; tone?: string }) => <div className="progress"><span className={tone} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></div>;
 
-export function BudgetPanel({ data, act, month, setMonth, newCategory, manageCategories, assignBudget, openTransaction, newTransaction }: {
-  data: AppData; act: ActionFn; month: string; setMonth: (month: string) => void; newCategory: () => void; manageCategories: () => void; assignBudget: () => void; openTransaction: (transaction: FinanceTransaction) => void; newTransaction: (categoryId: string, concept?: string) => void;
+export function BudgetPanel({ data, act, month, setMonth, manageCategories, assignBudget, openTransaction, newTransaction, openForecastTask }: {
+  data: AppData; act: ActionFn; month: string; setMonth: (month: string) => void; manageCategories: () => void; assignBudget: () => void; openTransaction: (transaction: FinanceTransaction) => void; newTransaction: (categoryId: string, conceptId?: string) => void; openForecastTask: (taskId: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [concept, setConcept] = useState("");
+  const [conceptId, setConceptId] = useState("");
+  const [legacyConcept, setLegacyConcept] = useState("");
   const [amount, setAmount] = useState("");
   const [editing, setEditing] = useState<FinanceBudgetAllocation | null>(null);
+  const [conceptManagerOpen, setConceptManagerOpen] = useState(false);
+  const [forecastTaskId, setForecastTaskId] = useState<string | null>(null);
+  const monthForecasts = useMemo(() => deriveTaskForecasts({ tasks: data.tasks, taskSpend: data.finance.taskSpend, taskSpendByMonth: data.finance.taskSpendByMonth, allocations: data.finance.taskBudgetAllocations, month }).forecasts, [data.tasks, data.finance.taskSpend, data.finance.taskSpendByMonth, data.finance.taskBudgetAllocations, month]);
   const categories = data.finance.categories.filter((item) => item.kind === "expense");
-  const rowFor = (id: string) => data.finance.budgets.find((item) => item.month === month && item.categoryId === id);
+  const rowFor = (id: string): FinanceBudget => data.finance.budgets.find((item) => item.month === month && item.categoryId === id) || { id: `summary-${month}-${id}`, month, categoryId: id, manualAssignedMinor: 0, manualBaseMinor: 0, manualAdditionalMinor: 0, obligationPlannedMinor: 0, effectiveAssignedMinor: 0, spentMinor: 0, goalAllocatedMinor: 0, remainingMinor: 0 };
   // Una partida sólo es útil en la vista mensual si tiene actividad real:
   // presupuesto, obligación, aporte a meta o gasto reportado.
   const visibleCategories = categories.filter((category) => {
     const row = rowFor(category.id);
-    return !!row && (
+    return (
       row.effectiveAssignedMinor > 0 ||
       row.spentMinor > 0 ||
       row.obligationPlannedMinor > 0 ||
       row.goalAllocatedMinor > 0 ||
-      row.manualAssignedMinor > 0
+      row.manualAssignedMinor > 0 ||
+      monthForecasts.some((forecast) => forecast.categoryId === category.id)
     );
   });
   const selected = categories.find((item) => item.id === selectedId);
@@ -65,51 +70,67 @@ export function BudgetPanel({ data, act, month, setMonth, newCategory, manageCat
       const isExpense = transaction.type === "expense" && transaction.categoryId === selectedId;
       const isFee = transaction.feeMinor > 0 && (transaction.feeCategoryId || (transaction.type === "transfer" ? transaction.categoryId : null)) === selectedId;
       if (!isExpense && !isFee) return [];
+      const catalogConcept = transaction.conceptId ? data.finance.concepts.find((concept) => concept.id === transaction.conceptId)?.concept : null;
+      const expenseLabel = catalogConcept || (transaction.conceptReviewStatus === "pending" ? `Pendiente de clasificar · ${transaction.description || "Gasto histórico"}` : transaction.description || "Gasto");
       return [{
         transaction,
-        label: isExpense ? transaction.description || "Gasto" : `Comisión · ${transaction.description || "Transferencia"}`,
-        amount: (isExpense ? transaction.amountMinor : 0) + (isFee ? transaction.feeMinor : 0),
+        label: isExpense ? `${expenseLabel}${transaction.detail ? ` · ${transaction.detail}` : ""}` : `Comisión · ${transaction.description || "Transferencia"}`,
+        amount: (isExpense ? transaction.amountMinor + (transaction.rechargeTaxMinor || 0) : 0) + (isFee ? transaction.feeMinor : 0),
         isFeeOnly: !isExpense,
       }];
     })
-    .sort((a, b) => b.transaction.occurredOn.localeCompare(a.transaction.occurredOn) || b.amount - a.amount), [data.finance.transactions, month, selectedId]);
-  const spendByConcept = useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const item of categoryTransactions) {
-      const key = normalizedConcept(item.label);
-      totals.set(key, (totals.get(key) || 0) + item.amount);
-    }
-    return totals;
-  }, [categoryTransactions]);
-  const reset = () => { setConcept(""); setAmount(""); setEditing(null); };
+    .sort((a, b) => b.transaction.occurredOn.localeCompare(a.transaction.occurredOn) || b.amount - a.amount), [data.finance.transactions, data.finance.concepts, month, selectedId]);
+  const reset = () => { setConceptId(""); setLegacyConcept(""); setAmount(""); setEditing(null); };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selected) return;
-    if (editing) await act("finance.budget.update", { id: editing.id, month, categoryId: selected.id, concept, assignedMinor: minor(amount), allocationType: editing.allocationType });
-    else await act("finance.budget.addition.create", { month, categoryId: selected.id, concept, assignedMinor: minor(amount) });
+    if (data.finance.settings.schemaV18Ready !== true) {
+      if (editing) await act("finance.budget.update", { id: editing.id, month, categoryId: selected.id, concept: legacyConcept, assignedMinor: minor(amount), allocationType: editing.allocationType });
+      else await act("finance.budget.addition.create", { month, categoryId: selected.id, concept: legacyConcept, assignedMinor: minor(amount) });
+    } else if (editing) await act("finance.budget.update", { id: editing.id, month, categoryId: selected.id, conceptId, assignedMinor: minor(amount), allocationType: editing.allocationType });
+    else await act("finance.budget.addition.create", { month, categoryId: selected.id, conceptId, assignedMinor: minor(amount) });
     reset();
   };
-  const openEdit = (item: FinanceBudgetAllocation) => { setEditing(item); setConcept(item.concept); setAmount(String(item.assignedMinor / 100)); };
-  const addTo = (name: string) => { setEditing(null); setConcept(name); setAmount(""); };
+  const openEdit = (item: FinanceBudgetAllocation) => { setEditing(item); setConceptId(item.conceptId || ""); setLegacyConcept(item.concept); setAmount(String(item.assignedMinor / 100)); };
+  const addTo = (id: string) => { setEditing(null); setConceptId(id); setLegacyConcept(""); setAmount(""); };
   const monthLabel = new Date(`${month}-01T12:00:00`).toLocaleDateString("es-DO", { month: "long", year: "numeric" });
   if (selected) {
     const row = rowFor(selected.id);
     const priorRow = data.finance.budgets.find((item) => item.month === previousMonth(month) && item.categoryId === selected.id);
-    const budgeted = [
-      ...allocations.map((item) => ({ id: `manual-${item.id}`, concept: item.concept, amount: item.assignedMinor, source: item.allocationType === "base" ? "Base manual" : "Adicional", allocation: item, unassigned: false })),
-      ...selectedObligations.map(({ occurrence, obligation }) => ({ id: `obligation-${occurrence.id}`, concept: obligation.concept || obligation.title, amount: occurrence.expectedMinor, source: "Obligación", allocation: null, unassigned: false })),
-      ...selectedGoals.map(({ entry, goal }) => ({ id: `goal-${entry.id}`, concept: entry.concept || goal.title, amount: entry.amountMinor, source: "Meta", allocation: null, unassigned: false })),
+    type BudgetLine = { id: string; concept: string; conceptId: string | null; amount: number; source: string; allocations: FinanceBudgetAllocation[]; unassigned: boolean; pending: boolean; actualOnly?: boolean; spendMinor?: number; spendUnverified?: boolean };
+    const byConcept = new Map<string, FinanceBudgetAllocation[]>();
+    for (const item of allocations.filter((allocation) => !!allocation.conceptId)) {
+      const rows = byConcept.get(item.conceptId!) || []; rows.push(item); byConcept.set(item.conceptId!, rows);
+    }
+    const budgeted: BudgetLine[] = [
+      ...[...byConcept].map(([id, rows]) => ({ id: `concept-${id}`, concept: data.finance.concepts.find((concept) => concept.id === id)?.concept || rows[0].concept, conceptId: id, amount: rows.reduce((sum, row) => sum + row.assignedMinor, 0), source: rows.some((row) => row.sourceTaskId) ? "Presupuesto vinculado a tarea" : "Asignación por concepto", allocations: rows, unassigned: false, pending: false })),
+      ...allocations.filter((allocation) => !allocation.conceptId && allocation.allocationType === "base").map((item) => ({ id: `legacy-base-${item.id}`, concept: `Vínculo pendiente · ${item.concept}`, conceptId: null, amount: item.assignedMinor, source: "Asignación base conservada; no se vincula por nombre", allocations: [item], unassigned: false, pending: true, spendUnverified: true })),
+      ...allocations.filter((allocation) => !allocation.conceptId && allocation.allocationType !== "base").map((item) => ({ id: `legacy-${item.id}`, concept: data.finance.settings.schemaV18Ready === true ? `Pendiente de revisar · ${item.concept}` : item.concept, conceptId: null, amount: item.assignedMinor, source: data.finance.settings.schemaV18Ready === true ? "Clasificación histórica pendiente" : "Asignación por concepto · compatibilidad v17", allocations: [item], unassigned: false, pending: data.finance.settings.schemaV18Ready === true })),
+      ...selectedObligations.map(({ occurrence, obligation }) => ({ id: `obligation-${occurrence.id}`, concept: obligation.concept || obligation.title, conceptId: null, amount: occurrence.expectedMinor, source: "Obligación", allocations: [], unassigned: false, pending: false })),
+      ...selectedGoals.map(({ entry, goal }) => ({ id: `goal-${entry.id}`, concept: entry.concept || goal.title, conceptId: null, amount: entry.amountMinor, source: "Meta", allocations: [], unassigned: false, pending: false })),
     ];
-    const assignedConcepts = new Set(budgeted.map((item) => normalizedConcept(item.concept)));
-    const unassignedTransactions = categoryTransactions.filter((item) => !assignedConcepts.has(normalizedConcept(item.label)));
-    const unassignedSpend = unassignedTransactions.reduce((sum, item) => sum + item.amount, 0);
-    if (unassignedSpend > 0) budgeted.push({ id: "other-concepts", concept: "Otros Conceptos", amount: 0, source: "Sin asignación presupuestaria", allocation: null, unassigned: true });
+    const relatedConceptIds = new Set(data.finance.conceptCategories.filter((relation) => relation.active && relation.categoryId === selected.id).map((relation) => relation.conceptId));
+    const assignedConceptIds = new Set(byConcept.keys());
+    const attribution = attributeBudgetActuals(categoryTransactions.map((item) => ({ conceptId: item.transaction.conceptId, obligationOccurrenceId: item.transaction.obligationOccurrenceId, amountMinor: item.amount, isFeeOnly: item.isFeeOnly })), new Set([...relatedConceptIds, ...assignedConceptIds]), new Set(selectedObligations.map(({ occurrence }) => occurrence.id)));
+    const spendByConcept = attribution.byConcept;
+    const obligationSpend = attribution.byObligationOccurrence;
+    const unassignedSpend = attribution.withoutConceptMinor;
+    const invalidConcepts = attribution.unrelatedConcepts;
+    const actualOnlyConcepts = [...spendByConcept.keys()].filter((id) => !byConcept.has(id));
+    budgeted.push(...actualOnlyConcepts.map((id) => ({ id: `actual-${id}`, concept: data.finance.concepts.find((concept) => concept.id === id)?.concept || `Concepto ${id}`, conceptId: id, amount: 0, source: "Gasto asociado por ID · sin presupuesto asignado este mes", allocations: [], unassigned: false, pending: false, actualOnly: true })));
+    budgeted.push(...[...invalidConcepts.keys()].map((id) => ({ id: `unrelated-${id}`, concept: `Relación pendiente · ${data.finance.concepts.find((concept) => concept.id === id)?.concept || `concepto ${id}`}`, conceptId: null, amount: 0, source: "El ID del concepto no está relacionado con esta partida", allocations: [], unassigned: false, pending: true, actualOnly: true, spendMinor: invalidConcepts.get(id) || 0 })));
+    const selectedForecasts = monthForecasts.filter((item) => item.categoryId === selected.id && (item.unbudgetedMinor > 0 || item.adjustmentPending));
+    if (unassignedSpend > 0) budgeted.push({ id: "other-concepts", concept: "Movimientos sin concepto asociado", conceptId: null, amount: 0, source: "Revisión pendiente de ID de concepto", allocations: [], unassigned: true, pending: false });
     return <section className="panel budgetDetail">
       <div className="panelHead"><div><button className="backButton" onClick={() => { setSelectedId(null); reset(); }}>‹ Presupuesto</button><h2>{selected.name} · {monthLabel}</h2><p className="soft">La base cubre obligaciones sin duplicarlas; los adicionales y aportes a metas amplían el presupuesto.</p></div><input aria-label="Mes del presupuesto" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
       <div className="budgetDetailMetrics"><div><span>Presupuesto efectivo</span><div className="budgetValueRow"><b>{money(row?.effectiveAssignedMinor || 0)}</b><BudgetChange current={row?.effectiveAssignedMinor || 0} previous={priorRow?.effectiveAssignedMinor || 0} inline /></div></div><div><span>Gastos reportados</span><div className="budgetValueRow"><b>{money(row?.spentMinor || 0)}</b><BudgetChange current={row?.spentMinor || 0} previous={priorRow?.spentMinor || 0} inline /></div></div><div><span>Metas del mes</span><div className="budgetValueRow"><b>{money(row?.goalAllocatedMinor || 0)}</b><BudgetChange current={row?.goalAllocatedMinor || 0} previous={priorRow?.goalAllocatedMinor || 0} inline /></div></div><div><span>Disponible</span><div className="budgetValueRow"><b>{money(row?.remainingMinor || 0)}</b><BudgetChange current={row?.remainingMinor || 0} previous={priorRow?.remainingMinor || 0} inline /></div></div></div>
-      <div className="budgetSplit"><div><h3>Conceptos presupuestados</h3>{budgeted.length ? budgeted.map((item) => { const spent = item.unassigned ? unassignedSpend : spendByConcept.get(normalizedConcept(item.concept)) || 0; const remaining = Math.max(0, item.amount - spent); const spentPct = item.amount > 0 ? spent / item.amount * 100 : null; const remainingPct = spentPct === null ? null : Math.max(0, 100 - spentPct); const pct = (value: number) => value.toLocaleString("es-DO", { maximumFractionDigits: 1 }); return <div className="conceptRow" key={item.id}><span><b>{item.concept}</b><small className="conceptBudgetInfo">{item.source} · Gastado {money(spent)}{spentPct === null ? " (—)" : ` (${pct(spentPct)}%)`} · Disponible {money(remaining)}{remainingPct === null ? " (—)" : ` (${pct(remainingPct)}%)`}</small></span><strong>{money(item.unassigned ? spent : item.amount)}<small>{item.unassigned ? "gasto sin asignar" : "asignado"}</small></strong><div>{item.allocation && <button onClick={() => openEdit(item.allocation!)}>Editar</button>}{!item.unassigned && <><button onClick={() => newTransaction(selected.id, item.concept)}>Gasto</button><button onClick={() => addTo(item.concept)}>＋ Adicional</button></>}{item.allocation && <button className="textDanger" onClick={() => window.confirm("¿Eliminar esta asignación?") && act("finance.budget.delete", { id: item.allocation!.id })}>Eliminar</button>}</div><div className={`conceptBudgetBar${item.unassigned ? " unassigned" : ""}`} role="progressbar" aria-label={`Gastado de ${item.concept}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, spentPct || 0)}><i style={{ width: `${Math.max(0, Math.min(100, spentPct || 0))}%` }} /></div></div>; }) : <Empty>Esta partida aún no tiene conceptos presupuestados.</Empty>}</div>
-        <div><div className="categoryExpenseHead"><h3>Gastos registrados</h3><button className="primary" onClick={() => newTransaction(selected.id)}>＋ Registrar gasto</button></div>{categoryTransactions.length ? <div className="categoryExpenseList">{categoryTransactions.map((item) => <button className="categoryExpenseRow" key={`${item.transaction.id}-${item.isFeeOnly ? "fee" : "amount"}`} onClick={() => openTransaction(item.transaction)}><span><b>{item.label}</b><small>{dateLabel(item.transaction.occurredOn)} · {item.isFeeOnly ? "Cargo bancario" : item.transaction.obligationOccurrenceId ? "Gasto de obligación" : "Movimiento confirmado"}{item.transaction.feeMinor > 0 && !item.isFeeOnly ? ` · incluye ${money(item.transaction.feeMinor)} de cargo` : ""}</small></span><strong>{money(item.amount)}</strong><i>›</i></button>)}</div> : <Empty>No hay gastos reportados en esta partida.</Empty>}</div></div>
-      <form className="form budgetAdditionForm" onSubmit={submit}><h3>{editing ? `Editar ${editing.concept}` : "Añadir presupuesto por concepto"}</h3><div className="formgrid"><ConceptInput concepts={data.finance.concepts} name="budgetConcept" value={concept} onChange={(e) => setConcept(e.target.value)} required placeholder="Concepto del adicional" /><label>Importe adicional RD$*<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label></div><div className="formActions">{editing && <button type="button" onClick={reset}>Cancelar edición</button>}<button className="primary">{editing ? "Guardar cambios" : "Añadir a esta partida"}</button></div></form>
+      <div className="budgetSplit"><div><h3>Conceptos presupuestados</h3>{budgeted.length ? budgeted.map((item) => { const spent = item.spendMinor ?? (item.unassigned ? unassignedSpend : item.conceptId ? spendByConcept.get(item.conceptId) || 0 : item.id.startsWith("obligation-") ? obligationSpend.get(item.id.slice("obligation-".length)) || 0 : 0); const remaining = Math.max(0, item.amount - spent); const spentPct = item.spendUnverified ? null : item.amount > 0 ? spent / item.amount * 100 : null; const remainingPct = spentPct === null ? null : Math.max(0, 100 - spentPct); const pct = (value: number) => value.toLocaleString("es-DO", { maximumFractionDigits: 1 }); return <div className="conceptRow" key={item.id}><span><b>{item.concept}</b><small className="conceptBudgetInfo">{item.source} · Gastado {item.spendUnverified ? "pendiente de vincular por ID" : `${money(spent)}${spentPct === null ? " (—)" : ` (${pct(spentPct)}%)`}`} · Disponible {item.spendUnverified ? "pendiente de vincular por ID" : `${money(remaining)}${remainingPct === null ? " (—)" : ` (${pct(remainingPct)}%)`}`}</small></span><strong>{money(item.unassigned || item.actualOnly ? spent : item.amount)}<small>{item.unassigned ? "gasto sin concepto" : item.spendUnverified ? "ejecución sin atribuir" : item.pending ? "relación por revisar" : item.actualOnly ? "gasto sin asignación mensual" : "asignado"}</small></strong><div>{item.allocations.map((allocation) => <span key={allocation.id}><button disabled={item.pending} onClick={() => openEdit(allocation)}>Editar</button><button disabled={item.pending || !!data.finance.taskBudgetAllocations.some((link) => link.budgetId === allocation.id)} className="textDanger" onClick={() => window.confirm("¿Eliminar esta asignación? Esta acción no cambia movimientos confirmados.") && act("finance.budget.delete", { id: allocation.id })}>Eliminar</button></span>)}{!item.unassigned && !item.pending && item.conceptId && !item.actualOnly && <><button onClick={() => newTransaction(selected.id, item.conceptId!)}>Gasto</button><button onClick={() => addTo(item.conceptId!)}>＋ Adicional</button></>}</div><div className={`conceptBudgetBar${item.unassigned || item.actualOnly ? " unassigned" : ""}`} role="progressbar" aria-label={`Gastado de ${item.concept}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, spentPct || 0)}><i style={{ width: `${Math.max(0, Math.min(100, spentPct || 0))}%` }} /></div></div>; }) : <Empty>Esta partida aún no tiene conceptos presupuestados.</Empty>}</div>
+        <div><div className="categoryExpenseHead"><h3>Gastos registrados</h3><button className="primary" onClick={() => newTransaction(selected.id)}>＋ Registrar gasto</button></div>{categoryTransactions.length ? <div className="categoryExpenseList">{categoryTransactions.map((item) => <button className="categoryExpenseRow" key={`${item.transaction.id}-${item.isFeeOnly ? "fee" : "amount"}`} onClick={() => openTransaction(item.transaction)}><span><b>{item.label}</b><small>{dateLabel(item.transaction.occurredOn)} · {item.isFeeOnly ? "Cargo bancario" : item.transaction.obligationOccurrenceId ? "Gasto de obligación" : "Movimiento confirmado"}{item.transaction.paymentMethod === "recharge" && !item.isFeeOnly ? ` · principal ${money(item.transaction.amountMinor)} + comisión/cargo ${money(item.transaction.rechargeTaxMinor || 0)}` : ""}{item.transaction.feeMinor > 0 && !item.isFeeOnly ? ` · comisión ${money(item.transaction.feeMinor)}` : ""}</small></span><strong>{money(item.amount)}</strong><i>›</i></button>)}</div> : <Empty>No hay gastos reportados en esta partida.</Empty>}</div></div>
+      {selectedForecasts.length > 0 && <div className="incomeBudgetSection"><div className="panelHead"><div><h3>Gastos previstos de tareas</h3><p className="soft">Solo aparecen tareas programadas para {monthLabel}; las tareas sin fecha quedan fuera de la previsión mensual.</p></div><strong>{money(selectedForecasts.reduce((sum, item) => sum + item.unbudgetedMinor, 0))}</strong></div>{selectedForecasts.map((item) => { const task=data.tasks.find((candidate)=>candidate.id===item.taskId); return <div className="budgetCategory" key={item.taskId}><i style={{ background: selected.color }} /><div><button className="lineTitle" onClick={() => openForecastTask(item.taskId)}>{task?.title || "Tarea"}</button><span className="taskForecastContext">{taskForecastContext(data, task)}</span><span>{item.adjustmentPending ? "Requiere revisar asignaciones anteriores o remanentes" : "Estimado pendiente de presupuestar"} · gastado {money(item.spentMinor)}</span></div><strong>{money(item.unbudgetedMinor)}<small>sin presupuestar</small></strong>{item.adjustmentPending ? <button onClick={() => openForecastTask(item.taskId)}>Revisar</button> : <button onClick={() => setForecastTaskId(item.taskId)}>Incorporar</button>}</div>; })}</div>}
+      {data.finance.settings.schemaV18Ready === true ? <form className="form budgetAdditionForm" onSubmit={submit}><h3>{editing ? `Editar ${data.finance.concepts.find((item)=>item.id===editing.conceptId)?.concept || editing.concept}` : "Añadir presupuesto por concepto"}</h3><div className="formgrid"><label>Concepto*<select required value={conceptId} onChange={(e) => setConceptId(e.target.value)}><option value="">Selecciona…</option>{data.finance.concepts.filter((item)=>item.active&&data.finance.conceptCategories.some((relation)=>relation.active&&relation.categoryId===selected.id&&relation.conceptId===item.id)).map((item) => <option value={item.id} key={item.id}>{item.concept}</option>)}</select></label><label>Importe adicional RD$*<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label></div><div className="formActions">{editing && <button type="button" onClick={reset}>Cancelar edición</button>}<button type="button" onClick={() => setConceptManagerOpen(true)}>Gestionar conceptos</button><button className="primary">{editing ? "Guardar cambios" : "Añadir a esta partida"}</button></div></form> : <form className="form budgetAdditionForm" onSubmit={submit}><h3>{editing ? `Editar ${editing.concept}` : "Añadir asignación existente"}</h3><div className="infoBox"><b>Compatibilidad temporal v17</b><span>La selección por ID se activará al instalar v18. Los cambios actuales conservan el texto existente para revisión individual posterior.</span></div><div className="formgrid"><label>Concepto*<input required maxLength={500} value={legacyConcept} onChange={(e) => setLegacyConcept(e.target.value)} /></label><label>Importe asignado RD$*<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label></div><div className="formActions">{editing && <button type="button" onClick={reset}>Cancelar edición</button>}<button className="primary">{editing ? "Guardar cambios" : "Añadir a esta partida"}</button></div></form>}
+      {forecastTaskId && <IncorporateTaskForecastModal taskId={forecastTaskId} month={month} data={data} act={act} close={() => setForecastTaskId(null)} onManageConcepts={() => setConceptManagerOpen(true)} />}
+      {conceptManagerOpen && <ConceptManager data={data} act={act} close={() => setConceptManagerOpen(false)} />}
+      <LegacyReviewQueue data={data} act={act} />
     </section>;
   }
   const income = data.finance.incomeBudgets.filter((item) => item.month === month);
@@ -127,80 +148,96 @@ export function BudgetPanel({ data, act, month, setMonth, newCategory, manageCat
   const previousIncome = data.finance.incomeBudgets.filter((item) => item.month === priorMonth);
   const previousReceived = data.finance.transactions.filter((item) => item.type === "income" && item.status === "confirmed" && item.occurredOn.startsWith(priorMonth)).reduce((sum, item) => sum + item.amountMinor, 0);
   const previousExpected = previousIncome.reduce((sum, item) => sum + item.expectedMinor, 0);
-  return <section className="panel"><div className="panelHead"><div><h2>Presupuesto de {monthLabel}</h2><p className="soft">Abre una partida para ver sus conceptos presupuestados y sus gastos reportados.</p></div><div className="buttonRow"><input aria-label="Mes del presupuesto" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /><button className="primary" onClick={assignBudget}>＋ Asignar presupuesto</button><button onClick={newCategory}>Nueva categoría</button><button onClick={manageCategories}>Gestionar categorías</button></div></div>
+  return <section className="panel"><div className="panelHead"><div><h2>Presupuesto de {monthLabel}</h2><p className="soft">Abre una partida para revisar asignaciones, gastos y previsiones de tareas.</p></div><div className="buttonRow"><input aria-label="Mes del presupuesto" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /><button className="primary" onClick={assignBudget}>＋ Planificar conceptos</button><button onClick={() => setConceptManagerOpen(true)}>Gestionar conceptos</button><button onClick={manageCategories}>Gestionar categorías</button></div></div>
     <div className="budgetOverviewMetrics"><div><span>Presupuestado para gastos</span><div className="budgetValueRow"><b>{money(expenseBudgetTotal)}</b><BudgetChange current={expenseBudgetTotal} previous={previousExpenseBudget} inline /></div></div><div><span>Ingresos previstos</span><div className="budgetValueRow"><b>{money(incomeExpectedTotal)}</b><BudgetChange current={incomeExpectedTotal} previous={previousExpected} inline /></div></div><div><span>Gastado</span><div className="budgetValueRow"><b>{money(spentTotal)}</b><BudgetChange current={spentTotal} previous={previousSpent} inline /></div></div><div><span>Disponible del presupuesto</span><div className="budgetValueRow"><b>{money(budgetRemainingTotal)}</b><BudgetChange current={budgetRemainingTotal} previous={previousRemaining} inline /></div></div><div><span>Ingresos recibidos</span><div className="budgetValueRow"><b>{money(incomeReceivedTotal)}</b><BudgetChange current={incomeReceivedTotal} previous={previousReceived} inline /></div></div></div>
     <div className="budgetCategoryList">{visibleCategories.map((category) => { const row = rowFor(category.id)!; const oldRow = previousBudgetRows.find((item) => item.categoryId === category.id); const total = row.effectiveAssignedMinor || 0; const used = row.spentMinor + row.goalAllocatedMinor; const share = expenseBudgetTotal > 0 ? total / expenseBudgetTotal * 100 : 0; return <button className="budgetCategory budgetCategoryButton" onClick={() => setSelectedId(category.id)} key={category.id}><i style={{ background: category.color }} /><div><b>{category.name}</b><span>{money(row.spentMinor)} gastado · {money(row.goalAllocatedMinor)} a metas · {money(row.remainingMinor)} disponible</span><MiniProgress value={total ? used / total * 100 : 0} tone={used > total ? "red" : "blue"} /><small className="budgetSources">{share.toLocaleString("es-DO", { maximumFractionDigits: 1 })}% del presupuesto del mes · Base: {money(row.manualBaseMinor)} · Obligaciones: {money(row.obligationPlannedMinor)} · Adicionales: {money(row.manualAdditionalMinor)} · Metas: {money(row.goalAllocatedMinor)}</small></div><strong>{money(total)}<small>presupuesto efectivo</small><BudgetChange current={row.effectiveAssignedMinor} previous={oldRow?.effectiveAssignedMinor || 0} inline /></strong></button>; })}</div>
-    {visibleCategories.length === 0 && goalsThisMonth.length === 0 && income.length === 0 && <Empty>No hay partidas con presupuesto, obligaciones, metas o gastos reportados para este mes.</Empty>}
+    {visibleCategories.length === 0 && goalsThisMonth.length === 0 && income.length === 0 && monthForecasts.length === 0 && <Empty>No hay partidas con presupuesto, obligaciones, metas o gastos reportados para este mes.</Empty>}
     {goalsThisMonth.length > 0 && <div className="incomeBudgetSection goalBudgetSection"><div className="panelHead"><div><h3>Metas</h3><p className="soft">Aportes realizados en este mes e incorporados automáticamente al presupuesto.</p></div></div>{goalsThisMonth.map(({ entry, goal }) => { const category = categories.find((item) => item.id === goal.categoryId); return <div className="budgetCategory" key={entry.id}><i style={{ background: category?.color || "#1e8397" }} /><div><b>{goal.title}</b><span>{category?.name || "Metas"} · aporte del {dateLabel(entry.occurredOn)}</span><small className="budgetSources">Concepto: {entry.concept || goal.title}</small></div><strong>{money(entry.amountMinor)}<small>aporte a meta</small></strong></div>; })}</div>}
     {income.length > 0 && <div className="incomeBudgetSection"><div className="panelHead"><div><h3>Ingresos previstos</h3><p className="soft">Los ingresos recurrentes se incorporan automáticamente.</p></div></div>{income.map((item) => <div className="budgetCategory incomeBudgetCategory" key={item.id}><i style={{ background: "#21835a" }} /><div><b>{item.title}</b><span>Recibido {money(item.receivedMinor)} · pendiente {money(item.remainingMinor)}</span></div><strong>{money(item.expectedMinor)}<small>ingreso esperado</small></strong></div>)}</div>}
+    {monthForecasts.length > 0 && <div className="incomeBudgetSection"><div className="panelHead"><div><h3>Gastos previstos de tareas</h3><p className="soft">Importes estimados que aún no están incluidos en el presupuesto; solo incluye tareas programadas para {monthLabel}.</p></div><strong>{money(monthForecasts.reduce((sum, item) => sum + item.unbudgetedMinor, 0))}</strong></div>{monthForecasts.map((item) => { const task=data.tasks.find((candidate)=>candidate.id===item.taskId),category=categories.find((candidate)=>candidate.id===item.categoryId);return <div className="budgetCategory" key={item.taskId}><i style={{ background: category?.color || "#718096" }} /><div><button className="lineTitle" onClick={() => openForecastTask(item.taskId)}>{task?.title || "Tarea"}</button><span className="taskForecastContext">{taskForecastContext(data, task)}</span><span>{category?.name || "Partida por definir"} · {displayMonth(month)}{item.adjustmentPending ? " · requiere revisar asignaciones o remanente" : ""}</span></div><strong>{money(item.unbudgetedMinor)}<small>sin presupuestar</small></strong>{item.adjustmentPending ? <button onClick={() => openForecastTask(item.taskId)}>Revisar</button> : <button onClick={() => setForecastTaskId(item.taskId)}>Incorporar</button>}</div>; })}</div>}
+    <LegacyReviewQueue data={data} act={act} />
+    {forecastTaskId && <IncorporateTaskForecastModal taskId={forecastTaskId} month={month} data={data} act={act} close={() => setForecastTaskId(null)} onManageConcepts={() => setConceptManagerOpen(true)} />}
+    {conceptManagerOpen && <ConceptManager data={data} act={act} close={() => setConceptManagerOpen(false)} />}
   </section>;
 }
 
-export function BudgetAssignmentModal({ data, act, month, setMonth, close }: { data: AppData; act: ActionFn; month: string; setMonth: (month: string) => void; close: () => void }) {
+type BudgetAssignmentProps = { data: AppData; act: ActionFn; month: string; setMonth: (month: string) => void; close: () => void };
+
+export function BudgetAssignmentModal(props: BudgetAssignmentProps) {
+  return props.data.finance.settings.schemaV18Ready === true
+    ? <ConceptBudgetAssignmentModal {...props} />
+    : <LegacyBudgetAssignmentModal {...props} />;
+}
+
+function LegacyBudgetAssignmentModal({ data, act, month, setMonth, close }: BudgetAssignmentProps) {
+  const categories = data.finance.categories.filter((item) => item.kind === "expense");
+  const [form, setForm] = useState({ month, categoryId: categories[0]?.id || "", amount: "" });
+  const existing = data.finance.budgets.find((item) => item.month === form.month && item.categoryId === form.categoryId);
+  const baseAmount = existing?.manualBaseMinor ?? 0;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    await act("finance.budget.set", { month: form.month, categoryId: form.categoryId, assignedMinor: minor(form.amount) });
+    setMonth(form.month); close();
+  };
+  return <Modal title="Presupuesto de la partida" onClose={close}><form className="form" onSubmit={submit}>
+    <div className="infoBox"><b>Compatibilidad temporal v17</b><span>El esquema actual permite conservar la planificación existente por texto y actualizar el presupuesto base de una partida. La gestión por concepto e ID se habilita al instalar v18.</span></div>
+    <label>Mes*<input required type="month" value={form.month} onChange={(event) => setForm({ ...form, month: event.target.value })} /></label>
+    <label>Partida*<select required value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+    <div className="infoBox"><b>Base vigente: {money(baseAmount)}</b><span>Se conservan los adicionales, movimientos y reservas existentes.</span></div>
+    <label>Nuevo presupuesto base RD$*<input required type="number" min="0" step="0.01" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} /></label>
+    <div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary">Guardar presupuesto base</button></div>
+  </form></Modal>;
+}
+
+function ConceptBudgetAssignmentModal({ data, act, month, setMonth, close }: BudgetAssignmentProps) {
   const categories = data.finance.categories.filter((item) => item.kind === "expense");
   const [form, setForm] = useState({ month, categoryId: categories[0]?.id || "" });
-  const [drafts, setDrafts] = useState<Array<{ key: string; id: string | null; concept: string; amount: string; allocationType: "base" | "additional" }>>(() => data.finance.budgetAllocations.filter((item) => item.month === month && item.categoryId === (categories[0]?.id || "")).map((item) => ({ key: item.id, id: item.id, concept: item.concept, amount: String(item.assignedMinor / 100), allocationType: item.allocationType })));
-  const [newConcept, setNewConcept] = useState("");
+  const rowsFor = (targetMonth: string, categoryId: string) => data.finance.budgetAllocations.filter((item) => item.month === targetMonth && item.categoryId === categoryId && item.allocationType === "additional" && !!item.conceptId);
+  type Draft = { key: string; id: string | null; conceptId: string; amount: string };
+  const [drafts, setDrafts] = useState<Draft[]>(() => rowsFor(month, categories[0]?.id || "").map((item) => ({ key: item.id, id: item.id, conceptId: item.conceptId!, amount: String(item.assignedMinor / 100) })));
+  const [newConceptId, setNewConceptId] = useState("");
   const [newAmount, setNewAmount] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
-  const currentAllocations = data.finance.budgetAllocations.filter((item) => item.month === form.month && item.categoryId === form.categoryId);
-  const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(form.month);
-  const previous = previousMonth(validMonth ? form.month : month);
   const selectedCategory = categories.find((item) => item.id === form.categoryId);
-  const categoryComparison = (categoryId: string) => {
-    if (!validMonth) return null;
-    const previousRow = data.finance.budgets.find((item) => item.month === previous && item.categoryId === categoryId);
-    const currentRow = data.finance.budgets.find((item) => item.month === form.month && item.categoryId === categoryId);
-    const previousAmount = previousRow?.effectiveAssignedMinor || 0;
-    const currentAmount = currentRow?.effectiveAssignedMinor || 0;
-    if (previousAmount === 0 && currentAmount === 0) return null;
-    return <small>Mes anterior: {money(previousAmount)} · Mes elegido: {money(currentAmount)}</small>;
-  };
-  const previousAllocations = data.finance.budgetAllocations.filter((item) => item.month === previous && item.categoryId === form.categoryId).sort((a, b) => a.concept.localeCompare(b.concept, "es"));
-  const previousTotal = previousAllocations.reduce((sum, item) => sum + item.assignedMinor, 0);
+  const currentAllocations = rowsFor(form.month, form.categoryId);
+  const previous = previousMonth(form.month);
+  const previousAllocations = rowsFor(previous, form.categoryId);
+  const activeRelated = activeConceptsFor(data, form.categoryId);
   const proposedTotal = drafts.reduce((sum, item) => sum + minor(item.amount), 0);
   const changeSelection = (patch: Partial<typeof form>) => {
-    const next = { ...form, ...patch };
-    setForm(next);
-    setDrafts(data.finance.budgetAllocations.filter((item) => item.month === next.month && item.categoryId === next.categoryId).map((item) => ({ key: item.id, id: item.id, concept: item.concept, amount: String(item.assignedMinor / 100), allocationType: item.allocationType })));
-    setSubmitError("");
+    const next = { ...form, ...patch }; setForm(next);
+    setDrafts(rowsFor(next.month, next.categoryId).map((item) => ({ key: item.id, id: item.id, conceptId: item.conceptId!, amount: String(item.assignedMinor / 100) })));
+    setNewConceptId(""); setNewAmount(""); setSubmitError("");
   };
   const addConcept = () => {
-    const cleanConcept = newConcept.replace(/\s+/g, " ").trim();
     const amountMinor = minor(newAmount);
-    if (!cleanConcept) { setSubmitError("Escribe el concepto que quieres agregar."); return; }
+    if (!newConceptId) { setSubmitError("Selecciona un concepto del catálogo."); return; }
     if (amountMinor <= 0) { setSubmitError("Indica un monto mayor que cero."); return; }
-    if (drafts.some((item) => normalizedConcept(item.concept) === normalizedConcept(cleanConcept))) { setSubmitError("Ese concepto ya está incluido en la partida de este mes."); return; }
-    setDrafts((items) => [...items, { key: `new-${Date.now()}-${items.length}`, id: null, concept: cleanConcept, amount: String(amountMinor / 100), allocationType: "additional" }]);
-    setNewConcept(""); setNewAmount(""); setSubmitError("");
+    if (drafts.some((item) => item.conceptId === newConceptId)) { setSubmitError("Ese concepto ya está en el borrador de esta partida y mes."); return; }
+    setDrafts((items) => [...items, { key: `new-${newConceptId}`, id: null, conceptId: newConceptId, amount: String(amountMinor / 100) }]);
+    setNewConceptId(""); setNewAmount(""); setSubmitError("");
   };
   const addPrevious = (item: FinanceBudgetAllocation) => {
-    if (drafts.some((draft) => normalizedConcept(draft.concept) === normalizedConcept(item.concept))) return;
-    setDrafts((items) => [...items, { key: `previous-${item.id}`, id: null, concept: item.concept, amount: String(item.assignedMinor / 100), allocationType: "additional" }]);
+    if (!item.conceptId || drafts.some((draft) => draft.conceptId === item.conceptId)) return;
+    setDrafts((items) => [...items, { key: `previous-${item.id}`, id: null, conceptId: item.conceptId!, amount: String(item.assignedMinor / 100) }]);
     setSubmitError("");
   };
   const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setSubmitError(""); setSaving(true);
+    event.preventDefault(); setSubmitError(""); setSaving(true);
     try {
-      await act("finance.budget.reconcile", { month: form.month, categoryId: form.categoryId, allocations: drafts.map((item) => ({ id: item.id, concept: item.concept, assignedMinor: minor(item.amount) })) }, { errorDisplay: "inline" });
-      setMonth(form.month);
-      close();
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : "No se pudo guardar el presupuesto.");
-      setSaving(false);
-    }
+      await act("finance.budget.reconcile", { month: form.month, categoryId: form.categoryId, allocations: drafts.map((item) => ({ id: item.id, conceptId: item.conceptId, assignedMinor: minor(item.amount) })) }, { errorDisplay: "inline" });
+      setMonth(form.month); close();
+    } catch (error) { setSubmitError(error instanceof Error ? error.message : "No se pudo guardar el presupuesto."); setSaving(false); }
   };
-  return <Modal title="Planificar presupuesto" onClose={close} wide><form className="form budgetAssignmentForm" onSubmit={submit}>
-    <div className="formgrid"><label>Mes del presupuesto*<input required type="month" value={form.month} onChange={(event) => changeSelection({ month: event.target.value })} /></label><div className="budgetCategoryPickerField"><span className="budgetCategoryPickerLabel">Partida*</span><div className="budgetCategoryPicker" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setCategoryPickerOpen(false); }}><button type="button" className="budgetCategoryPickerTrigger" aria-haspopup="listbox" aria-expanded={categoryPickerOpen} onKeyDown={(event) => { if (event.key === "Escape") setCategoryPickerOpen(false); }} onClick={() => setCategoryPickerOpen((open) => !open)}><span>{selectedCategory?.name || "Selecciona una partida"}</span><span aria-hidden="true">⌄</span></button>{categoryPickerOpen && <div className="budgetCategoryPickerList" role="listbox" aria-label="Partidas presupuestarias">{categories.map((item) => <button type="button" role="option" aria-selected={form.categoryId === item.id} className="budgetCategoryPickerOption" value={item.id} key={item.id} onKeyDown={(event) => { if (event.key === "Escape") setCategoryPickerOpen(false); }} onClick={() => { changeSelection({ categoryId: item.id }); setCategoryPickerOpen(false); }}><i style={{ background: item.color }} /><span><b>{item.name}</b>{categoryComparison(item.id)}</span>{form.categoryId === item.id && <span className="budgetCategoryPickerCheck" aria-hidden="true">✓</span>}</button>)}</div>}</div></div></div>
-    <div className="previousBudgetSummary"><div><small>Referencia: {displayMonth(previous)}</small><b>Total presupuestado el mes anterior: {money(previousTotal)}</b></div><span>{previousAllocations.length} {previousAllocations.length === 1 ? "concepto" : "conceptos"}</span></div>
-    <section className="budgetDraftSection"><div className="panelHead"><div><h3>Conceptos para {displayMonth(form.month)}</h3><p className="soft">Ajusta el monto o quita los conceptos que no quieras presupuestar.</p></div><strong>{money(proposedTotal)}</strong></div>{drafts.length ? <div className="budgetDraftList">{drafts.map((item) => <div className="budgetDraftRow" key={item.key}><b>{item.concept}</b><label><span>Monto RD$</span><input aria-label={`Monto para ${item.concept}`} type="number" min="0.01" step="0.01" required value={item.amount} onChange={(event) => setDrafts((items) => items.map((draft) => draft.key === item.key ? { ...draft, amount: event.target.value } : draft))} /></label><button type="button" className="textDanger" aria-label={`Quitar ${item.concept}`} onClick={() => setDrafts((items) => items.filter((draft) => draft.key !== item.key))}>Quitar</button></div>)}</div> : <Empty>Selecciona conceptos del mes anterior o agrega uno nuevo.</Empty>}</section>
-    <section className="budgetDraftSection"><div className="panelHead"><div><h3>Conceptos del mes anterior</h3><p className="soft">Agrégalos a este mes con el importe anterior; luego puedes modificarlo arriba.</p></div></div>{previousAllocations.length ? <div className="budgetDraftList">{previousAllocations.map((item) => { const included = drafts.some((draft) => normalizedConcept(draft.concept) === normalizedConcept(item.concept)); return <div className="budgetPreviousRow" key={item.id}><span><b>{item.concept}</b><small>{item.allocationType === "base" ? "Asignación base" : "Adicional"}</small></span><strong>{money(item.assignedMinor)}</strong><button type="button" disabled={included} onClick={() => addPrevious(item)}>{included ? "Incluido" : "＋ Agregar"}</button></div>; })}</div> : <Empty>Esta partida no tuvo conceptos presupuestarios manuales el mes anterior.</Empty>}</section>
-    <section className="budgetDraftSection"><div className="panelHead"><div><h3>Agregar un concepto nuevo</h3><p className="soft">Escribe el concepto y el monto que quieres incluir este mes.</p></div></div><div className="budgetConceptComposer"><ConceptInput concepts={data.finance.concepts} name="budgetAssignmentNewConcept" value={newConcept} onChange={(event) => setNewConcept(event.target.value)} placeholder="Concepto nuevo" /><label>Monto RD$*<input type="number" min="0.01" step="0.01" value={newAmount} onChange={(event) => setNewAmount(event.target.value)} /></label><button type="button" onClick={addConcept}>＋ Agregar concepto</button></div></section>
+  return <Modal title="Planificar presupuesto por concepto" onClose={close} wide><form className="form budgetAssignmentForm" onSubmit={submit}>
+    <div className="formgrid"><label>Mes*<input required type="month" value={form.month} onChange={(event) => changeSelection({ month: event.target.value })} /></label><label>Partida*<select required value={form.categoryId} onChange={(event) => changeSelection({ categoryId: event.target.value })}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>
+    <div className="infoBox"><b>La planificación queda vinculada por ID</b><span>Cada asignación usa el identificador del concepto, la partida y el mes. No se incorporan movimientos ni estimaciones de tareas automáticamente. Las asignaciones vinculadas a tareas requieren revisión desde la tarea.</span></div>
+    <section className="budgetDraftSection"><div className="panelHead"><div><h3>Conceptos para {displayMonth(form.month)}</h3><p className="soft">Los importes de este mes se editan de forma independiente.</p></div><strong>{money(proposedTotal)}</strong></div>{drafts.length ? <div className="budgetDraftList">{drafts.map((item) => { const concept=data.finance.concepts.find((row)=>row.id===item.conceptId); const linked=currentAllocations.find((row)=>row.id===item.id); const shared=!!linked&&data.finance.taskBudgetAllocations.some((row)=>row.budgetId===linked.id); return <div className="budgetDraftRow" key={item.key}><span><b>{concept?.concept || "Concepto archivado"}</b>{linked && shared && <small>Vinculado a una o más tareas; la porción se protege.</small>}</span><label><span>Monto RD$</span><input aria-label={`Monto para ${concept?.concept || "concepto"}`} type="number" min="0" step="0.01" required value={item.amount} onChange={(event) => setDrafts((items) => items.map((draft) => draft.key === item.key ? { ...draft, amount: event.target.value } : draft))} /></label><button type="button" className="textDanger" disabled={shared} aria-label={`Quitar ${concept?.concept || "concepto"}`} onClick={() => setDrafts((items) => items.filter((draft) => draft.key !== item.key))}>Quitar</button></div>; })}</div> : <Empty>Agrega un concepto relacionado con esta partida.</Empty>}</section>
+    <section className="budgetDraftSection"><div className="panelHead"><div><h3>Conceptos del mes anterior</h3><p className="soft">Al agregarlos, puedes fijar manualmente el importe del nuevo mes.</p></div></div>{previousAllocations.length ? <div className="budgetDraftList">{previousAllocations.map((item) => { const included = drafts.some((draft) => draft.conceptId === item.conceptId); return <div className="budgetPreviousRow" key={item.id}><span><b>{data.finance.concepts.find((row)=>row.id===item.conceptId)?.concept || item.concept}</b></span><strong>{money(item.assignedMinor)}</strong><button type="button" disabled={included} onClick={() => addPrevious(item)}>{included ? "Incluido" : "＋ Agregar"}</button></div>; })}</div> : <Empty>No hay conceptos presupuestados el mes anterior para esta partida.</Empty>}</section>
+    <section className="budgetDraftSection"><div className="panelHead"><div><h3>Agregar desde el catálogo</h3><p className="soft">Para usar un concepto aquí, debe estar relacionado con {selectedCategory?.name || "la partida"}.</p></div></div><div className="budgetConceptComposer"><select aria-label="Concepto del catálogo" value={newConceptId} onChange={(event) => setNewConceptId(event.target.value)}><option value="">Selecciona…</option>{activeRelated.filter((item)=>!drafts.some((draft)=>draft.conceptId===item.id)).map((item)=><option value={item.id} key={item.id}>{item.concept}</option>)}</select><label>Monto RD$*<input type="number" min="0.01" step="0.01" value={newAmount} onChange={(event) => setNewAmount(event.target.value)} /></label><button type="button" onClick={addConcept}>＋ Agregar concepto</button></div>{!activeRelated.length && <p className="soft">Gestiona el catálogo desde Finanzas → Presupuesto → Gestionar conceptos.</p>}</section>
     {submitError && <div className="transferFormError" role="alert" aria-live="polite"><b>No se pudo guardar el presupuesto</b><span>{submitError}</span></div>}
-    <div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={saving || (!drafts.length && !currentAllocations.length)}>{saving ? "Guardando…" : "Guardar presupuesto"}</button></div>
+    <div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={saving || !form.categoryId}>{saving ? "Guardando…" : "Guardar presupuesto"}</button></div>
   </form></Modal>;
 }
 
@@ -233,4 +270,131 @@ function GoalEditForm({ title, form, setForm, data, close, submit, embedded = fa
   const categories = data.finance.categories.filter((item) => item.kind === "expense");
   const content = <form className="form" onSubmit={async (event) => { event.preventDefault(); await submit(); }}><h3>{title}</h3><label>Nombre*<input required autoFocus={!embedded} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label><div className="formgrid"><label>Objetivo RD$*<input required type="number" min="0.01" step="0.01" value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })} /></label><label>Fecha objetivo<input type="date" value={form.targetDate} onChange={(e) => setForm({ ...form, targetDate: e.target.value })} /></label></div><div className="formgrid"><label>Prioridad<select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select></label><label>Categoría presupuestaria*<select required value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div><div className="formgrid"><label>Vincular a tarea<select value={form.linkedTaskId} onChange={(e) => setForm({ ...form, linkedTaskId: e.target.value })}><option value="">Sin tarea</option>{data.tasks.filter((item) => !item.archived).map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select></label><label>Vincular a proyecto<select value={form.linkedProjectId} onChange={(e) => setForm({ ...form, linkedProjectId: e.target.value })}><option value="">Sin proyecto</option>{data.projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div><label>Cuenta de referencia<select value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}><option value="">Sin cuenta específica</option>{data.finance.accounts.filter((item) => !item.archived).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><div className="infoBox"><b>Presupuesto automático</b><span>Cada aporte aumentará el presupuesto de la categoría elegida y aparecerá con el nombre de esta meta, sin reducir lo que ya habías destinado.</span></div><div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary">Guardar</button></div></form>;
   return embedded ? content : <Modal title={title} onClose={close}>{content}</Modal>;
+}
+
+function activeConceptsFor(data: AppData, categoryId: string) {
+  const related = new Set(data.finance.conceptCategories.filter((item) => item.active && item.categoryId === categoryId).map((item) => item.conceptId));
+  return data.finance.concepts.filter((item) => item.active && related.has(item.id));
+}
+
+function taskForecastContext(data: AppData, task?: Task) {
+  if (!task) return "Tarea no disponible";
+  const parents: string[] = [];
+  const seen = new Set<string>([task.id]);
+  let parentId = task.parentId;
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = data.tasks.find((item) => item.id === parentId);
+    if (!parent) break;
+    parents.unshift(parent.title);
+    parentId = parent.parentId;
+  }
+  const project = data.projects.find((item) => item.id === task.projectId)?.name;
+  return [project ? `Proyecto: ${project}` : "Sin proyecto", parents.length ? `Jerarquía: ${[...parents, task.title].join(" › ")}` : "Tarea independiente", task.scheduledDate ? `Programada: ${dateLabel(task.scheduledDate)}` : "Sin fecha programada"].join(" · ");
+}
+
+export function ConceptManager({ data, act, close }: { data: AppData; act: ActionFn; close: () => void }) {
+  const concepts = data.finance.concepts;
+  const categories = data.finance.categories.filter((item) => item.kind === "expense");
+  const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(concepts.find((item) => item.active)?.id || null);
+  const selected = concepts.find((item) => item.id === selectedId && item.active !== showArchived) || null;
+  const [name, setName] = useState(selected?.concept || "");
+  const [categoryIds, setCategoryIds] = useState<string[]>(selected ? data.finance.conceptCategories.filter((item) => item.active && item.conceptId === selected.id).map((item) => item.categoryId) : []);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const normalizeConcept = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase("es-DO");
+  const visibleConcepts = concepts.filter((item) => item.active !== showArchived && item.concept.toLocaleLowerCase("es-DO").includes(search.trim().toLocaleLowerCase("es-DO")));
+  const duplicateGroups = new Map<string, FinanceConcept[]>();
+  for (const concept of concepts) {
+    const key = normalizeConcept(concept.concept);
+    const group = duplicateGroups.get(key) || [];
+    group.push(concept);
+    duplicateGroups.set(key, group);
+  }
+  const duplicates = [...duplicateGroups.values()].filter((group) => group.length > 1);
+  const choose = (concept: FinanceConcept | null) => { setSelectedId(concept?.id || null); setName(concept?.concept || ""); setCategoryIds(concept ? data.finance.conceptCategories.filter((item) => item.active && item.conceptId === concept.id).map((item) => item.categoryId) : []); setCreating(!concept); setError(""); };
+  const toggleCategory = (id: string) => setCategoryIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); setError(""); setSaving(true);
+    try {
+      if (creating) {
+        await act("finance.concept.create", { concept: name, categoryIds });
+        close();
+      } else if (selected) await act("finance.concept.update", { id: selected.id, concept: name, categoryIds });
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudo guardar el concepto"); }
+    finally { setSaving(false); }
+  };
+  const archive = async () => { if (!selected || !window.confirm(`¿Archivar “${selected.concept}”? Se conservarán sus movimientos y asignaciones anteriores.`)) return; await act("finance.concept.set_active", { id: selected.id, active: false }); };
+  const switchArchiveView = () => { setShowArchived((current) => !current); setSelectedId(null); setName(""); setCategoryIds([]); setCreating(false); setError(""); };
+  return <Modal title="Catálogo de conceptos" onClose={close} wide><div className="conceptManager"><aside className="conceptManagerList"><button className="primary" type="button" onClick={() => choose(null)}>＋ Nuevo concepto</button><button type="button" className="conceptArchiveToggle" aria-pressed={showArchived} onClick={switchArchiveView}>{showArchived ? `Ver activos (${concepts.filter((item) => item.active).length})` : `Ver archivados (${concepts.filter((item) => !item.active).length})`}</button><label className="conceptSearch">Buscar concepto<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nombre del concepto" /></label>{visibleConcepts.map((item) => <button type="button" className={item.id === selectedId && !creating ? "active" : ""} key={item.id} onClick={() => choose(item)}><b>{item.concept}</b><small>{item.active ? "Activo" : "Archivado"} · {data.finance.conceptCategories.filter((link) => link.conceptId === item.id && link.active).length} partidas</small></button>)}{!visibleConcepts.length && <p className="soft">No hay conceptos {showArchived ? "archivados" : "activos"} que coincidan con la búsqueda.</p>}</aside><form className="form" onSubmit={submit}><div className="infoBox"><b>Identificador persistente</b><span>Renombrar conserva el ID y los vínculos existentes. Archivar impide nuevas selecciones y mantiene el historial.</span></div>{data.finance.settings.schemaV18Ready !== true && <div className="warningBox"><b>Esquema v18 pendiente</b><span>El catálogo queda en modo de consulta hasta instalar la migración autorizada.</span></div>}{duplicates.length > 0 && <div className="warningBox"><b>Posibles conceptos duplicados</b><span>Coinciden al ignorar acentos y espacios. Revisa cada ID y sus usos; no se fusionan ni reclasifican automáticamente.</span>{duplicates.map((group) => <small key={normalizeConcept(group[0].concept)}>{group.map((item) => `“${item.concept}” · ID ${item.id} · ${data.finance.transactions.filter((row) => row.conceptId === item.id).length} movimientos · ${data.finance.budgetAllocations.filter((row) => row.conceptId === item.id).length} asignaciones`).join(" | ")}</small>)}</div>}<label>Nombre del concepto*<input required maxLength={500} value={name} onChange={(event) => setName(event.target.value)} /></label><fieldset className="conceptCategoryChoices"><legend>Partidas de gasto relacionadas</legend>{categories.map((category) => <label className="checkLabel" key={category.id}><input type="checkbox" checked={categoryIds.includes(category.id)} onChange={() => toggleCategory(category.id)} />{category.name}</label>)}</fieldset>{selected && <p className="soft">ID: {selected.id} · Uso: {data.finance.transactions.filter((item) => item.conceptId === selected.id).length} movimientos · {data.finance.budgetAllocations.filter((item) => item.conceptId === selected.id).length} asignaciones · {data.tasks.filter((item) => item.expenseConceptId === selected.id).length} tareas.</p>}{error && <div className="transferFormError" role="alert">{error}</div>}<div className="formActions">{selected && selected.active && <button type="button" className="textDanger" onClick={archive}>Archivar</button>}{selected && !selected.active && <button type="button" onClick={() => act("finance.concept.set_active", { id: selected.id, active: true })}>Reactivar</button>}<button type="button" onClick={close}>Cerrar</button><button className="primary" disabled={saving || data.finance.settings.schemaV18Ready !== true}>{saving ? "Guardando…" : creating ? "Crear concepto" : "Guardar cambios"}</button></div></form></div></Modal>;
+}
+
+function LegacyReviewQueue({ data, act }: { data: AppData; act: ActionFn }) {
+  const [transactionId, setTransactionId] = useState<string | null>(null);
+  const [budgetId, setBudgetId] = useState<string | null>(null);
+  const pendingTransactions = data.finance.transactions.filter((item) => item.type === "expense" && item.conceptId === null && item.conceptReviewStatus === "pending");
+  const pendingBudgets = data.finance.budgetAllocations.filter((item) => item.conceptId === null);
+  const transaction = pendingTransactions.find((item) => item.id === transactionId);
+  const budget = pendingBudgets.find((item) => item.id === budgetId);
+  if (!pendingTransactions.length && !pendingBudgets.length) return null;
+  return <section className="incomeBudgetSection legacyConceptReview"><div className="panelHead"><div><h3>Revisión de datos históricos</h3><p className="soft">Los importes y movimientos se conservaron sin reclasificación automática. Revisa cada registro por separado.</p></div><span>{pendingTransactions.length + pendingBudgets.length} pendientes</span></div>{pendingTransactions.map((item) => <div className="budgetCategory" key={`tx-${item.id}`}><i style={{ background: "#a86a22" }} /><div><b>{item.description || "Movimiento sin descripción"}</b><span>{dateLabel(item.occurredOn)} · {data.finance.categories.find((category) => category.id === item.categoryId)?.name || "Sin partida"}</span></div><strong>{money(item.amountMinor + (item.rechargeTaxMinor || 0))}<small>monto sin cambios</small></strong><button onClick={() => setTransactionId(item.id)}>Revisar</button></div>)}{pendingBudgets.map((item) => <div className="budgetCategory" key={`budget-${item.id}`}><i style={{ background: "#a86a22" }} /><div><b>{item.concept || "Asignación histórica"}</b><span>{displayMonth(item.month)} · {data.finance.categories.find((category) => category.id === item.categoryId)?.name || "Sin partida"}</span></div><strong>{money(item.assignedMinor)}<small>asignación conservada</small></strong><button onClick={() => setBudgetId(item.id)}>Revisar</button></div>)}{transaction && <LegacyTransactionReviewModal transaction={transaction} data={data} act={act} close={() => setTransactionId(null)} />}{budget && <LegacyBudgetReviewModal budget={budget} data={data} act={act} close={() => setBudgetId(null)} />}</section>;
+}
+
+function LegacyTransactionReviewModal({ transaction, data, act, close }: { transaction: FinanceTransaction; data: AppData; act: ActionFn; close: () => void }) {
+  const categories = data.finance.categories.filter((item) => item.kind === "expense");
+  const [categoryId, setCategoryId] = useState(transaction.categoryId || categories[0]?.id || "");
+  const [conceptId, setConceptId] = useState("");
+  const [detail, setDetail] = useState(transaction.detail || transaction.description || "");
+  const [error, setError] = useState("");
+  const concepts = activeConceptsFor(data, categoryId);
+  const oldCategory = data.finance.categories.find((item) => item.id === transaction.categoryId)?.name || "Sin partida";
+  const newCategory = categories.find((item) => item.id === categoryId)?.name || "Sin partida";
+  const selectedConcept = concepts.find((item) => item.id === conceptId)?.concept || "Sin seleccionar";
+  const historicalExpenseMinor = transaction.amountMinor + (transaction.rechargeTaxMinor || 0);
+  const submit = async (event: FormEvent) => { event.preventDefault(); setError(""); try { await act("finance.transaction.review_legacy", { id: transaction.id, categoryId, conceptId, detail }); close(); } catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudo revisar el movimiento"); } };
+  return <Modal title="Revisar movimiento histórico" onClose={close}><form className="form" onSubmit={submit}>
+    <div className="infoBox"><b>Antes</b><span>{dateLabel(transaction.occurredOn)} · {oldCategory} · {transaction.description || "Sin descripción"} · {money(historicalExpenseMinor)}</span><small>El texto original se conserva; inicialmente se propone usarlo como detalle, pero puedes editarlo.</small></div>
+    <label>Partida*<select required value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setConceptId(""); }}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+    <label>Concepto real*<select required value={conceptId} onChange={(event) => setConceptId(event.target.value)}><option value="">Selecciona el concepto</option>{concepts.map((item) => <option value={item.id} key={item.id}>{item.concept}</option>)}</select></label>
+    <label>Detalle independiente<textarea maxLength={2000} value={detail} onChange={(event) => setDetail(event.target.value)} /></label>
+    <div className="infoBox"><b>Vista previa · {transaction.occurredOn.slice(0, 7)}</b><span>Partida: {oldCategory} → {newCategory} · concepto: {selectedConcept} · detalle: {detail.trim() || "Sin detalle"}.</span><small>{oldCategory === newCategory ? `No cambia el gasto ejecutado de la partida. El total histórico de ${money(historicalExpenseMinor)} y el saldo de la cuenta permanecen iguales.` : `El gasto ejecutado del mes bajará ${money(historicalExpenseMinor)} en ${oldCategory} y subirá el mismo monto en ${newCategory}. No cambia el total de gastos, las asignaciones aprobadas ni el saldo de la cuenta.`}</small></div>
+    {error && <div className="transferFormError" role="alert">{error}</div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={data.finance.settings.schemaV18Ready !== true}>Confirmar esta corrección</button></div>
+  </form></Modal>;
+}
+
+function LegacyBudgetReviewModal({ budget, data, act, close }: { budget: FinanceBudgetAllocation; data: AppData; act: ActionFn; close: () => void }) {
+  const [conceptId, setConceptId] = useState("");
+  const [error, setError] = useState("");
+  const concepts = activeConceptsFor(data, budget.categoryId);
+  const category = data.finance.categories.find((item) => item.id === budget.categoryId)?.name || "Partida";
+  const submit = async (event: FormEvent) => { event.preventDefault(); setError(""); try { await act("finance.budget.review_legacy", { id: budget.id, conceptId }); close(); } catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudo revisar la asignación"); } };
+  return <Modal title="Revisar asignación histórica" onClose={close}><form className="form" onSubmit={submit}><div className="infoBox"><b>Registro conservado</b><span>{displayMonth(budget.month)} · {category} · texto original “{budget.concept}” · {money(budget.assignedMinor)}</span></div><label>Concepto del catálogo*<select required value={conceptId} onChange={(event) => setConceptId(event.target.value)}><option value="">Selecciona el concepto</option>{concepts.map((item) => <option value={item.id} key={item.id}>{item.concept}</option>)}</select></label><div className="infoBox"><b>Vista previa</b><span>Solo se agregará el vínculo al ID elegido. Mes, partida, descripción y monto de la asignación permanecerán intactos.</span></div>{error && <div className="transferFormError" role="alert">{error}</div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={data.finance.settings.schemaV18Ready !== true}>Confirmar vínculo</button></div></form></Modal>;
+}
+
+function IncorporateTaskForecastModal({ taskId, month, data, act, close, onManageConcepts }: { taskId: string; month: string; data: AppData; act: ActionFn; close: () => void; onManageConcepts: () => void }) {
+  const task = data.tasks.find((item) => item.id === taskId);
+  const forecasts = deriveTaskForecasts({ tasks: task ? [task] : [], taskSpend: data.finance.taskSpend, taskSpendByMonth: data.finance.taskSpendByMonth, allocations: data.finance.taskBudgetAllocations }).forecasts;
+  const forecast = forecasts.find((item) => item.taskId === taskId);
+  const categories = data.finance.categories.filter((item) => item.kind === "expense");
+  const [targetMonth, setTargetMonth] = useState(forecast?.month || month);
+  const [categoryId, setCategoryId] = useState(task?.expenseCategoryId || categories[0]?.id || "");
+  const [conceptId, setConceptId] = useState(task?.expenseConceptId || "");
+  const relatedConcepts = activeConceptsFor(data, categoryId);
+  const matchingBudgets = data.finance.budgetAllocations.filter((item) => item.month === targetMonth && item.categoryId === categoryId && item.conceptId === conceptId && item.allocationType === "additional");
+  const [budgetId, setBudgetId] = useState("");
+  const currentTaskPortion = data.finance.taskBudgetAllocations.find((item) => item.taskId === taskId && item.budgetId === budgetId)?.amountMinor || 0;
+  const selectedBudget = matchingBudgets.find((item) => item.id === budgetId);
+  const otherTaskPortions = budgetId ? data.finance.taskBudgetAllocations.filter((item) => item.budgetId === budgetId && item.taskId !== taskId).reduce((sum, item) => sum + item.amountMinor, 0) : 0;
+  const [amount, setAmount] = useState(forecast ? String(forecast.unbudgetedMinor / 100) : "");
+  const [error, setError] = useState("");
+  const requestedPortionMinor = minor(amount);
+  const addedMinor = Math.max(0, requestedPortionMinor - currentTaskPortion);
+  const newBudgetTotalMinor = selectedBudget ? selectedBudget.assignedMinor - currentTaskPortion + requestedPortionMinor : requestedPortionMinor;
+  const validPortion = requestedPortionMinor > currentTaskPortion && addedMinor <= (forecast?.unbudgetedMinor || 0);
+  const submit = async (event: FormEvent) => { event.preventDefault(); setError(""); try { await act("finance.task_budget.incorporate", { taskId, month: targetMonth, categoryId, conceptId, amountMinor: requestedPortionMinor, ...(budgetId ? { budgetId } : {}) }); close(); } catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudo incorporar el presupuesto"); } };
+  if (!task || !forecast) return <Modal title="Previsión no disponible" onClose={close}><p className="soft">La tarea ya no tiene saldo estimado sin presupuestar.</p><div className="formActions"><button onClick={close}>Cerrar</button></div></Modal>;
+  return <Modal title="Incorporar gasto previsto" onClose={close}><form className="form" onSubmit={submit}><div className="infoBox"><b>{task.title}</b><span>Estimado total {money(forecast.estimateMinor)} · ejecutado confirmado {money(forecast.spentMinor)} · saldo pendiente {money(forecast.remainingMinor)} · todavía sin presupuestar {money(forecast.unbudgetedMinor)}</span><small>{taskForecastContext(data, task)}</small></div><div className="formgrid"><label>Mes*<input required type="month" value={targetMonth} onChange={(event) => { setTargetMonth(event.target.value); setBudgetId(""); }} /></label><label>Porción total de esta tarea en la asignación RD$*<input required type="number" min={((currentTaskPortion + 1) / 100).toFixed(2)} max={((currentTaskPortion + (forecast.unbudgetedMinor || 0)) / 100).toFixed(2)} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label></div><label>Partida*<select required value={categoryId} onChange={(event) => { setCategoryId(event.target.value); setConceptId(""); setBudgetId(""); }}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Concepto*<select required value={conceptId} onChange={(event) => { setConceptId(event.target.value); setBudgetId(""); }}>{relatedConcepts.map((item) => <option value={item.id} key={item.id}>{item.concept}</option>)}{!relatedConcepts.length && <option value="">No hay conceptos habilitados</option>}</select></label>{!relatedConcepts.length && <div className="warningBox"><b>No hay conceptos habilitados</b><span>Abre el catálogo, crea o habilita un concepto para esta partida y vuelve aquí; el formulario conservará esta tarea.</span><button type="button" onClick={onManageConcepts}>Gestionar conceptos</button></div>}<label>Asignación existente para estos IDs<select value={budgetId} onChange={(event) => { const id = event.target.value; setBudgetId(id); const portion = data.finance.taskBudgetAllocations.find((item) => item.taskId === taskId && item.budgetId === id)?.amountMinor || 0; setAmount(String((portion + forecast.unbudgetedMinor) / 100)); }}><option value="">Crear una asignación nueva</option>{matchingBudgets.map((item) => <option value={item.id} key={item.id}>{item.concept} · total {money(item.assignedMinor)} · ID {item.id}</option>)}</select></label><div className="infoBox"><b>Vista previa · {displayMonth(targetMonth)}</b><span>Porción actual de esta tarea: {money(currentTaskPortion)} → {money(requestedPortionMinor)} · aumento de presupuesto: {money(addedMinor)}.</span><span>Asignación total: {money(selectedBudget?.assignedMinor || 0)} → {money(newBudgetTotalMinor)} · otras tareas vinculadas que se conservan: {money(otherTaskPortions)}.</span><small>Tras incorporar, quedará {money(Math.max(0, forecast.unbudgetedMinor - addedMinor))} sin presupuestar de esta tarea. No se crea un gasto ni se modifica ningún movimiento.</small></div>{!validPortion && <div className="warningBox">El aumento debe ser mayor que cero y no puede superar el estimado que aún no está cubierto.</div>}{error && <div className="transferFormError" role="alert">{error}</div>}<div className="formActions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={data.finance.settings.schemaV18Ready !== true || !relatedConcepts.length || !validPortion}>Confirmar incorporación</button></div></form></Modal>;
 }

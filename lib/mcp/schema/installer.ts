@@ -72,10 +72,23 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
   const byName = new Map(rows.map(row => [row.name, row]));
   const conflicts: Conflict[] = [];
   const columnSnapshots = new Map<string, ColumnRow[]>();
+  // These are application-owned tables deliberately introduced by additive
+  // manifests. Older business tables remain strict prerequisites. Shopping
+  // is a complete additive domain migration (0019), so an existing v18 Site
+  // must be allowed to install those fixed tables through this owner-only,
+  // manifest-backed path rather than being rejected as an incompatible base.
+  const manifestCreatedTables = new Set<string>([
+    ...MCP_SCHEMA_MANIFEST.steps
+      .filter(step => step.kind === "create" && (step.name === "finance_concept_categories" || step.name === "finance_task_budget_allocations"))
+      .map(step => step.name),
+    ...MCP_SCHEMA_MANIFEST.steps
+      .flatMap(step => step.kind === "create" && step.file === "0019_bizarre_sister_grimm.sql" && step.name.startsWith("shopping_") ? [step.name] : []),
+  ]);
 
   for (const table of BUSINESS_TABLES) {
     const row = byName.get(table.name);
     if (!row || row.type !== "table") {
+      if (manifestCreatedTables.has(table.name)) continue;
       conflicts.push({ name: table.name, reason: "required_application_table_missing" });
       continue;
     }
@@ -132,6 +145,7 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
   for (const target of MCP_SCHEMA_MANIFEST.columnTargets) {
     const table = byName.get(target.table);
     if (!table || table.type !== "table") {
+      if (manifestCreatedTables.has(target.table)) continue;
       conflicts.push({ name: target.table, reason: "column_target_table_missing" });
       continue;
     }

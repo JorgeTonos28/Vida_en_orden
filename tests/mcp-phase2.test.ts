@@ -36,8 +36,8 @@ test("Fase 2 conserva una capa estrictamente de lectura en todas las consultas n
   await service.validateReferences({});
 
   assert.ok(statements.length > 20);
-  assert.ok(statements.every((statement) => /^\s*SELECT\b/i.test(statement.sql)));
-  const privateStatements = statements.filter((statement) => /finance_|calendar_events|audit_log/.test(statement.sql));
+  assert.ok(statements.every((statement) => /^\s*SELECT\b/i.test(statement.sql) || /^\s*PRAGMA table_info\([a-z_]+\)$/i.test(statement.sql)));
+  const privateStatements = statements.filter((statement) => /^\s*SELECT\b/i.test(statement.sql) && /finance_|calendar_events|audit_log/.test(statement.sql));
   assert.ok(privateStatements.length > 0);
   assert.ok(privateStatements.every((statement) => statement.values.includes("owner-id")));
 });
