@@ -45,9 +45,9 @@ test("compara empaques solo con evidencia de la misma opción, tienda, sucursal,
   assert.equal(comparePackageSavings(rows.map((row)=>({...row,observedAt:row.presentationId==="single"?"2026-12-01T12:00:00.000Z":"2026-12-02T12:00:00.000Z"}))).length,0);
 });
 
-test("la importación reconoce encabezados sin copiar productos de listas privadas y conserva preferencias sintéticas",()=>{
-  const group=suggestShoppingImport("Víveres");assert.equal(group.proposedName,"Víveres");assert.deepEqual(group.groupChildren,[]);
-  const personal=suggestShoppingImport("Desodorante Persona A");assert.equal(personal.proposedName,"Desodorante");assert.deepEqual(personal.preferences,["Persona A"]);assert.ok(!personal.aliases.includes("Persona A"));
-  const packageNote=suggestShoppingImport("Producto Gamma - Paquete de x cantidad");assert.equal(packageNote.proposedName,"Producto Gamma");assert.equal(packageNote.sourceNote,"Paquete de x cantidad");assert.ok(packageNote.aliases.includes("Producto Gamma - Paquete de x cantidad"),"conserva el texto original como alias y no crea una presentación desconocida");
-  assert.equal(suggestShoppingImport("Producto Theta").proposedName,"Producto Theta");
+test("la importación propone Víveres como grupo y conserva referencias personales como preferencias",()=>{
+  const group=suggestShoppingImport("Víveres");assert.equal(group.proposedName,"Víveres");assert.equal(group.groupChildren?.length,5);assert.ok(group.groupChildren?.some((child)=>child.name==="Plátano"&&child.suggestedVariants.includes("verde Fiat")));
+  const personal=suggestShoppingImport("Desodorante Abel");assert.equal(personal.proposedName,"Desodorante");assert.deepEqual(personal.preferences,["Abel"]);assert.ok(!personal.aliases.includes("Abel"));
+  const packageNote=suggestShoppingImport("Fósforos - Paquete de x cantidad");assert.equal(packageNote.proposedName,"Fósforos");assert.equal(packageNote.sourceNote,"Paquete de x cantidad");assert.ok(packageNote.aliases.includes("Fósforos - Paquete de x cantidad"),"conserva el texto original como alias y no crea una presentación desconocida");
+  assert.equal(suggestShoppingImport("Ahuyama").proposedName,"Ahuyama");
 });

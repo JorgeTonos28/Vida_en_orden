@@ -1,6 +1,6 @@
 # Instalación portable del esquema MCP en ChatGPT Sites
 
-> **Estado vigente · 9 de diciembre de 2026:** el Site original está en v84 y D1 v19 quedó instalado antes de esta sincronización. El manifiesto no se instala ni se modifica aquí; no ejecutes DDL por sincronizar GitHub. Las secciones v16–v19 que siguen documentan antecedentes y procedimientos generales. La clasificación de Compras y la revisión táctil se completaron, según confirmación del propietario; sus datos reales permanecen en D1.
+> **Estado actual del candidato de Compras:** las secciones históricas de v16–v18 más abajo documentan cierres anteriores; no son el plan vigente para issue #31. El último estado registrado es producción v81 / D1 v18 y candidata manifiesto v19 (`0019_bizarre_sister_grimm.sql`); no se reconsultó el Site en vivo durante la auditoría de seguridad. Usa [`SHOPPING_PRODUCTION_READINESS.md`](./SHOPPING_PRODUCTION_READINESS.md) para el salto sintético y la instalación productiva propuesta. No instales desde el empaquetado Drizzle en un Site existente.
 
 ## Alcance y versión
 
@@ -10,13 +10,13 @@ El manifiesto se genera desde las migraciones oficiales `0008`–`0019` y se man
 
 ## Estado del cierre anterior · 3 de diciembre de 2026 (histórico; supersedido por la nota v19)
 
-Este corte de diciembre 3 es histórico. Las referencias a releases y manifiestos anteriores quedaron supersedidas por producción v84/D1 v19. Los valores privados de instalación, salud, permisos y grants no se incluyen aquí; el procedimiento vigente de Sites se consulta de forma autenticada.
+El Site original está en v75 y conserva el binding `DB` owner-only. El manifiesto instalado y compatible en producción es v17; v18 es el candidato de Issues #39/#44. Su digest es `d1b7dc728ba0ea471a6710133ee6d3a58f45087f4ed96ffa34b465fb3211ee54` (167 pasos; 133 objetos). La migración es aditiva y está ensayada en D1 sintética. No se ha aplicado DDL productivo, alterado el ledger nativo ni reclasificado información financiera.
 
 El cambio de código detecta v17 y conserva las rutas financieras anteriores de escritura y lectura, incluida Recarga, mientras el propietario revisa y confirma el plan exacto de v18 en `/admin/mcp-schema` con autenticación administrativa. Las operaciones por ID de concepto/detalle y previsiones de tarea fallan de forma cerrada hasta que v18 esté listo. La instalación no debe iniciarse desde el empaquetado ni por GitHub Actions. Después de instalar, vuelve a inspeccionar `ready=true`, conflictos y referencias antes de habilitar el uso financiero nuevo.
 
 ## Estado productivo verificado en el cierre anterior · 2 de diciembre de 2026 (histórico)
 
-En el corte histórico se verificó la compatibilidad del manifiesto y la conservación de las clasificaciones existentes. Se omiten conteos productivos y datos de grants; no son evidencia del estado actual.
+El Site original informa manifiesto versión 16 instalado y compatible; `/admin/mcp-schema` devuelve `ready=true`, sin objetos faltantes ni conflictos. La inspección del manifiesto incluye `finance_obligations.income_reliable` y `mcp_stage_finance_obligations.income_reliable`, ambas columnas nullable con tipo compatible. Las ocho clasificaciones existentes (cuatro confiables y cuatro inciertas) se conservaron.
 
 No se ejecutó DDL ni `0016_income_reliability.sql` durante este cierre. Tampoco se consultó ni se modificó `d1_migrations`: el marcador/versionado del instalador es evidencia separada del historial nativo. La producción ya tenía el esquema requerido, por lo que no hacía falta instalar nada.
 
@@ -30,9 +30,9 @@ Una migración de dominio futura exige su propio ensayo y revisión. No cambies 
 
 La fuente interna incorpora `drizzle/0017_issue41_recharge_accounting.sql` y manifiesto v17 para cuatro columnas aditivas: `finance_settings.recharge_tax_rate_bps` y `mcp_stage_finance_settings.recharge_tax_rate_bps` (`INTEGER NOT NULL DEFAULT 20`), más `finance_transactions.recharge_tax_minor` y `mcp_stage_finance_transactions.recharge_tax_minor` (`INTEGER NOT NULL DEFAULT 0`). El manifiesto v17 tiene 127 pasos. Los movimientos existentes reciben impuesto cero; la tasa operativa inicial es 0.20 % y no se deriva de las comisiones de transferencia.
 
-El procedimiento descrito en esta sección se completó en un corte anterior. La sincronización actual no requiere instalar el manifiesto ni ejecutar DDL; la fuente vigente usa D1 v19 ya instalado. Consulta `ISSUE41_RECHARGES.md` para el contrato de recargas.
+El esquema v17 fue autorizado e instalado previamente mediante `/admin/mcp-schema`; el Site avanzó desde v71 y hoy está en v75. La suite sintética v16→v17 conserva los datos financieros anteriores y no accede ni modifica `d1_migrations`. No repetir esa instalación para este cambio. Consulta `ISSUE41_RECHARGES.md` para la contabilización y el rollback.
 
-La migración aditiva `0016_income_reliability.sql` agrega `income_reliable` nullable a `finance_obligations` y `mcp_stage_finance_obligations`. `NULL` conserva las obligaciones de ingreso existentes como «por clasificar»; no se asigna confianza a filas anteriores. Cuando falten columnas en una instalación existente, su aplicación requiere autorización del propietario y el procedimiento de este documento. El estado actual de D1 v19 satisface el manifiesto vigente; esta sincronización no ejecuta DDL.
+La migración aditiva `0016_income_reliability.sql` agrega `income_reliable` nullable a `finance_obligations` y `mcp_stage_finance_obligations`. `NULL` conserva las obligaciones de ingreso existentes como «por clasificar»; no se asigna confianza a filas anteriores. Cuando falten columnas en una instalación existente, su aplicación requiere autorización del propietario y el procedimiento de este documento. El estado de producción confirmado arriba ya satisface el manifiesto, así que no se ejecutó DDL en este cierre.
 
 ## Instalación nueva
 
@@ -56,6 +56,14 @@ Para una actualización solo de código, configura `.openai/site-build.json` con
 6. El instalador vuelve a inspeccionar objetos y columnas, guarda un marcador en `mcp_schema_installation` y una fila de auditoría MCP en un segundo lote fijo, y presenta `ready=true` únicamente al verificar todo el manifiesto.
 
 El manifiesto candidato v18 contiene 133 objetos MCP entre tablas, índices y triggers, además de las columnas declaradas de negocio/staging. Una estructura con igual nombre, pero definición o columna incompatible, se considera conflicto. No se ignoran columnas extra en tablas MCP. Para las tablas de negocio requeridas se comprueban columnas, clave primaria declarada y scope no anulable; las columnas de obligaciones que pertenecen al manifiesto se validan también por tipo, nulabilidad, valor predeterminado y clave primaria.
+
+### Gate de publicación del issue #56 (v19→v21)
+
+Ese párrafo v18 es antecedente histórico. Para una actualización del Site owner-only existente con D1 en v19 y candidato v21, ejecuta primero `verify:hosting` sin alterarlo y, por separado, `verify:hosting:existing-site-code-only` con la evidencia y el TAR exactos. El segundo control solo admite las adiciones canónicas 0020/0021, comprueba las tablas de distribución ausentes y las dos columnas `distribution_revision`, y falla cerrado ante cualquier diferencia. Lee `docs/EXISTING_SITE_CODE_ONLY_GATE.md` para el formato de evidencia sin secretos, la lista de archivos permitidos y las pruebas.
+
+La publicación de Worker, instalación D1, pin privado y autorización WebAuthn son pasos distintos. Publica código sin migraciones empacadas; conserva el pin antiguo para que los cambios de negocio queden cerrados. Después, revisa e instala desde esta página autenticada, confirma `ready=true`, cambia el pin al SHA exacto y renueva WebAuthn. No ejecutes los ficheros SQL de forma manual ni desde Sites build. Ante fallo tras instalación, el rollback es de código y mantiene el esquema aditivo.
+
+Antes de empacar este Site, configura `MCP_SITE_PROJECT_ID` en las variables privadas de Sites como secreto, con el ID del proyecto. Las rutas MCP lo resuelven en runtime; importar `.openai/hosting.json` en rutas del Worker puede incrustar esa identidad en el bundle. La validación del paquete debe escanear los bytes del artefacto y rechazar IDs/orígenes privados, mientras permite solo la ficha mínima de hosting requerida en `dist/.openai/hosting.json`.
 
 ## Seguridad, atomicidad y reintento
 

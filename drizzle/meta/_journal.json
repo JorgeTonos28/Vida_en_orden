@@ -141,6 +141,20 @@
       "when": 1796426984273,
       "tag": "0019_bizarre_sister_grimm",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796838034175,
+      "tag": "0020_warm_praxagora",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796838295088,
+      "tag": "0021_brave_iron_patriot",
+      "breakpoints": true
     }
   ]
 }

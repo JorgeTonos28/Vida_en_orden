@@ -4,7 +4,7 @@ import { approvalConfiguration, resolveProposalExecutionConfiguration, runtimePr
 import { proposalExecutionRelease } from "@/lib/mcp/plans/execution-config";
 import { MCP_BUILD_RELEASE_ID } from "@/lib/mcp/plans/build-release";
 import { QA_EXECUTION_RELEASE_ID } from "@/lib/mcp/plans/qa-execution-policy";
-import hosting from "@/.openai/hosting.json";
+import { runtimeSiteProjectId } from "@/lib/mcp/site-project-id";
 
 export const runtime = "edge";
 
@@ -12,6 +12,7 @@ type McpRuntimeEnvironment = ProposalEnvironment & {
   DB?: D1Database;
   MCP_OWNER_USER_ID?: string;
   MCP_OWNER_EMAIL?: string;
+  MCP_SITE_PROJECT_ID?: string;
 };
 
 export async function POST(request: Request) {
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
       createProposalEngine: (actor) => {
         const approval = approvalConfiguration(runtimeEnv);
         const context = {
-          projectId: hosting.project_id,
+          projectId: runtimeSiteProjectId(runtimeEnv),
           origin: new URL(request.url).origin,
           releaseId: proposalExecutionRelease(runtimeEnv, MCP_BUILD_RELEASE_ID, QA_EXECUTION_RELEASE_ID),
         };

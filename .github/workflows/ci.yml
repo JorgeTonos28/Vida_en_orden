@@ -19,8 +19,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Prepare synthetic Sites metadata
-        run: mkdir -p .openai && cp tests/fixtures/public-hosting.json .openai/hosting.json
       - run: npm run audit:dependencies
       - run: npm run test:finance
       - run: npm run test:mcp

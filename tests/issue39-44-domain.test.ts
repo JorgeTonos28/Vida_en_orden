@@ -43,11 +43,11 @@ test("v17 source remains readable and v17→v18 migration preserves legacy finan
     sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)")
       .run("upgrade-category", owner, "Gastos Personales", "expense", stamp, stamp);
     sqlite.prepare("INSERT INTO finance_concepts(id,owner_id,concept,normalized,created_at,updated_at) VALUES(?,?,?,?,?,?)")
-      .run("upgrade-concept", owner, "Synthetic expense item", "vestido ani", stamp, stamp);
+      .run("upgrade-concept", owner, "Vestido Ani", "vestido ani", stamp, stamp);
     sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-      .run("legacy-expense", owner, "expense", "upgrade-account", 300000, "2026-11-30", "confirmed", "upgrade-category", "Synthetic expense item", stamp, stamp);
+      .run("legacy-expense", owner, "expense", "upgrade-account", 300000, "2026-11-30", "confirmed", "upgrade-category", "Vestido Ani", stamp, stamp);
     sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,concept,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
-      .run("legacy-budget", owner, "2026-12", "upgrade-category", 400000, "Synthetic expense item", "additional", stamp, stamp);
+      .run("legacy-budget", owner, "2026-12", "upgrade-category", 400000, "Vestido Ani", "additional", stamp, stamp);
     sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?,?)")
       .run("legacy-task", HOUSEHOLD_SCOPE, "Synthetic task", "2026-12-10", stamp, stamp);
 
@@ -69,7 +69,7 @@ test("v17 source remains readable and v17→v18 migration preserves legacy finan
     assert.equal(sqlite.prepare("SELECT assigned_minor FROM finance_budgets WHERE id=?").get(legacyBase.id)?.assigned_minor, 50000);
     assert.equal(sqlite.prepare("SELECT concept FROM finance_budgets WHERE id=?").get(legacyAddition.id)?.concept, "Compra eventual");
     const legacyReads = createMcpReadService(fixture.database, { userId: owner, email: "synthetic@example.test", fullName: null }, () => new Date(stamp));
-    const legacySearch = await legacyReads.searchTransactions({ query: "Synthetic expense item", limit: 10 }) as { items: Array<{ id: string; detail: string }> };
+    const legacySearch = await legacyReads.searchTransactions({ query: "Vestido Ani", limit: 10 }) as { items: Array<{ id: string; detail: string }> };
     assert.equal(legacySearch.items[0]?.id, "legacy-expense", "The new Worker keeps MCP searches compatible with a v17 database before schema installation.");
     const baselineTask = await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "createTask", title: "Still works on v17" })) as { id: string };
     await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "updateTask", id: baselineTask.id, title: "Still editable on v17" }));
@@ -80,11 +80,11 @@ test("v17 source remains readable and v17→v18 migration preserves legacy finan
     const migration = readFileSync(new URL("../drizzle/0018_issue39_44_concepts_and_task_forecasts.sql", import.meta.url), "utf8");
     sqlite.exec(migration);
     const tx = sqlite.prepare("SELECT amount_minor,description,concept_id,detail,concept_review_status FROM finance_transactions WHERE id='legacy-expense'").get() as Record<string, unknown>;
-    assert.deepEqual({ ...tx }, { amount_minor: 300000, description: "Synthetic expense item", concept_id: null, detail: "", concept_review_status: "pending" });
+    assert.deepEqual({ ...tx }, { amount_minor: 300000, description: "Vestido Ani", concept_id: null, detail: "", concept_review_status: "pending" });
     assert.deepEqual({ ...sqlite.prepare("SELECT amount_minor,description,concept_id,detail,concept_review_status FROM finance_transactions WHERE id=?").get(legacyExpense.id)! }, { amount_minor: 13000, description: "Compra de comida actualizada", concept_id: null, detail: "", concept_review_status: "pending" }, "Expenses written through the v17 compatibility path become explicit one-by-one review items after migration.");
     assert.equal(sqlite.prepare("SELECT concept_review_status FROM finance_transactions WHERE id=?").get(recharge.id)?.concept_review_status, "pending");
     assert.equal(sqlite.prepare("SELECT concept_review_status FROM finance_transactions WHERE id=?").get(legacyPayment.id)?.concept_review_status, "pending");
-    assert.deepEqual({ ...sqlite.prepare("SELECT assigned_minor,concept,concept_id FROM finance_budgets WHERE id='legacy-budget'").get()! }, { assigned_minor: 400000, concept: "Synthetic expense item", concept_id: null });
+    assert.deepEqual({ ...sqlite.prepare("SELECT assigned_minor,concept,concept_id FROM finance_budgets WHERE id='legacy-budget'").get()! }, { assigned_minor: 400000, concept: "Vestido Ani", concept_id: null });
     assert.deepEqual({ ...sqlite.prepare("SELECT estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending FROM home_tasks WHERE id='legacy-task'").get()! }, { estimated_expense_minor: null, expense_category_id: null, expense_concept_id: null, expense_adjustment_pending: 0 });
     assert.equal((await at(fixture, () => v2StateFor(owner))).finance.settings.schemaV18Ready, true);
   } finally { fixture.close(); }
@@ -118,34 +118,34 @@ test("concept IDs support shared categories, separated detail, explicit legacy r
     assert.deepEqual({ ...renamed }, { id: "concept-shared", concept: "Gastos personales revisados" });
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) total FROM finance_concept_categories WHERE owner_id=? AND concept_id=? AND active=1").get(owner, "concept-shared")?.total, 2);
 
-    const created = await at(fixture, () => v2Action(owner, { action: "finance.transaction.create", type: "expense", accountId: "account-1", amountMinor: 12500, occurredOn: "2026-12-03", categoryId: "category-a", conceptId: "concept-shared", detail: "Uniforme escolar", description: "ignored legacy label" })) as { id: string };
+    const created = await at(fixture, () => v2Action(owner, { action: "finance.transaction.create", type: "expense", accountId: "account-1", amountMinor: 12500, occurredOn: "2026-12-03", categoryId: "category-a", conceptId: "concept-shared", detail: "Uniforme Abel", description: "ignored legacy label" })) as { id: string };
     const saved = fixture.sqlite.prepare("SELECT concept_id,detail,description,amount_minor FROM finance_transactions WHERE id=?").get(created.id);
-    assert.deepEqual({ ...saved }, { concept_id: "concept-shared", detail: "Uniforme escolar", description: "Gastos personales revisados", amount_minor: 12500 });
-    await at(fixture, () => v2Action(owner, { action: "finance.transaction.update_amount", id: created.id, amountMinor: 12500, detail: "Uniforme escolar · talla 12" }));
-    assert.equal(fixture.sqlite.prepare("SELECT detail FROM finance_transactions WHERE id=?").get(created.id)?.detail, "Uniforme escolar · talla 12", "A detail-only edit is not discarded as an unchanged transaction.");
+    assert.deepEqual({ ...saved }, { concept_id: "concept-shared", detail: "Uniforme Abel", description: "Gastos personales revisados", amount_minor: 12500 });
+    await at(fixture, () => v2Action(owner, { action: "finance.transaction.update_amount", id: created.id, amountMinor: 12500, detail: "Uniforme Abel · talla 12" }));
+    assert.equal(fixture.sqlite.prepare("SELECT detail FROM finance_transactions WHERE id=?").get(created.id)?.detail, "Uniforme Abel · talla 12", "A detail-only edit is not discarded as an unchanged transaction.");
 
     fixture.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-      .run("legacy-review", owner, "expense", "account-1", 9000, "2026-11-30", "confirmed", "category-a", "Vestido de prueba", stamp, stamp);
-    await at(fixture, () => v2Action(owner, { action: "finance.transaction.review_legacy", id: "legacy-review", categoryId: "category-b", conceptId: "concept-shared", detail: "Vestido de prueba" }));
+      .run("legacy-review", owner, "expense", "account-1", 9000, "2026-11-30", "confirmed", "category-a", "Vestido Anny", stamp, stamp);
+    await at(fixture, () => v2Action(owner, { action: "finance.transaction.review_legacy", id: "legacy-review", categoryId: "category-b", conceptId: "concept-shared", detail: "Vestido de Anny" }));
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT amount_minor,category_id,concept_id,detail,description,concept_review_status FROM finance_transactions WHERE id='legacy-review'").get()! }, {
-      amount_minor: 9000, category_id: "category-b", concept_id: "concept-shared", detail: "Vestido de prueba", description: "Vestido de prueba", concept_review_status: "reviewed",
+      amount_minor: 9000, category_id: "category-b", concept_id: "concept-shared", detail: "Vestido de Anny", description: "Vestido Anny", concept_review_status: "reviewed",
     });
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) total FROM audit_log WHERE entity_id='legacy-review' AND action='legacy_concept_reviewed'").get()?.total, 1);
     await assert.rejects(() => at(fixture, () => v2Action("synthetic-other-owner", { action: "finance.transaction.review_legacy", id: "legacy-review", categoryId: "category-b", conceptId: "concept-shared" })), /no encontrado|no existe|no pertenece/i);
 
     fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,concept,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
-      .run("legacy-budget-review", owner, "2026-11", "category-a", 32100, "Vestido de prueba", "additional", stamp, stamp);
+      .run("legacy-budget-review", owner, "2026-11", "category-a", 32100, "Vestido Anny", "additional", stamp, stamp);
     await at(fixture, () => v2Action(owner, { action: "finance.budget.review_legacy", id: "legacy-budget-review", conceptId: "concept-shared" }));
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT month,category_id,assigned_minor,concept,concept_id FROM finance_budgets WHERE id='legacy-budget-review'").get()! }, {
-      month: "2026-11", category_id: "category-a", assigned_minor: 32100, concept: "Vestido de prueba", concept_id: "concept-shared",
+      month: "2026-11", category_id: "category-a", assigned_minor: 32100, concept: "Vestido Anny", concept_id: "concept-shared",
     });
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) total FROM audit_log WHERE entity_id='legacy-budget-review' AND action='legacy_concept_reviewed'").get()?.total, 1);
 
     fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,concept,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
-      .run("legacy-base-budget-review", owner, "2026-11", "category-a", 550000, "Synthetic base allocation", "base", stamp, stamp);
+      .run("legacy-base-budget-review", owner, "2026-11", "category-a", 550000, "Process divorce", "base", stamp, stamp);
     await at(fixture, () => v2Action(owner, { action: "finance.budget.review_legacy", id: "legacy-base-budget-review", conceptId: "concept-shared" }));
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT month,category_id,assigned_minor,concept,concept_id,allocation_type FROM finance_budgets WHERE id='legacy-base-budget-review'").get()! }, {
-      month: "2026-11", category_id: "category-a", assigned_minor: 550000, concept: "Synthetic base allocation", concept_id: "concept-shared", allocation_type: "base",
+      month: "2026-11", category_id: "category-a", assigned_minor: 550000, concept: "Process divorce", concept_id: "concept-shared", allocation_type: "base",
     }, "explicit review adds only the selected persistent ID; a base amount and its historical text remain unchanged");
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) total FROM audit_log WHERE entity_id='legacy-base-budget-review' AND action='legacy_concept_reviewed'").get()?.total, 1);
   } finally { fixture.close(); }

@@ -79,7 +79,7 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
   // manifest-backed path rather than being rejected as an incompatible base.
   const manifestCreatedTables = new Set<string>([
     ...MCP_SCHEMA_MANIFEST.steps
-      .filter(step => step.kind === "create" && (step.name === "finance_concept_categories" || step.name === "finance_task_budget_allocations"))
+      .filter(step => step.kind === "create" && (step.name === "finance_concept_categories" || step.name === "finance_task_budget_allocations" || step.name === "finance_transaction_distributions"))
       .map(step => step.name),
     ...MCP_SCHEMA_MANIFEST.steps
       .flatMap(step => step.kind === "create" && step.file === "0019_bizarre_sister_grimm.sql" && step.name.startsWith("shopping_") ? [step.name] : []),

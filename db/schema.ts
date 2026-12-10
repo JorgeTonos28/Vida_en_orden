@@ -151,12 +151,25 @@ export const financeTransactions = sqliteTable("finance_transactions", {
   goalReservationConsumedMinor: integer("goal_reservation_consumed_minor").notNull().default(0),
   status: text("status").notNull().default("confirmed"), categoryId: text("category_id"), conceptId: text("concept_id"),
   detail: text("detail").notNull().default(""), conceptReviewStatus: text("concept_review_status").notNull().default("pending"),
+  distributionRevision: text("distribution_revision").notNull().default(""),
   taskId: text("task_id"), projectId: text("project_id"), description: text("description").notNull().default(""),
   obligationOccurrenceId: text("obligation_occurrence_id"),
   reservationConsumedMinor: integer("reservation_consumed_minor").notNull().default(0),
   reservationMonth: text("reservation_month").notNull().default(""),
   voidedAt: text("voided_at"), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });
+
+export const financeTransactionDistributions = sqliteTable("finance_transaction_distributions", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), transactionId: text("transaction_id").notNull().references(() => financeTransactions.id),
+  categoryId: text("category_id").notNull().references(() => financeCategories.id), conceptId: text("concept_id").notNull().references(() => financeConcepts.id),
+  amountMinor: integer("amount_minor").notNull(), detail: text("detail").notNull().default(""), position: integer("position").notNull().default(0),
+  taskId: text("task_id"), projectId: text("project_id"), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_transaction_distributions_owner_id_unique").on(table.ownerId, table.id),
+  index("finance_transaction_distributions_owner_transaction_position_idx").on(table.ownerId, table.transactionId, table.position),
+  index("finance_transaction_distributions_owner_category_concept_idx").on(table.ownerId, table.categoryId, table.conceptId),
+  check("finance_transaction_distributions_amount_positive_check", sql`${table.amountMinor} > 0`),
+]);
 
 export const financeBudgets = sqliteTable("finance_budgets", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), month: text("month").notNull(),

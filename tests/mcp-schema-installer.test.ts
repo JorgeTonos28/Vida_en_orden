@@ -145,7 +145,7 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
     assert.equal(fixture.sqlite.prepare("SELECT business_revision FROM mcp_installation WHERE id=1").get()?.business_revision, beforeBusinessRevision);
     assert.equal(fixture.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='d1_migrations'").get(), undefined, "Installer must not create or modify the historical migration ledger.");
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE event='schema_installed'").get()?.n, 1);
-    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_%'").get()?.n, 123);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_%'").get()?.n, 126);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name='audit_log_seed_context_idx'").get()?.n, 1);
     const tables = fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name LIKE 'mcp_%'").get()?.n;
     assert.ok(Number(tables) > 20);
@@ -287,7 +287,7 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     const response = await post(headers, { action: "install", manifestVersion: refreshedPlan.manifestVersion, manifestDigest: refreshedPlan.manifestDigest, schemaDigest: refreshedPlan.schemaDigest });
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     assert.equal((await response.json() as { ready: boolean }).ready, true);
-    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 381);
+    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 393);
     assert.equal(MCP_BUSINESS_WRITES_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID, null);

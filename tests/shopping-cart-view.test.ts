@@ -26,7 +26,7 @@ test("agrupa estados en orden fijo, oculta omitidos en Todos y expone contadores
 
 test("ordena por pasillo y secuencia configurados y deja ubicaciones desconocidas al final", () => {
   const result = buildShoppingCartView({
-    items: [item("Sin pasillo", "pending"), item("Yogur", "pending", "dairy"), item("Synthetic produce item", "pending", "produce"), item("Viejo", "pending", "inactive"), item("Otra tienda", "pending", "produce", { establishmentCode: "bravo" })],
+    items: [item("Sin pasillo", "pending"), item("Yogur", "pending", "dairy"), item("Plátano", "pending", "produce"), item("Viejo", "pending", "inactive"), item("Otra tienda", "pending", "produce", { establishmentCode: "bravo" })],
     aisles, branches, establishmentCode: "national", branchId: "national-sde",
   });
   assert.deepEqual(result.groups[0]?.aisles.map((group) => group.label), ["Frutas y vegetales", "Lácteos", "Pasillo sin definir"]);

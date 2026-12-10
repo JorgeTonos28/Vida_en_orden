@@ -96,9 +96,16 @@ export function comparePackageSavings(observations:PackagePriceObservation[]){
 }
 
 export type ShoppingImportSuggestion={sourceName:string;proposedName:string;aliases:string[];preferences:string[];suggestedVariants:string[];sourceNote:string;groupChildren?:{name:string;suggestedVariants:string[]}[]};
+const PRELIMINARY_VEGETABLE_GROUP:ShoppingImportSuggestion["groupChildren"]=[
+  {name:"Plátano",suggestedVariants:["maduro","verde","verde Fiat"]},
+  {name:"Papas",suggestedVariants:[]},
+  {name:"Ahuyama",suggestedVariants:[]},
+  {name:"Yautía",suggestedVariants:["coco","amarilla","morada"]},
+  {name:"Guineitos",suggestedVariants:[]},
+];
 export function suggestShoppingImport(name:string):ShoppingImportSuggestion{
   const sourceName=name.trim(),group=sourceName.match(/^víveres\s*(?:[-–—].*)?$/iu);
-  if(group)return{sourceName,proposedName:"Víveres",aliases:[],preferences:[],suggestedVariants:[],sourceNote:"Encabezado de grupo; revisar sus componentes antes de confirmar.",groupChildren:[]};
+  if(group)return{sourceName,proposedName:"Víveres",aliases:[],preferences:[],suggestedVariants:[],sourceNote:"Encabezado de grupo; revisar sus componentes antes de confirmar.",groupChildren:PRELIMINARY_VEGETABLE_GROUP};
   const deodorant=sourceName.match(/^desodorante\s+(.+)$/iu);
   if(deodorant){const preference=deodorant[1].trim();return{sourceName,proposedName:"Desodorante",aliases:[sourceName],preferences:preference?[preference]:[],suggestedVariants:[],sourceNote:"La referencia final se interpreta como preferencia personal; no como marca."};}
   const stripped=sourceName.split(/\s+[-–—]\s+/u,2),namePart=stripped[0].trim(),sourceNote=stripped[1]?.trim()??"";

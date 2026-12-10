@@ -1,12 +1,6 @@
 # Compras — auditoría de preparación para producción
 
-## Estado vigente · 9 de diciembre de 2026
-
-Compras está publicado en v84 sobre el esquema D1 v19 previamente instalado. Los issues #31, #58 y #60 están cerrados. El propietario confirmó la clasificación de 128 productos en 22 categorías y la prueba táctil de #60 desde un teléfono. Los datos reales no se incluyen en este repositorio. Este documento conserva ensayos y decisiones históricas de preparación; no se requiere reinstalar el esquema ni desplegar otra versión para esta sincronización.
-
-
-
-Fecha de auditoría original: 5 de diciembre de 2026. Las secciones de preparación describen ensayos históricos, no el estado operativo vigente.
+Fecha de auditoría: 5 de diciembre de 2026. Este documento complementa, y para el candidato v19 sustituye, las instrucciones históricas anteriores de instalación del manifiesto MCP.
 
 > **Estado posterior:** el propietario confirmó que Compras se publicó en v82 y D1 v19 se instaló correctamente el 5 de diciembre de 2026. Este informe es el expediente previo a la instalación; los párrafos que dicen “candidata”, “no autorizada”, “v81/v18” o enumeran pasos por ejecutar son históricos y no representan el estado actual. No repitas el despliegue ni la migración. Verifica el estado en vivo antes de una nueva operación productiva.
 
@@ -14,13 +8,13 @@ Fecha de auditoría original: 5 de diciembre de 2026. Las secciones de preparaci
 
 El salto de un Site existente con D1 v18 al esquema de Compras v19 quedó ensayado localmente y reveló dos defectos de transición que ya fueron corregidos: el instalador rechazaba como incompatibles las nuevas tablas de negocio y la aplicación podía consultar tablas ausentes entre la publicación de código y la instalación del esquema. La aplicación ahora mantiene Compras deshabilitado hasta encontrar las 42 tablas y el marcador v19 con la huella exacta; la instalación debe completar primero su lote DDL y luego su lote de marcador/auditoría.
 
-La auditoría original se ejecutó antes de la publicación; sus referencias a candidata/v81/D1 v18 son históricas y quedaron supersedidas por v84/D1 v19. Los resultados de prueba de este informe siguen describiendo el ensayo sintético de esa fecha, no una inspección productiva actual.
+En la auditoría original, la candidata no tenía autorización productiva y la última referencia entonces disponible era v81/D1 v18; esa afirmación quedó supersedida por la instalación posterior confirmada por el propietario. Los resultados de prueba de este informe siguen describiendo el ensayo sintético de esa fecha, no una inspección productiva actual.
 
 ## Evidencia y límites
 
 | Afirmación | Evidencia |
 |---|---|
-| La implementación #31 forma parte de la fuente productiva v84. | Confirmado por el estado vigente de Sites; los identificadores privados de commits se conservan en el registro Sites-first privado. |
+| La implementación #31 está en el checkout privado que se usó para esta auditoría. | El commit funcional reportado `964a6c0dd14cc715f665154a25d738f0072e0724` es ancestro del HEAD privado inicial `f65e3baf18b3c31e0259df016f1b240fcbdfecc7`; se corroboró con Git local y con el registro Sites-first previamente guardado. |
 | El informe previo observó v81 / D1 v18. | Estado histórico heredado del registro de esa auditoría; supersedido por la confirmación posterior de Site v82 / D1 v19. |
 | El instalador acepta la transición sintética v18→v19 sin alterar datos financieros. | `tests/mcp-schema-installer.test.ts`: esquema heredado, filas/cálculos financieros sintéticos, fallo DDL inyectado, reintento, FKs, marcador y repetición idempotente. |
 | El manifiesto v19 está generado y coincide con las migraciones. | `npm run verify:schema`: 381 pasos, 347 objetos, huella `0764be33a00a52dfd3d8c130639d11d54c8a34986c24c798a7fb847ea805ab94`; no aplicó migraciones. |
@@ -38,7 +32,7 @@ La auditoría original se ejecutó antes de la publicación; sus referencias a c
 | Integridad del SQL 0019 | 21 tablas de negocio, 21 staging, 109 índices, 63 triggers; 32 FKs, cero infracciones y `integrity_check=ok` en SQLite sintética. No hubo datos semilla ni DDL productivo. |
 | Inspección visual | Preview local de escritorio: la tarjeta de preparación aparece en Compras y el resto de la navegación sigue disponible. No se pudo fijar un viewport táctil/móvil en el navegador habilitado. |
 
-La lista de pruebas queda asociada al checkout de auditoría y no se repitió en esta actualización documental. La instalación de D1 v19 fue una operación productiva anterior; esta sincronización no la repite.
+La lista de pruebas queda asociada al checkout de auditoría y no se repitió en esta actualización documental. La instalación v82/v19 posterior es un hecho separado de esos ensayos locales.
 
 El `EXPLAIN QUERY PLAN` sobre SQLite sintética seleccionó los índices previstos para listas, sesiones, historial por presentación/tienda/sucursal y particiones staging. La búsqueda de catálogo usa el índice propietario/categoría para filtrar propietario y ordena hasta el límite de 500 candidatos con un B-tree temporal; se mantiene acotada y no justifica añadir otro índice al esquema antes de observar volúmenes reales. No se hizo benchmark con datos productivos.
 
@@ -94,11 +88,11 @@ El orden conserva primero el código compatible, después el DDL, y al final la 
 7. **Verificación:** volver a inspeccionar hasta `ready=true` y marcador v19. Confirmar 21 tablas y 21 tablas de staging, 109 índices nuevos y 63 triggers; revisar FKs, auditoría y lecturas MCP. Comparar cuentas, transacciones, obligaciones, presupuestos y vistas contra el preflight. Confirmar que no haya productos/tiendas/horarios/tasas sembrados y que las escrituras MCP sigan cerradas hasta su autorización independiente.
 8. **MCP/WebAuthn:** comprobar catálogo/herramientas y respuestas de lectura desde la versión publicada por un canal seguro. Si el release cambia, completar el enrolamiento/renovación WebAuthn que requiera el mecanismo oficial antes de habilitar R1/R2; R3 sigue requiriendo aprobación individual. La instalación del esquema por sí sola no autoriza acciones de negocio.
 9. **Lista inicial:** preparar su importación como propuesta aparte con vista previa, deduplicación, texto original, cantidades/precios/tasas/desconocidos nulos y clave idempotente. Ejecutar solo después de una autorización específica de importación.
-10. **Fallo:** si GET detecta conflicto, no instalar. Si falla DDL, confirmar que el lote se revirtió y volver a inspeccionar. Si falla el marcador, mantener Compras cerrada y reintentar el instalador tras comprobar objetos/auditoría. Si falla Worker o UI, volver el código a la versión productiva anterior disponible manteniendo esquema aditivo; detener toda escritura y no borrar objetos. Si hay daño de datos, preservar el bookmark previo/posterior, determinar el intervalo de escrituras afectado y solicitar autorización separada para restore in-place o reconstrucción; revertir Worker por sí solo no deshace DDL.
+10. **Fallo:** si GET detecta conflicto, no instalar. Si falla DDL, confirmar que el lote se revirtió y volver a inspeccionar. Si falla el marcador, mantener Compras cerrada y reintentar el instalador tras comprobar objetos/auditoría. Si falla Worker o UI, volver el código a v81 manteniendo esquema aditivo; detener toda escritura y no borrar objetos. Si hay daño de datos, preservar el bookmark previo/posterior, determinar el intervalo de escrituras afectado y solicitar autorización separada para restore in-place o reconstrucción; revertir Worker por sí solo no deshace DDL.
 
 ## QA móvil — registro posterior al despliegue
 
-Después de publicar v84, el propietario confirmó que probó en su teléfono el comportamiento táctil de #60. La prueba automatizada de este informe sigue siendo local/sintética; la validación táctil real del propietario está completa.
+La revisión previa de este informe abarcó preview local de escritorio; el entorno no emuló un dispositivo móvil. Después de publicar, el propietario reportó que probó el módulo en su teléfono y que se veía bien. Esa validación visual es un reporte del propietario, no una prueba móvil automatizada de esta auditoría. Si aparece un defecto, revisar: inicio espontáneo y desde lista; búsqueda/agregado; edición de presentación/cantidad/precio; teclado/modales; total parcial; compras parciales/sustituciones; cambio de establecimiento y reanudación.
 
 ## Operaciones posteriores independientes
 

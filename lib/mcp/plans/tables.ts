@@ -258,7 +258,28 @@ export const BUSINESS_TABLES = [
       "recharge_tax_minor",
       "concept_id",
       "detail",
-      "concept_review_status"
+      "concept_review_status",
+      "distribution_revision"
+    ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "finance_transaction_distributions",
+    "columns": [
+      "id",
+      "owner_id",
+      "transaction_id",
+      "category_id",
+      "concept_id",
+      "amount_minor",
+      "detail",
+      "position",
+      "task_id",
+      "project_id",
+      "created_at",
+      "updated_at"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",

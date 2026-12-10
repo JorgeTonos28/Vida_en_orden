@@ -4,7 +4,7 @@ GitHub `main` conserva el código oficial estable. Para el Site original, el rep
 
 Para una conciliación con diferencias entre ambas fuentes, aplica también [la guía de reconciliación Sites-first](SITES_FIRST_RECONCILIATION.md). La declaración de que un archivo público está actualizado no certifica por sí sola que el blob privado de Sites sea idéntico; coteja el contenido y registra el resultado en el manifiesto privado.
 
-El estado inicial verificado y los cambios acumulados se registran en .openai/sites-sync-state.json. Ese archivo es privado del Site. No exportes a GitHub ni al TAR ningún archivo de .openai/, valores privados de configuración, datos reales, respaldos, logs o identificadores específicos de la instalación. La sincronización pública parte del árbol seguro de código/documentación; no copies manifiestos privados de hosting o build.
+El estado inicial verificado y los cambios acumulados se registran en `.openai/sites-sync-state.json`. Ese archivo es privado del Site. No lo exportes a GitHub ni al TAR publicado. Tampoco exportes `.openai/hosting.json`, valores privados de configuración, datos reales, respaldos, logs o identificadores específicos de la instalación.
 
 Antes de una migración o recuperación consulta primero [el runbook de respaldo lógico](MCP_BACKUP_RECOVERY.md). El JSON es una alternativa aceptada para cambios aditivos cuando Sites no ofrece exportación nativa disponible, con sus comprobaciones y riesgo residual documentados; no es una imagen completa de D1 ni habilita un restore destructivo.
 

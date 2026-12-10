@@ -41,6 +41,8 @@ const safeColumnAdds = new Set([
   "mcp_stage_finance_transactions.concept_id",
   "mcp_stage_finance_transactions.detail",
   "mcp_stage_finance_transactions.concept_review_status",
+  "finance_transactions.distribution_revision",
+  "mcp_stage_finance_transactions.distribution_revision",
   "finance_budgets.concept_id",
   "finance_budgets.source_task_id",
   "mcp_stage_finance_budgets.concept_id",

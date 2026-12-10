@@ -16,7 +16,9 @@ El selector conserva la implementación existente de #46: jerarquía por IDs, ex
 
 ## MCP de proyección por fecha
 
-La lectura get_financial_day_projection usa el mismo servicio de disponibilidad diaria que la tarjeta del calendario. Acepta fecha, escenario y límite de detalle. Devuelve importes en unidades menores, alcance privado del propietario, saldo, compromisos, ingresos considerados/excluidos/cerrados, cobertura y componentes de caja. La consulta es SELECT únicamente y falla de forma cerrada si supera su límite. La fuente usada para v84 contiene el servicio y el contrato descritos aquí; la exposición efectiva en ChatGPT depende del catálogo y de las autorizaciones del release vigente. GitHub se actualiza mediante el PR del issue #61.
+La nueva lectura `get_financial_day_projection` utiliza el mismo servicio que la tarjeta del calendario. Acepta `date` (obligatorio), `scenario` (`complete` o `conservative`, predeterminado `complete`) y `detail_limit` (1–50, predeterminado 25). Devuelve importes en unidades menores, alcance privado del propietario, fecha de corte, zona operativa, mes presupuestario, saldo, compromiso, ingresos considerados/excluidos/cerrados, cobertura y componentes de caja. Cada desglose incluye conteo total y un indicador de truncamiento; el cálculo falla de forma cerrada si supera su límite de lectura.
+
+La consulta es `SELECT` únicamente y aplica `owner_id` a todas las tablas privadas. No incorpora una migración, columna ni DDL. El catálogo del código fuente tiene 32 lecturas base. El MCP productivo sigue en su catálogo previo hasta una publicación autorizada; el método aún no está disponible en ChatGPT contra producción.
 
 ## Corrección y QA de esta revisión
 
@@ -27,4 +29,4 @@ La lectura get_financial_day_projection usa el mismo servicio de disponibilidad 
 
 ## Estado de entrega
 
-Los cambios de #45 y #46 forman parte del código productivo v84. Esta sincronización los lleva a GitHub sin desplegar otro Worker ni modificar D1. El refinamiento táctil de Compras #60 fue validado posteriormente por el propietario desde su teléfono; esa comprobación pertenece a #60 y no modifica los criterios de #45/#46.
+La corrección queda en la fuente privada como candidata Sites-first. No requiere migración ni DDL. La versión productiva v79 y su catálogo MCP no se modifican. GitHub permanece sin cambios y los issues siguen pendientes de sincronización. El QA móvil previo de #46 continúa pendiente; esta revisión no lo declara aprobado.

@@ -346,8 +346,21 @@ export const mcp_stage_finance_transactions = sqliteTable("mcp_stage_finance_tra
   goal_reservation_consumed_minor: integer("goal_reservation_consumed_minor").notNull().default(sql.raw("0")),
   recharge_tax_minor: integer("recharge_tax_minor").notNull().default(sql.raw("0")),
   concept_id: text("concept_id"), detail: text("detail").notNull().default(sql.raw("''")),
-  concept_review_status: text("concept_review_status").notNull().default(sql.raw("'pending'"))
+  concept_review_status: text("concept_review_status").notNull().default(sql.raw("'pending'")),
+  distribution_revision: text("distribution_revision").notNull().default(sql.raw("''"))
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_finance_transactions_partition").on(table.proposal_id)]);
+
+export const mcp_stage_finance_transaction_distributions = sqliteTable("mcp_stage_finance_transaction_distributions", {
+  proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(),
+  transaction_id: text("transaction_id").notNull(), category_id: text("category_id").notNull(), concept_id: text("concept_id").notNull(),
+  amount_minor: integer("amount_minor").notNull(), detail: text("detail").notNull().default(sql.raw("''")),
+  position: integer("position").notNull().default(sql.raw("0")), task_id: text("task_id"), project_id: text("project_id"),
+  created_at: text("created_at").notNull(), updated_at: text("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.proposal_id, table.id] }),
+  index("mcp_stage_finance_transaction_distributions_partition").on(table.proposal_id),
+  index("mcp_stage_finance_transaction_distributions_owner_transaction_position_idx").on(table.owner_id, table.transaction_id, table.position),
+]);
 
 export const mcp_stage_home_areas = sqliteTable("mcp_stage_home_areas", {
   proposal_id: text("proposal_id").notNull(),

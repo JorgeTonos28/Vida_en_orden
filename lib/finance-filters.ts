@@ -8,6 +8,8 @@ export type MovementFilters = {
   dateTo: string;
   accountId: string;
   direction: MovementDirection;
+  categoryId?: string;
+  conceptId?: string;
 };
 
 export type MovementSearchContext = Record<string, unknown>;
@@ -36,6 +38,31 @@ export function movementSearchText(transaction: FinanceTransaction, context: Mov
   return normalizeSearch(JSON.stringify({ transaction, context }));
 }
 
+export function movementMatchedAmountMinor(transaction: FinanceTransaction, filters: MovementFilters): number | null {
+  const categoryId = filters.categoryId || "";
+  const conceptId = filters.conceptId || "";
+  if (!categoryId && !conceptId) return transaction.amountMinor;
+  const lines = transaction.distributions || [];
+  const matches = (line: { categoryId: string | null; conceptId: string | null }) =>
+    (!categoryId || line.categoryId === categoryId) && (!conceptId || line.conceptId === conceptId);
+  if (lines.length) {
+    const matchingLines = lines.filter(matches);
+    const headerMatches = matches({ categoryId: transaction.categoryId, conceptId: transaction.conceptId });
+    const principal = matchingLines.reduce((sum, line) => sum + line.amountMinor, 0);
+    const tax = headerMatches ? transaction.rechargeTaxMinor || 0 : 0;
+    const fee = !conceptId && categoryId && transaction.feeCategoryId === categoryId ? transaction.feeMinor : 0;
+    const matched = principal + tax + fee;
+    return matched > 0 ? matched : null;
+  }
+  if (!matches({ categoryId: transaction.categoryId, conceptId: transaction.conceptId })) {
+    return !conceptId && categoryId && transaction.feeCategoryId === categoryId && transaction.feeMinor > 0 ? transaction.feeMinor : null;
+  }
+  const principal = transaction.type === "transfer" ? 0 : transaction.amountMinor;
+  const tax = transaction.type === "expense" ? transaction.rechargeTaxMinor || 0 : 0;
+  const fee = !conceptId && categoryId && transaction.feeCategoryId === categoryId ? transaction.feeMinor : 0;
+  return principal + tax + fee;
+}
+
 export function matchesMovementFilters(
   transaction: FinanceTransaction,
   filters: MovementFilters,
@@ -56,5 +83,6 @@ export function matchesMovementFilters(
 
   if (filters.accountId && transaction.accountId !== filters.accountId && transaction.destinationAccountId !== filters.accountId) return false;
   if (filters.direction !== "all" && !movementDirections(transaction, filters.accountId).includes(filters.direction)) return false;
+  if ((filters.categoryId || filters.conceptId) && movementMatchedAmountMinor(transaction, filters) === null) return false;
   return true;
 }

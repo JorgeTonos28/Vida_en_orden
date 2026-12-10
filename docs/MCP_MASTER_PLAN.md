@@ -357,9 +357,9 @@ Las herramientas deben devolver códigos estables y explicación en español, co
 
 ### 9.3 Ejemplo de gasto inferido
 
-> Usuario: «Registra un gasto de prueba en una cuenta de ejemplo».\
-> ChatGPT: consulta cuentas, categorías, conceptos, presupuestos y duplicados; propone «Limpieza del hogar» (categoría existente o creación), concepto «Productos de limpieza», cuenta de ejemplo identificada, fecha consultada o solicitada según regla.\
-> Resumen: «Prepararé el gasto de prueba en la cuenta, partida y concepto elegidos. Revisaré duplicados y el impacto antes de pedir confirmación».\
+> Usuario: «Anota RD$1,850 que gasté en detergente y cloro, pagado con BHD».  
+> ChatGPT: consulta cuentas, categorías, conceptos, presupuestos y duplicados; propone «Limpieza del hogar» (categoría existente o creación), concepto «Productos de limpieza», cuenta BHD identificada, fecha consultada o solicitada según regla.  
+> Resumen: «Crearé un gasto confirmado de RD$1,850 en BHD, categoría Limpieza del hogar y concepto Productos de limpieza. Se reducirá el saldo de BHD y la partida presupuestaria una sola vez. No encontré posibles duplicados. ¿Confirmas?»  
 > Solo tras aprobación auténtica: `commit_approved_change_plan`.
 
 ## 10. Reglas de consistencia e invariantes del dominio
@@ -589,7 +589,7 @@ Si el usuario dice «No, usa Transportes, no Hogar», ChatGPT **revisa** la prop
 
 25. Registrar gasto RD$1,850 afecta una sola vez cuenta y presupuesto correcto.
 26. Editar monto/categoría/concepto/cuenta/método recalcula saldos y reportes consistentemente.
-27. Una transferencia entre cuentas propias no figura como ingreso/gasto, salvo comisiones/impuestos reales separados o vinculados según modelo.
+27. Transferencia RD$5,000 no figura como ingreso/gasto, salvo comisiones/impuestos reales separados o vinculados según modelo.
 28. ACH y LTBR usan exactamente las reglas existentes; el diff muestra recargos reales.
 29. Ingreso futuro no incrementa saldo disponible; cobro confirmado sí.
 30. Obligación prevista, reservado y pagado conservan semánticas distintas.

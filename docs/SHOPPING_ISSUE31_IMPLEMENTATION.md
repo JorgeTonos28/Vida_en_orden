@@ -1,16 +1,8 @@
 # Implementación del issue #31 — Compras
 
-## Estado vigente · versión productiva v84
-
-Compras permanece desplegado sobre D1 v19. El issue #31 está cerrado. La interfaz de catálogo por categorías del #58 y el refinamiento móvil del #60 también están publicados; el propietario confirmó 128 productos en 22 categorías y validó personalmente el comportamiento táctil desde su teléfono. No se exportan productos, listas, sesiones ni facturas reales.
-
-Las referencias de esta página a v82, sus pruebas originales y la importación sintética son históricas. Las correcciones del respaldo lógico se incorporaron en v83. La v84 añadió el refinamiento móvil y de estados de Compras. La sincronización de este código con GitHub se tramita con el issue #61 y no altera la versión activa ni D1.
-
-
-
 ## Estado
 
-La implementación inicial de las tres fases de Compras se publicó en v82 sobre D1 v19, confirmada previamente por el propietario. La versión actual es v84. Los hashes de despliegue y estado privado se conservan fuera de esta documentación pública.
+El desarrollo de las tres fases quedó implementado y verificado con datos sintéticos; el propietario confirmó su publicación en Site v82 y la instalación de D1 v19 el 5 de diciembre de 2026. El SHA funcional de la implementación auditada fue `964a6c0dd14cc715f665154a25d738f0072e0724` y la corrección de transición v18→v19 forma parte de la fuente publicada. El digest esperado de v19 es `0764be33a00a52dfd3d8c130639d11d54c8a34986c24c798a7fb847ea805ab94`. Los resultados y autorizaciones de las etapas anteriores quedan como historial; no significan que el estado productivo se haya vuelto a consultar en cada tarea posterior.
 
 ## Fase 1 — Catálogo y compras
 
@@ -31,18 +23,25 @@ La implementación inicial de las tres fases de Compras se publicó en v82 sobre
 ## Fase 3 — Facturas y Finanzas
 
 - Preparación de factura, conservación de texto original, candidatos fuzzy, resolución humana de ambigüedades, validación aritmética, conciliación y consulta posterior.
-- Enlace R3 a movimientos de gasto existentes, con múltiples pagos posibles y prevención de segunda transacción. La factura y marcar una compra no producen movimientos financieros.
+- Enlace R3 a movimientos de gasto existentes, con múltiples pagos posibles y prevención de segunda transacción. El vínculo financiero se puede revisar de forma independiente de la conciliación por línea; fecha, cuenta/moneda y duplicados se vuelven a validar en servidor. La factura y marcar una compra no producen movimientos financieros.
 - Procedimiento completo para ChatGPT en `SHOPPING_INVOICE_CHATGPT_MCP.md`. El Site no implementa OCR ni recibe/guarda fotos.
+
+### Auditoría funcional y UX — 2026-12-10
+
+- “Productos y opciones” antes mostraba solo los artículos sin categoría; ahora administra el catálogo completo por categoría y presenta marcas/variantes, presentaciones y observaciones de precio en su jerarquía correspondiente.
+- La UI expone observaciones históricas y manuales, estima listas por presentación y establecimiento, y diferencia precio vigente de referencia histórica. Tamaños y unidades ausentes se muestran como límites; no se comparan unidades incompatibles ni se tratan productos sin precio como gratuitos.
+- La factura existente se consulta íntegra desde Historial; cantidades y precios desconocidos mantienen pendiente la conciliación de importes. La selección de un gasto existente permanece manual y no crea un nuevo movimiento.
+- Sin cambios DDL ni escrituras financieras productivas. Las validaciones y las pruebas sintéticas cubren la edición del catálogo, historial, cálculos, deduplicación de observaciones y conciliación financiera independiente.
 
 La ubicación de los controles reales de catálogo y la diferencia entre administración visual y MCP está en [`SHOPPING_USER_GUIDE.md`](SHOPPING_USER_GUIDE.md).
 
 ## Importación inicial preparada
 
-Las pruebas de vista previa/importación idempotente se ejecutaron en SQLite sintética. La documentación pública conserva únicamente resultados técnicos generales; no publica nombres, contenido, conteos ni filas de una lista real. No se importaron listas ni facturas a D1 durante esta sincronización.
+La vista previa/importación idempotente se ejercitó desde el texto fuente del issue en SQLite sintética, sin copiar la lista al repositorio. Resultado agregado de la prueba: 125 líneas fuente, 126 candidatos revisables después de expandir un grupo, tres posibles duplicados y 13 lotes de hasta diez entradas. La simulación ejecutó y reintentó los lotes; conservó cero marcas y cero presentaciones cuando la fuente no las confirmaba, además de las notas de empaque como texto sin inventar contenido. La importación real no se ejecutó.
 
 ## Persistencia y seguridad
 
-La migración `0019_bizarre_sister_grimm.sql` añade 21 tablas de Compras, 21 tablas de staging MCP y 63 triggers de revisión. Es aditiva. Según la confirmación del propietario, se instaló en D1 v19 después de la publicación v82. Las correcciones del respaldo lógico se incorporaron en v83 y el refinamiento móvil de Compras en v84; ambos forman parte de la fuente productiva que se sincroniza aquí.
+La migración `0019_bizarre_sister_grimm.sql` añade 21 tablas de Compras, 21 tablas de staging MCP y 63 triggers de revisión. Es aditiva. Según la confirmación del propietario, se instaló en D1 v19 después de la publicación v82. La fuente privada local de este cambio documental contiene además correcciones candidatas al respaldo lógico; estas aún no se consideran publicadas.
 
 ### QA de cierre
 
@@ -53,15 +52,31 @@ La migración `0019_bizarre_sister_grimm.sql` añade 21 tablas de Compras, 21 ta
 - Manifiesto MCP: v19, digest `0764be33a00a52dfd3d8c130639d11d54c8a34986c24c798a7fb847ea805ab94`, 381 pasos SQL y 347 objetos. `verify:schema` no generó cambios y no aplicó migraciones.
 - TypeScript y build: aprobados. `verify:worker` pasó con la cadena completa sintética; `verify:sites` pasó con proyección Sites, instalación idempotente del manifiesto y verificación posterior de las siete lecturas de Compras.
 - ESLint: 0 errores; conserva cuatro advertencias de componentes sin uso en `components/v2-modules.tsx`.
-- El preview de esa auditoría se revisó en escritorio y no emuló un teléfono. Después de la publicación v84, el propietario validó personalmente el comportamiento táctil real de #60; la validación móvil ya no está pendiente.
+- QA visual: el módulo cargó en preview local sin datos de negocio y se revisó en escritorio. La vista no se emuló en un ancho móvil real; el entorno CUA disponible no expuso control del viewport.
+- La prueba de importación de la lista usó el texto original del issue en SQLite sintética: 125 líneas, 126 candidatos revisables, 3 posibles duplicados y 13 propuestas idempotentes por lotes. No se copió la lista al repositorio ni se importó a D1 productiva.
 
-La implementación original de Compras se amplió con las correcciones del respaldo lógico publicadas en v83 y el refinamiento móvil de #60 publicado en v84.
+La punta funcional comprobada de Compras es `964a6c0dd14cc715f665154a25d738f0072e0724`. Las correcciones del respaldo lógico añadidas después son un cambio distinto, pendiente de persistencia remota/publicación y no alteran el SHA funcional instalado.
 
 La revisión del esquema también encontró que `finance_task_budget_allocations.amount_minor` declaraba un valor predeterminado en Drizzle aunque su migración histórica no lo crea. Se alineó únicamente la declaración ORM y sus snapshots con el DDL existente; la nueva migración no altera esa tabla, y las escrituras del dominio ya requieren el importe explícito.
 
-## Datos de catálogo y sincronización
+## Operaciones posteriores independientes
 
-- El propietario confirmó 128 productos clasificados en 22 categorías. Este dato agregado no incluye productos, listas ni transacciones.
-- La importación o conciliación real de una factura requiere vista previa y aprobación autenticada independiente; no forma parte de una instalación de esquema.
-- Las tasas, precios, sucursales, direcciones y horarios solo se incorporan cuando se verifican explícitamente.
-- Los issues #31, #58 y #60 están cerrados. El código vigente y su documentación se sincronizan con GitHub mediante el PR asociado a #61; no se cambia D1 ni la versión activa de Sites.
+- La importación de la lista preliminar real requiere su propia vista previa y aprobación autenticada; no forma parte de la instalación de esquema.
+- Confirmar tasas/fuentes, precios, sucursales, direcciones y horarios antes de incorporarlos.
+- Los cambios locales posteriores al despliegue no se consideran persistidos en la fuente privada remota ni publicados hasta verificar cada estado por separado.
+
+La sincronización GitHub, la apertura de PR y el cierre o modificación del issue #31 son operaciones independientes.
+
+## Auditoría de interfaz y costos — 10 de diciembre de 2026
+
+La revisión de v85 distinguió capacidades existentes del MCP y controles que no estaban expuestos en la UI:
+
+- “Productos y opciones” estaba conectado únicamente al revisor de artículos sin clasificar; por eso el catálogo categorizado no aparecía para administración. Se añade un gestor completo, agrupado por categoría, con búsqueda, alta/edición, estado, notas y navegación producto → variante/marca → presentación → precios. Los atributos que pueden desconocerse siguen siendo opcionales.
+- El historial de precios MCP admitía más filas que la UI, que recortaba la lista a 12. La nueva vista elimina el recorte, filtra por producto/establecimiento/estado/origen, registra observaciones manuales y compara solo presentaciones idénticas. La comparación por kg/L/unidad requiere cantidades y unidades compatibles.
+- El catálogo operativo ahora muestra precios por presentación con comercio, sucursal y fecha y ofrece acceso directo a detalles. Cuando hay varias presentaciones no asigna un precio ambiguo al producto general.
+- Las listas permiten fijar presentación y establecimiento/sucursal y muestran precios por línea, subtotal, ITBIS y total conocidos. Los faltantes, descuentos e impuestos desconocidos y precios históricos se conservan como parcialidad. Estos cálculos no crean ni consumen movimientos financieros.
+- La compra activa muestra importes reales capturados por línea, subtotal, ITBIS/descuentos y total. La diferencia requiere cantidades adquiridas, precio confirmado vigente y total real completo. El esquema no guarda un campo separado para congelar la estimación inicial; la etiqueta distingue la referencia vigente y no la presenta como snapshot histórico.
+- El historial de facturas expone cada renglón y mantiene separadas conciliaciones de producto, aritmética y Finanzas. La búsqueda de movimiento es exacta por fecha, importe y moneda, muestra cuenta y descripción y exige selección/confirmación manual. No existe creación automática de gastos.
+- La conciliación de factura omite una observación confirmada idéntica por presentación, comercio, sucursal, fecha, moneda e importes. La ruta se validó también a través del staging de propuestas MCP; no se tocó D1 productiva.
+
+La UI sintética reproduce 27 observaciones y 38 líneas de una factura, además de cálculos exactos por presentación/sucursal y ausencia de valores cero cuando faltan datos. El conector MCP disponible no ofrece una operación para listar recibos persistidos; por ello, el acceso al recibo real de Nacional se confirmará desde la pantalla de facturas después de publicar. No se declara QA táctil móvil completo. El issue #31 continúa abierto; este cambio se registra en él en vez de duplicar el backlog.

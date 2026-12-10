@@ -1,12 +1,6 @@
 # Issue #52 · Reclasificación de movimientos por MCP
 
-## Estado vigente · 9 de diciembre de 2026
-
-La corrección #52 forma parte del código de Sites vigente en v84. La sincronización GitHub actualiza el código y su documentación, sin reclasificar movimientos, tocar datos financieros, cambiar el flujo R2 ni modificar la autorización WebAuthn.
-
-
-
-Fecha de trabajo: 2026-12-04. La corrección se publicó originalmente en v78 y forma parte del código vigente v84. La sincronización de su código y documentación se incorpora en el PR del issue #61.
+Fecha de trabajo: 2026-12-04. Esta corrección es Sites-first; quedó publicada en el Site original como v78. La sincronización con GitHub sigue pendiente.
 
 ## Causa raíz
 
@@ -24,9 +18,13 @@ La interfaz web conserva su ruta preexistente `finance.transaction.update_amount
 
 ## Esquema y despliegue
 
-La acción usa el esquema existente y forma parte del código productivo v84. No requiere DDL ni migración para esta sincronización. El estado de release, los pines y la autorización WebAuthn se consultan únicamente por el procedimiento privado de Sites; no se publican datos de ejecución ni hashes de artefactos privados.
+No se requiere migración: el contrato usa los campos y relaciones de MCP v18 ya instalados. `verify:schema` confirma manifiesto v18 y que Drizzle no genera cambios. No se ejecutó DDL ni se modificaron datos financieros productivos.
 
-La sincronización a GitHub no realiza reclasificaciones, no crea movimientos y no cambia importes, cuentas o datos financieros. La acción permanece detrás del flujo MCP de propuestas y su autorización existente.
+La fuente remota se reabrió con el helper oficial y se confirmó que la punta `0d0c8391dbd5d9d651c37b3239c24200a1cd9cd7` contiene íntegramente el código probado en `49e1a1d5606f79045a8871bfbc7f3aa31ec2419c`; la única diferencia entre ambas puntas era `.openai/sites-sync-state.json`. Se compiló una vez desde `0d0c839…` y se publicó en v78. La versión anterior v77 permanece disponible para rollback.
+
+El paquete local `existing-site-code-only` tuvo SHA-256 `85d07bff982e72567bbfed03f439180bf4b630842627c2293641c7b09e273a83`; Sites registró el artefacto como `sha256:9d56c1c6d14869d58572bf947113b16690c683bc69a356299fc7974671e3639c` (242 archivos). El paquete contiene el Worker y el manifiesto del binding `DB`; no contiene `drizzle/`, SQL, `node_modules`, archivos de entorno ni el registro privado. El Worker incluye el mismo SHA que la fuente y el pin de ejecución privado.
+
+Tras el deployment, MCP confirma esquema v18 y metadatos listos, `releaseMatches=true` y `productionExecutionReady=true`. El grant R1/R2 del release anterior no se reutiliza: `renewalRequired=true` y `businessWritesEnabled=false` hasta que el propietario complete WebAuthn personalmente. Solo se actualizó `MCP_PRODUCTION_EXECUTION_RELEASE_ID` al SHA exacto del build; las compuertas y demás credenciales se conservaron. La acción ya está disponible como `kind` dentro de `prepare_change_plan`; no es un método MCP nuevo. Una prueba productiva segura con IDs sintéticos inexistentes devolvió `reference_not_found` y dejó staging en cero, sin tocar registros financieros.
 
 ## Validación sintética
 
@@ -37,8 +35,8 @@ La sincronización a GitHub no realiza reclasificaciones, no crea movimientos y 
 - TypeScript, validación del manifiesto/esquema, build y `verify:worker`: aprobados. El Worker se probó en loopback con certificado sintético, D1 temporal y datos ficticios.
 - Smoke test productivo de `prepare_change_plan`: acción reconocida; referencias sintéticas inexistentes rechazadas; staging antes/después 0; sin escrituras financieras ni DDL.
 
-Las pruebas sintéticas confirman que la acción modifica la atribución por partida/concepto, conserva los demás campos financieros y genera una auditoría atómica. La sincronización no ejecuta la acción sobre datos productivos.
+La suite sintética confirma que los totales, saldo de cuenta, impuesto y comisiones agregados no cambian; sí cambia la atribución por partida/concepto del gasto reclasificado. El reporte existente agrupa la comisión con la partida del movimiento aunque `fee_category_id` permanece intacto, por lo que una vista desglosada por partida puede reflejar ese comportamiento existente. Esta corrección no lo cambia.
 
 ## Uso futuro
 
-Para una reclasificación futura, enviar por prepare_change_plan una acción finance.transaction.reclassify con id, conceptId, categoryId opcional y detail opcional; inspeccionar el diff y continuar por el flujo normal de autorización y commit del release actual. Ningún movimiento real se modificó durante esta sincronización.
+Después de renovar WebAuthn para v78, enviar por `prepare_change_plan` una acción `finance.transaction.reclassify` con `{ id, conceptId, categoryId?, detail? }`; inspeccionar el diff/impacto y continuar por el flujo normal de autorización y commit. El movimiento real de gasolina que motivó el issue no se ha reclasificado; requerirá una autorización y verificación funcional independientes. GitHub y el issue público permanecen sin cambios.

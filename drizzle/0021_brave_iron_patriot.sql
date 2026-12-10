@@ -1,0 +1,2 @@
+ALTER TABLE `finance_transactions` ADD `distribution_revision` text DEFAULT '' NOT NULL;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `distribution_revision` text DEFAULT '' NOT NULL;
