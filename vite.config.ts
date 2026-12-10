@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import vinext from "vinext";
 import { defineConfig } from "vite";
-import hostingConfig from "./.openai/hosting.json";
 import { readExecutionProfile } from "./scripts/execution-profile.mjs";
 import { configureToolEnvironment } from "./scripts/tool-environment.mjs";
 import { sites } from "./scripts/vite/sites-vite-plugin";
@@ -10,7 +11,7 @@ import { connectorPreview } from "./scripts/vite/connector-preview-plugin.mjs";
 const VIDA_EN_ORDEN_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
 
-const { d1, r2 } = hostingConfig;
+const { d1, r2 } = JSON.parse(readFileSync(resolve(process.cwd(), ".openai/hosting.json"), "utf8"));
 
 const RELEASE_SHA = /^[a-f0-9]{40}$/;
 const requestedReleaseId = process.env.MCP_BUILD_RELEASE_ID?.trim() || null;

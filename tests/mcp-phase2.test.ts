@@ -69,5 +69,5 @@ test("la validación de referencias cruza entidades sin crear defaults ni modifi
   assert.equal(result.valid, true);
   assert.equal(result.issueCount, 0);
   assert.equal(result.checked.transactions, 0);
-  assert.ok(statements.every((statement) => /^\s*SELECT\b/i.test(statement.sql)));
+  assert.ok(statements.every((statement) => /^\s*SELECT\b/i.test(statement.sql) || /^\s*PRAGMA table_info\((?:finance_transactions|finance_transaction_distributions|finance_concept_categories|finance_concepts)\)$/i.test(statement.sql)));
 });

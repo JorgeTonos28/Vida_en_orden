@@ -32,6 +32,10 @@ export async function requireRuntimeSchema(database:McpReadDatabase){
   const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
   if(!info.results.some(row=>row.name===column))throw new PlanError("migration_required","Faltan columnas de contabilización de recargas en el manifiesto MCP vigente.",503);
  }
+ for(const table of ["finance_transactions","mcp_stage_finance_transactions"]){
+  const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
+  if(!info.results.some(row=>row.name==="distribution_revision"))throw new PlanError("migration_required","Faltan columnas de revisión de distribuciones; aplicar las migraciones MCP vigentes.",503);
+ }
  await runtimeMetadata(database);
 }
 

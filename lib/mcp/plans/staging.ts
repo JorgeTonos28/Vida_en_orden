@@ -42,8 +42,20 @@ export function stageSql(sql: string, stageId: string): string | null {
   }
   if (method === "INSERT") {
     const match = /^(INSERT(?: OR IGNORE)? INTO) (\w+)\s*\(([^)]+)\)\s*VALUES\s*\(([\s\S]+)\)$/i.exec(sql);
-    if (!match || !names.has(match[2])) throw new Error("Unsupported domain insert");
-    return `${match[1]} mcp_stage_${match[2]} (proposal_id,${match[3]}) VALUES ('${stageId}',${match[4]})`;
+    if (match && names.has(match[2])) return `${match[1]} mcp_stage_${match[2]} (proposal_id,${match[3]}) VALUES ('${stageId}',${match[4]})`;
+    const conditional = /^(INSERT INTO) (\w+)\s*\(([^)]+)\)\s*(SELECT\s+[\s\S]+)$/i.exec(sql);
+    if (!conditional) throw new Error("Unsupported domain insert");
+    if (["finance_transaction_distributions", "audit_log"].includes(conditional[2])) {
+      const select = /^SELECT\s+(\?(?:\s*,\s*\?)*)\s+WHERE\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+finance_transactions\s+WHERE\s+id=\?\s+AND\s+owner_id=\?\s+AND\s+distribution_revision=\?\s*\)$/i.exec(conditional[4]);
+      if (!select) throw new Error("Unsupported conditional domain insert");
+      return `${conditional[1]} mcp_stage_${conditional[2]} (proposal_id,${conditional[3]}) SELECT '${stageId}', ${select[1]} WHERE EXISTS (SELECT 1 FROM mcp_stage_finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)`;
+    }
+    if (conditional[2] === "shopping_price_observations") {
+      const select = /^SELECT\s+(\?(?:\s*,\s*\?)*)\s+WHERE\s+NOT\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+shopping_price_observations\s+WHERE\s+owner_id=\?\s+AND\s+presentation_id=\?\s+AND\s+establishment_code=\?\s+AND\s+branch_id\s+IS\s+\?\s+AND\s+substr\(observed_at,1,10\)=\?\s+AND\s+shelf_price_minor=\?\s+AND\s+currency=\?\s+AND\s+tax_minor\s+IS\s+\?\s+AND\s+discount_minor\s+IS\s+\?\s+AND\s+total_minor\s+IS\s+\?\s+AND\s+status='confirmed'\s*\)$/i.exec(conditional[4]);
+      if (!select) throw new Error("Unsupported shopping observation deduplication");
+      return `${conditional[1]} mcp_stage_shopping_price_observations (proposal_id,${conditional[3]}) SELECT '${stageId}', ${select[1]} WHERE NOT EXISTS (SELECT 1 FROM mcp_stage_shopping_price_observations WHERE proposal_id='${stageId}' AND owner_id=? AND presentation_id=? AND establishment_code=? AND branch_id IS ? AND substr(observed_at,1,10)=? AND shelf_price_minor=? AND currency=? AND tax_minor IS ? AND discount_minor IS ? AND total_minor IS ? AND status='confirmed')`;
+    }
+    throw new Error("Unsupported domain insert");
   }
   if (!["SELECT", "UPDATE", "DELETE"].includes(method)) throw new Error("Unsupported domain statement");
   const replacements: Array<{ start: number; end: number; value: string }> = [];

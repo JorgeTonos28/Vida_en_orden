@@ -101,10 +101,10 @@ test("reclassifica categoría y concepto con una propuesta R2; muestra el impact
   assert.equal(afterReport.summary.grossMinor,beforeReport.summary.grossMinor);assert.equal(afterReport.summary.rechargeTaxMinor,beforeReport.summary.rechargeTaxMinor);assert.equal(afterReport.summary.feesMinor,beforeReport.summary.feesMinor);assert.equal(afterReport.summary.netCashImpactMinor,beforeReport.summary.netCashImpactMinor);
   assert.equal(reportValue(afterReport,"category-a","grossMinor")-reportValue(beforeReport,"category-a","grossMinor"),-550000);
   assert.equal(reportValue(afterReport,"category-a","rechargeTaxMinor")-reportValue(beforeReport,"category-a","rechargeTaxMinor"),-1100);
-  assert.equal(reportValue(afterReport,"category-a","feesMinor")-reportValue(beforeReport,"category-a","feesMinor"),-750,"the existing category report groups the transaction fee with its movement category");
+  assert.equal(reportValue(afterReport,"category-a","feesMinor")-reportValue(beforeReport,"category-a","feesMinor"),0,"the transaction keeps its separately stored fee category when the principal is reclassified");
   assert.equal(reportValue(afterReport,"category-b","grossMinor")-reportValue(beforeReport,"category-b","grossMinor"),550000);
   assert.equal(reportValue(afterReport,"category-b","rechargeTaxMinor")-reportValue(beforeReport,"category-b","rechargeTaxMinor"),1100);
-  assert.equal(reportValue(afterReport,"category-b","feesMinor")-reportValue(beforeReport,"category-b","feesMinor"),750);
+  assert.equal(reportValue(afterReport,"category-b","feesMinor")-reportValue(beforeReport,"category-b","feesMinor"),0);
   assert.equal(f.sqlite.prepare("SELECT count(*) n FROM finance_transactions WHERE owner_id=?").get(actor.userId)?.n,beforeTransactionCount,"no movement is created or duplicated");
   assert.equal((await f.engine.verifyExecution(plan.proposalId,1)).stillMatches,true);
  }finally{f.close();}
@@ -146,6 +146,31 @@ test("cambiar solo el concepto conserva partida, detalle y todos los campos fina
   const after=f.sqlite.prepare("SELECT * FROM finance_transactions WHERE id='transaction-concept-only'").get() as Record<string,unknown>;
   for(const [column,value] of Object.entries(before))if(column!=="concept_id"&&column!=="updated_at")assert.equal(after[column],value,column+" must be invariant when only the concept changes");
   assert.equal(after.concept_id,"concept-b");
+ }finally{f.close();}
+});
+
+test("MCP prepara, muestra y confirma una redistribución R2 con presupuesto por concepto sin cambiar el débito",async()=>{
+ const f=fixture();try{
+  const before=f.sqlite.prepare("SELECT * FROM finance_transactions WHERE id='transaction-main'").get() as Record<string,unknown>;
+  const plan=await f.engine.prepare([{actionId:"split",kind:"finance.transaction.redistribute",input:{id:"transaction-main",expectedUpdatedAt:String(before.updated_at),expectedDistributionRevision:String(before.distribution_revision||""),distributions:[
+   {categoryId:"category-a",conceptId:"concept-a",amountMinor:275000},
+   {categoryId:"category-b",conceptId:"concept-b",amountMinor:275000},
+  ]}}],"issue56-distribution-once");
+  assert.equal(plan.payload.risk,"R2");
+  assert.equal(plan.payload.financialImpact?.distributionChanges?.length,1);
+  assert.equal(plan.payload.financialImpact?.distributionChanges?.[0]?.bankTotalMinor,551850);
+  assert.deepEqual(plan.payload.financialImpact?.budgetEffects?.map(effect=>[effect.categoryId,effect.conceptId,effect.deltaMinor]).sort(),[["category-a","concept-a",-275000],["category-b","concept-b",275000]]);
+  assert.equal(plan.payload.financialImpact?.before.expenseActualMinor,plan.payload.financialImpact?.after.expenseActualMinor);
+  assert.deepEqual(plan.payload.financialImpact?.accounts,[]);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) total FROM finance_transaction_distributions WHERE transaction_id='transaction-main'").get()?.total,0,"Preparing a proposal does not write business data.");
+  const challenge=await f.engine.requestApproval(plan.proposalId);await f.engine.approve(plan.proposalId,challenge.challenge,key.assertion(challenge.challenge));
+  const receipt=await f.engine.commit(plan.proposalId,1,plan.digest,"issue56-distribution-commit");
+  assert.deepEqual(await f.engine.commit(plan.proposalId,1,plan.digest,"issue56-distribution-commit"),receipt,"A repeated authorized execution returns the same receipt.");
+  const after=f.sqlite.prepare("SELECT * FROM finance_transactions WHERE id='transaction-main'").get() as Record<string,unknown>;
+  for(const field of ["id","account_id","amount_minor","occurred_on","type","fee_minor","fee_category_id","recharge_tax_minor"])assert.equal(after[field],before[field],`${field} is preserved by redistribution`);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) total FROM finance_transactions WHERE id='transaction-main'").get()?.total,1);
+  assert.equal(f.sqlite.prepare("SELECT SUM(amount_minor) total FROM finance_transaction_distributions WHERE transaction_id='transaction-main'").get()?.total,550000);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) total FROM audit_log WHERE entity_type='transaction' AND entity_id='transaction-main' AND action='distribution_replaced'").get()?.total,1);
  }finally{f.close();}
 });
 

@@ -36,8 +36,8 @@ async function business(db) {
     // Compare the schema/data shared across the legacy v17 and candidate v18+ layouts.
     // v18 fields are intentionally excluded: this rehearsal proves older business rows survive
     // additive upgrades, while dedicated v17→v18 fixtures assert the new fields separately.
-    const excludedTables = new Set(['finance_concept_categories', 'finance_task_budget_allocations']);
-    const excludedColumns = new Set(['income_reliable', 'recharge_tax_rate_bps', 'recharge_tax_minor', 'concept_id', 'detail', 'concept_review_status', 'source_task_id', 'active', 'estimated_expense_minor', 'expense_category_id', 'expense_concept_id', 'expense_adjustment_pending']);
+    const excludedTables = new Set(['finance_concept_categories', 'finance_task_budget_allocations', 'finance_transaction_distributions']);
+    const excludedColumns = new Set(['income_reliable', 'recharge_tax_rate_bps', 'recharge_tax_minor', 'distribution_revision', 'concept_id', 'detail', 'concept_review_status', 'source_task_id', 'active', 'estimated_expense_minor', 'expense_category_id', 'expense_concept_id', 'expense_adjustment_pending']);
     const existingTables = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(row => String(row.name)));
     const tables = [];
     for (const t of BUSINESS_TABLES.filter(t => !excludedTables.has(t.name) && !t.name.startsWith('shopping_') && existingTables.has(t.name))) {
@@ -92,7 +92,7 @@ try {
     const legacyPlan = planSitesUpgrade({ directory: join(root, 'drizzle'), lineage: 'sites-phase2', ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })), columns: { finance_obligations: obligationColumns } });
     assert.equal(legacyPlan.status, 'dry_run_only');
     assert.equal(legacyPlan.startsAt, 12);
-    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18,19,20,21,22,23]);
+    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18,19,20,21,22,23,24,25]);
     assert.ok(legacyPlan.migrations[10].file.startsWith('0022_') && legacyPlan.migrations[10].basedOn === '0018_issue39_44_concepts_and_task_forecasts.sql');
     assert.ok(legacyPlan.migrations[11].file.startsWith('0023_') && legacyPlan.migrations[11].basedOn === '0019_bizarre_sister_grimm.sql');
     assert.equal(legacyPlan.ledgerUnchanged, true);
@@ -314,9 +314,49 @@ try {
     assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM shopping_establishments').first()).total, 0, 'Nacional/Bravo se muestran como opciones integradas, no como datos de negocio sembrados');
     assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    const distributionMigration = legacyPlan.migrations[12];
+    assert.ok(distributionMigration.file.startsWith('0024_') && distributionMigration.basedOn === '0020_warm_praxagora.sql');
+    await live.dispose();
+    live = undefined;
+    writeFileSync(join(restored.migrationDir, distributionMigration.file), distributionMigration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, 24);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM finance_transaction_distributions').first()).total, 0);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM mcp_stage_finance_transaction_distributions').first()).total, 0);
+    assert.ok((await upgraded.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='index' AND name LIKE 'finance_transaction_distributions_%'").first()).total >= 3);
+    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     const completeEngine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
-    await assert.rejects(() => completeEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 12, migrationsBefore: 11, migrationsPlanned: 23, migrationsApplied: 23, historicalTransactions: 2100, historicalAudits: 5000, v17RowsPreservedOnIssueMigration: true, oldConceptsLeftPendingReview: true, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreservedThroughV17: true, issue39And44MigrationAppliedSynthetic: true, shoppingSchemaAppliedSynthetic: true, shoppingBusinessTables: businessShoppingTables.length, shoppingStagingTables: stagedShoppingTables.length, shoppingRevisionTriggers: 63, noBusinessSeeded: true, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, snapshotLimitFailsClosedAfterFullSchema: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
+    await assert.rejects(() => completeEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked between additive migrations' } }]), { code: 'migration_required' });
+    const distributionLedger = afterLedger;
+    await live.dispose();
+    live = undefined;
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    assert.deepEqual(await ledger(live.env.DB), distributionLedger);
+    assert.equal(canonicalize(await business(live.env.DB)), canonicalize(beforeBusiness));
+    const revisionMigration = legacyPlan.migrations[13];
+    assert.ok(revisionMigration.file.startsWith('0025_') && revisionMigration.basedOn === '0021_brave_iron_patriot.sql');
+    await live.dispose();
+    live = undefined;
+    writeFileSync(join(restored.migrationDir, revisionMigration.file), revisionMigration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, 25);
+    for (const [table,column] of [['finance_transactions','distribution_revision'],['mcp_stage_finance_transactions','distribution_revision']]) {
+      const schema=(await upgraded.prepare(`PRAGMA table_info(${table})`).all()).results;
+      assert.ok(schema.some(item=>item.name===column),table+'.'+column+' missing');
+    }
+    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    const fullyInstalledEngine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
+    await assert.rejects(() => fullyInstalledEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 14, migrationsBefore: 11, migrationsPlanned: 25, migrationsApplied: 25, historicalTransactions: 2100, historicalAudits: 5000, v17RowsPreservedOnIssueMigration: true, oldConceptsLeftPendingReview: true, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreservedThroughV17: true, issue39And44MigrationAppliedSynthetic: true, shoppingSchemaAppliedSynthetic: true, financeDistributionSchemaAppliedSynthetic: true, shoppingBusinessTables: businessShoppingTables.length, shoppingStagingTables: stagedShoppingTables.length, shoppingRevisionTriggers: 63, noBusinessSeeded: true, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, snapshotLimitFailsClosedAfterFullSchema: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

@@ -1,12 +1,8 @@
 # Issue #41 — Recargas con impuesto configurable
 
-## Estado vigente · 9 de diciembre de 2026
+## Estado Sites-first
 
-Recargas e impuestos configurables forman parte del código productivo v84. El esquema requerido está presente en D1 v19, instalado previamente. El cambio de código y su documentación se sincronizan mediante el PR vinculado al issue #61; no se repite DDL ni se cambian movimientos o autorizaciones.
-
-## Entrega original v72 (histórica)
-
-La implementación inicial se desarrolló y desplegó en Sites v72. Sus hashes completos, estado de release, comprobación de referencias y detalles del respaldo permanecen en el registro privado. La tasa independiente de recargas es 0.20 %. No se crearon movimientos de prueba en producción.
+La implementación se desarrolló desde la fuente interna de Sites, que tenía como base el commit `70356708b766a77cc249adcaa6abd673035c3fc6`, y quedó probada y guardada en la fuente privada mediante el helper oficial (commit de implementación `5c1b027a0e4d1a1436201213d7f39a3a398a4101`). **Estado final verificado el 2 de diciembre de 2026:** producción está en v72, con release de código `c708e6d16d7380b1d91a29980aaf5a95c890bd58` y deployment exitoso. El manifiesto v17 se instaló mediante `/admin/mcp-schema` con autorización del propietario; la comprobación final confirmó sus cuatro columnas y compatibilidad. WebAuthn R1/R2 se renovó para v72 y las compuertas MCP productivas están activas. La tasa independiente de recargas es 0.20 %. La comparación con el respaldo lógico anterior confirmó que las cuentas, movimientos, asignaciones presupuestarias, obligaciones y ocurrencias del propietario conservaron sus IDs y campos relevantes; las referencias no tienen errores. No se crearon movimientos de prueba en producción. La implementación sigue pendiente de sincronización con GitHub; no se modificaron ni cerraron el issue público, ramas o PR.
 
 ## Contabilización
 

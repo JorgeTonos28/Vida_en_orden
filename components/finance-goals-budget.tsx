@@ -6,6 +6,7 @@ import { Modal, dateLabel, localToday, money } from "@/components/v2-modules";
 import { obligationActiveForMonth } from "@/lib/finance-math";
 import { deriveTaskForecasts } from "@/lib/task-financial-planning";
 import { attributeBudgetActuals } from "@/lib/budget-line-attribution";
+import { effectiveTransactionDistributions } from "@/lib/domain/transaction-distribution";
 
 const minor = (value: string) => Math.round((Number(value) || 0) * 100);
 const previousMonth = (month: string) => {
@@ -67,17 +68,17 @@ export function BudgetPanel({ data, act, month, setMonth, manageCategories, assi
   const categoryTransactions = useMemo(() => data.finance.transactions
     .filter((transaction) => transaction.status === "confirmed" && transaction.occurredOn.startsWith(month))
     .flatMap((transaction) => {
-      const isExpense = transaction.type === "expense" && transaction.categoryId === selectedId;
       const isFee = transaction.feeMinor > 0 && (transaction.feeCategoryId || (transaction.type === "transfer" ? transaction.categoryId : null)) === selectedId;
-      if (!isExpense && !isFee) return [];
-      const catalogConcept = transaction.conceptId ? data.finance.concepts.find((concept) => concept.id === transaction.conceptId)?.concept : null;
-      const expenseLabel = catalogConcept || (transaction.conceptReviewStatus === "pending" ? `Pendiente de clasificar · ${transaction.description || "Gasto histórico"}` : transaction.description || "Gasto");
-      return [{
-        transaction,
-        label: isExpense ? `${expenseLabel}${transaction.detail ? ` · ${transaction.detail}` : ""}` : `Comisión · ${transaction.description || "Transferencia"}`,
-        amount: (isExpense ? transaction.amountMinor + (transaction.rechargeTaxMinor || 0) : 0) + (isFee ? transaction.feeMinor : 0),
-        isFeeOnly: !isExpense,
-      }];
+      const allocations = transaction.type === "expense" ? effectiveTransactionDistributions(transaction, transaction.distributions).filter((line) => line.categoryId === selectedId) : [];
+      const categoryTax = transaction.type === "expense" && transaction.categoryId === selectedId ? transaction.rechargeTaxMinor || 0 : 0;
+      const expenseRows = allocations.map((line) => {
+        const catalogConcept = line.conceptId ? data.finance.concepts.find((concept) => concept.id === line.conceptId)?.concept : null;
+        const expenseLabel = catalogConcept || (transaction.conceptReviewStatus === "pending" ? `Pendiente de clasificar · ${transaction.description || "Gasto histórico"}` : transaction.description || "Gasto");
+        return { transaction, conceptId: line.conceptId, obligationOccurrenceId: transaction.obligationOccurrenceId, label: `${expenseLabel}${line.detail ? ` · ${line.detail}` : ""}`, amount: line.amountMinor, isFeeOnly: false };
+      });
+      if (categoryTax > 0) expenseRows.push({ transaction, conceptId: transaction.conceptId, obligationOccurrenceId: null, label: `Impuesto/cargo de recarga · ${transaction.description || "Recarga"}`, amount: categoryTax, isFeeOnly: false });
+      const feeRows = isFee ? [{ transaction, conceptId: null, obligationOccurrenceId: null, label: `Comisión · ${transaction.description || "Transferencia"}`, amount: transaction.feeMinor, isFeeOnly: true }] : [];
+      return [...expenseRows, ...feeRows];
     })
     .sort((a, b) => b.transaction.occurredOn.localeCompare(a.transaction.occurredOn) || b.amount - a.amount), [data.finance.transactions, data.finance.concepts, month, selectedId]);
   const reset = () => { setConceptId(""); setLegacyConcept(""); setAmount(""); setEditing(null); };
@@ -111,7 +112,7 @@ export function BudgetPanel({ data, act, month, setMonth, manageCategories, assi
     ];
     const relatedConceptIds = new Set(data.finance.conceptCategories.filter((relation) => relation.active && relation.categoryId === selected.id).map((relation) => relation.conceptId));
     const assignedConceptIds = new Set(byConcept.keys());
-    const attribution = attributeBudgetActuals(categoryTransactions.map((item) => ({ conceptId: item.transaction.conceptId, obligationOccurrenceId: item.transaction.obligationOccurrenceId, amountMinor: item.amount, isFeeOnly: item.isFeeOnly })), new Set([...relatedConceptIds, ...assignedConceptIds]), new Set(selectedObligations.map(({ occurrence }) => occurrence.id)));
+    const attribution = attributeBudgetActuals(categoryTransactions.map((item) => ({ conceptId: item.conceptId, obligationOccurrenceId: item.obligationOccurrenceId, amountMinor: item.amount, isFeeOnly: item.isFeeOnly })), new Set([...relatedConceptIds, ...assignedConceptIds]), new Set(selectedObligations.map(({ occurrence }) => occurrence.id)));
     const spendByConcept = attribution.byConcept;
     const obligationSpend = attribution.byObligationOccurrence;
     const unassignedSpend = attribution.withoutConceptMinor;

@@ -2,7 +2,7 @@
 
 ## Corte vigente · 30 de noviembre de 2026
 
-Las instrucciones UAT que siguen describen QA y versiones anteriores a la activación del Site original. Sus etiquetas `bloqueada`/`writes_disabled` son evidencia histórica y no describen el runtime privado actual. Las observaciones de runtime y autorización contenidas en versiones anteriores se consideran históricas. Esta matriz registra pruebas sintéticas; no publica registros productivos, estados de grants, identificadores ni evidencia de acceso del propietario. La aceptación manual corresponde a las comprobaciones que el propietario confirmó posteriormente para cada issue.
+Las instrucciones UAT que siguen describen QA y versiones anteriores a la activación del Site original. Sus etiquetas `bloqueada`/`writes_disabled` son evidencia histórica y no describen el runtime privado actual. El propietario reportó operaciones reales seleccionadas de tareas y finanzas; esta auditoría observó al propietario autenticado, 42 herramientas, salud lista, autorización R1/R2 activa, staging vacío y cero incidencias de referencias. La matriz de 45 acciones sigue siendo sintética: no se han aceptado individualmente todas las acciones en el Site. No se hicieron cambios ni operaciones de negocio durante este sprint. R3, móvil/voz y cuotas del host quedan como aceptación humana o externa, sin fabricar resultados.
 
 Usa [MCP_FINAL_ACCEPTANCE_2026-11-30](MCP_FINAL_ACCEPTANCE_2026-11-30.md) como índice vigente. No reutilices las secuencias antiguas de QA sobre el Site productivo ni ejecutes pruebas financieras ficticias allí.
 

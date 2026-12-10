@@ -1,5 +1,6 @@
 import type { FinanceState } from "./app-types.ts";
 import { calculateAccountBalance, calculateCommitments, obligationActiveForMonth } from "./finance-math.ts";
+import { effectiveTransactionDistributions } from "./domain/transaction-distribution.ts";
 import { calculateCashflowProjectionThroughDate, calculateExpectedIncomeDetailsThroughDate, type CashflowEvent, type ExpectedIncomeItem } from "./finance-projection.ts";
 
 export type FinanceAvailabilityBudgetRow = {
@@ -214,7 +215,8 @@ export function calculateFinanceAvailabilityAtDate(
   };
   for (const transaction of periodTransactions) {
     if (transaction.type === "expense") {
-      addSpend(transaction.categoryId, transaction.amountMinor + (transaction.rechargeTaxMinor || 0));
+      for (const line of effectiveTransactionDistributions(transaction, transaction.distributions)) addSpend(line.categoryId, line.amountMinor);
+      addSpend(transaction.categoryId, transaction.rechargeTaxMinor || 0);
       addSpend(transaction.feeCategoryId, transaction.feeMinor);
       if (transaction.goalReservationConsumedMinor > 0 && transaction.categoryId) {
         goalSpend.set(transaction.categoryId, (goalSpend.get(transaction.categoryId) || 0) + transaction.goalReservationConsumedMinor);

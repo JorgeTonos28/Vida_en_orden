@@ -1,3 +1,12 @@
+# Auditoría UX de Compras · 2026-12-10
+
+- “Productos y opciones” ahora permite consultar y editar el catálogo completo por categoría, con variantes, presentaciones, alias, etiquetas, preferencias e historial asociado.
+- La sección de precios expone el historial completo y captura observaciones manuales por presentación, establecimiento y sucursal. Diferencia registros confirmados vigentes de históricos y no calcula comparaciones por medida si falta tamaño o unidad.
+- Listas y carritos muestran estimaciones conocidas, impuestos/total cuando se pueden determinar y faltantes explícitos. El carrito contrasta totales reales con precios vigentes usando cantidades adquiridas; no altera Finanzas.
+- El historial de factura muestra todos los renglones y conciliaciones por productos, importes y movimientos existentes. La conciliación financiera puede revisarse aparte si hay fecha, total y un gasto exacto; el propietario lo elige manualmente y el servidor vuelve a validar la fecha, moneda, cuenta del propietario y duplicados. No se crea otro gasto.
+- Reconciliar una factura ya no duplica una observación de precio confirmada con los mismos datos. El flujo de staging acepta únicamente la consulta condicional específica y acotada.
+- No se añadieron cambios de esquema ni se escribieron movimientos financieros. La revisión del Site mostró el catálogo existente, las 27 observaciones y los 38 renglones de factura; los datos incompletos de cantidad o importe siguen visibles como pendientes.
+
 ## Publicado y verificado · 2 de diciembre de 2026
 
 ### Escenario conservador de ingresos · Issue #38 · 2026-12-01

@@ -2,7 +2,7 @@
 
 ## Alcance y límites
 
-Compras es un módulo privado del propietario. Comparte el Worker, D1, autenticación, motor de propuestas, WebAuthn y bitácora existentes. No crea otro sistema de identidad, aprobación, finanzas o auditoría. La migración 0019 es aditiva y forma parte del esquema D1 v19 instalado previamente; la sincronización GitHub no ejecuta DDL.
+Compras es un módulo privado del propietario. Comparte el Worker, D1, autenticación, motor de propuestas, WebAuthn y bitácora existentes. No crea otro sistema de identidad, aprobación, finanzas o auditoría. La migración `0019_bizarre_sister_grimm.sql` es una candidata aditiva y se ha validado únicamente en instalaciones sintéticas; no se aplicó a D1 productiva.
 
 ## Modelo
 
@@ -33,7 +33,7 @@ La migración 0019 añade el esquema de Compras y staging MCP; no altera tablas 
 
 ## Decisiones
 
-1. Se modelan preferencia personal y marca como dimensiones distintas en una variante comercial; las preferencias de destinatario permanecen separadas del producto base.
+1. Se modelan preferencia personal y marca como dimensiones distintas en una variante comercial; así «Desodorante Abel» y «Desodorante Anny» permanecen bajo el producto base.
 2. Sucursal nula representa “sin identificar”; no se infiere una ubicación de cadena.
 3. El historial es append-only a nivel de dominio; corregir no borra una observación previa.
 4. La categoría inicial se permite nula y el catálogo se materializa al seleccionarla, evitando escrituras ocultas de inicialización.

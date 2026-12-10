@@ -2,7 +2,7 @@
 
 ## Estado de referencia
 
-El Site original opera en v84; D1 v19 fue instalada antes de esta sincronización. La v83 se conserva como rollback. El merge de este PR solo actualiza GitHub: no publica Sites, ejecuta migraciones ni cambia datos. Los estados v17, v18, v76 y v82 que aparecen en apartados fechados son históricos.
+Al 5 de diciembre de 2026, el propietario confirmó que Compras ya está publicado en Site v82 y que D1 v19 quedó instalado con el digest `0764be33a00a52dfd3d8c130639d11d54c8a34986c24c798a7fb847ea805ab94`. Las instrucciones posteriores a continuación son reglas generales; los párrafos históricos de v17/v18 y el candidato v19 describen estados previos y no deben leerse como estado vigente. Antes de otra operación productiva, verifica en vivo la versión, binding, esquema y release.
 
 Para cambios de esquema o recuperación, lee primero `docs/MCP_BACKUP_RECOVERY.md`. El respaldo lógico JSON está aceptado como alternativa comprobada para cambios aditivos si no está disponible una exportación nativa; no es recuperación integral ni autorización para un restore destructivo.
 
@@ -14,6 +14,12 @@ Para cambios de esquema o recuperación, lee primero `docs/MCP_BACKUP_RECOVERY.m
 | Site existente, cambio solo de código | Conserva el ledger nativo y usa `existing-site-code-only` más `scripts/package-existing-site-update.mjs`. El TAR no debe contener `drizzle/` ni SQL. No se ejecuta DDL ni migración. |
 | Site existente, esquema MCP compatible que falta | Inspecciona el estado mediante `/admin/mcp-schema` con identidad/CSRF/origen correctos y autorización explícita del propietario. El instalador solo aplica DDL fijo faltante de su manifiesto. Código y esquema son acciones distintas. |
 | Esquema personalizado, conflicto o migración de dominio necesaria | Detén el flujo Sites-first ordinario. Diseña y prueba un upgrade específico en bases aisladas, documenta compatibilidad y rollback, y solicita aprobación separada antes de modificar D1. |
+
+## Control prepublicación para un Site existente
+
+`verify:hosting` permanece intacto y estricto para instalaciones nuevas. Cuando una fuente privada de un Site existente arrastra instrucciones DML legítimas en migraciones ya instaladas, conserva 0008/0010 y aplica el gate separado `verify:hosting:existing-site-code-only` descrito en `docs/EXISTING_SITE_CODE_ONLY_GATE.md`. Este control exige evidencia oficial reciente del owner-only, deployment anterior, binding, marcador y compatibilidad; valida manifiesto, migraciones pendientes aditivas, SHA completo y correspondencia byte por byte del TAR. Las rutas Worker obtienen la identidad desde `MCP_SITE_PROJECT_ID` privada en runtime para evitar compilar `.openai/hosting.json`; se comprueba la coincidencia sin guardar el valor. Nunca instala D1 ni convierte un resultado fallido del gate nuevo o del estricto en éxito.
+
+El alcance actual acepta solamente D1 v19→manifiesto v21 con las migraciones 0020/0021 exactas, o código con D1 ya en v21. Antes de empacar, configura `MCP_SITE_PROJECT_ID` como secreto desde Sites y comprueba internamente su igualdad con la identidad del Site; nunca lo incluyas en el bundle. Para v19→v21, el orden es: guardar la fuente, comprobar el respaldo lógico limitado y aprobar el gate con el TAR exacto; publicar el Worker owner-only sin migraciones, conservando el pin anterior para que el mismatch cierre escrituras; inspeccionar e instalar el manifiesto fijo desde `/admin/mcp-schema` tras autorización owner-only; verificar `ready=true`; fijar el pin privado al SHA del Worker; y completar una nueva autorización WebAuthn. En caso de fallo después de DDL, retrocede solo el código y conserva los objetos aditivos. No restaures ni elimines estructuras como rollback.
 
 El instalador MCP portable no es un migrador general. No uses `migrate:fresh`, no modifiques manualmente `d1_migrations` ni el ledger de Sites y no apliques migraciones canónicas nuevas sobre el Site existente por defecto.
 

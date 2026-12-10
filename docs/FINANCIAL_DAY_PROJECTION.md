@@ -41,10 +41,17 @@ La disponibilidad hipotética `Después de ingresos` no representa efectivo al c
 
 La respuesta declara `scope: owner_private`, método `financial-day-v1`, zona operativa `America/Santo_Domingo`, moneda, corte, mes/horizonte presupuestario y escenario. Incluye importes enteros en unidad monetaria menor para saldo, compromisos, disponibilidad, ingresos, cobertura, reservas y flujo de caja. Las listas identifican vencimientos considerados, excluidos o cerrados, obligaciones de gasto, categorías y eventos de caja. Las fechas históricas con información insuficiente devuelven importes nulos y una razón; los límites de lectura excedidos devuelven error tipado sin aproximar el cálculo.
 
-El servicio consulta exclusivamente filas privadas del propietario autenticado. No escribe datos y no requiere cambios de esquema. La herramienta y su contrato forman parte del código productivo v84. La sincronización con GitHub no altera el estado del conector ni modifica D1.
+El servicio consulta exclusivamente filas privadas del propietario autenticado. No escribe datos y no requiere cambios de esquema. La herramienta está implementada y probada localmente; se activará en el catálogo del Site productivo después de una publicación autorizada.
 
 ## QA sintético
 
-Las regresiones usan bases D1 locales y valores inventados. Cubren estas relaciones sin guardar datos: un cobro pendiente solo se incluye hasta la fecha elegida; un cobro parcial usa el remanente; el escenario conservador excluye el saldo incierto; el pago confirmado no se suma dos veces; los estimados de tareas no crean compromisos; y una consulta histórica incompleta devuelve valores nulos.
+La matriz de regresión usa únicamente importes ficticios en unidades menores:
 
-No se incluyen capturas, saldos, cantidades, nombres de categorías, movimientos ni fechas de consultas productivas.
+| Corte / escenario | Saldo confirmado | Compromiso mensual | Disponible | Ingreso pendiente hasta fecha | Después de ingresos | Caja proyectada |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 dic, completo | 95,000 | 15,000 | 80,000 | 0 | 80,000 | 95,000 |
+| 4 dic, completo | 95,000 | 15,000 | 80,000 | 0 | 80,000 | 95,000 |
+| 5 dic, completo | 95,000 | 15,000 | 80,000 | 15,000 | 95,000 | 95,000 |
+| 5 dic, conservador | 95,000 | 15,000 | 80,000 | 10,000 | 90,000 | 90,000 |
+
+La cartera sintética contiene una obligación parcialmente pagada con vencimiento el día 5, un ingreso confiable y uno incierto en esa fecha. La provisión completa permanece comprometida el día 3 y 4; el flujo fechado no incorpora cobros o pagos del día 5 antes de ese día. El escenario conservador excluye únicamente el ingreso incierto.

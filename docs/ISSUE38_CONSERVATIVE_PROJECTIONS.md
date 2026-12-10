@@ -1,20 +1,14 @@
 # Issue #38 · Proyecciones conservadoras de ingresos
 
-# Issue #38 — Proyección completa/conservadora y disponibilidad «Después de ingresos»
+## Aceptación productiva · 2 de diciembre de 2026
 
-> Estado vigente al 9 de diciembre de 2026: esta funcionalidad forma parte del código productivo v84. La nota inferior conserva evidencia histórica de las entregas anteriores y no describe el release actual.
-
-
-
-## Aceptación histórica · 2 de diciembre de 2026
-
-- PR #49 se fusionó en GitHub `main` como `[sha privado omitido]`; el CI posterior al merge (run `[sha privado omitido]`) pasó completo.
-- En aquel corte se comprobó el selector de escenario en Resumen e Informes. La anotación describe el resultado de una sesión anterior y no certifica el runtime actual.
+- PR #49 se fusionó en GitHub `main` como `24d878751dd411be820f3d50f4d1f05b72027cd0`; el CI posterior al merge (run `46761053000`) pasó completo.
+- En el Site productivo v71 se comprobó el selector en Finanzas > Resumen y Finanzas > Reportes. Ambas pantallas muestran «Proyección completa» por defecto; al desactivarlo muestran «Escenario conservador» y el total excluido. En el escenario conservador se excluye solo el remanente pendiente incierto/no clasificado, mientras los cobros confirmados y los gastos se mantienen. El control se restauró al estado completo.
 - El estado del selector se comparte entre Resumen e Informes mediante `localStorage` del navegador; no se guarda en D1 ni se sincroniza entre dispositivos o perfiles. Sin almacenamiento local vuelve al escenario completo al iniciar.
-- La revisión de esa fecha confirmó el comportamiento de la proyección. No se publican conteos ni filas productivas.
-- El diagnóstico del manifiesto confirmó compatibilidad en el corte histórico. Esta evidencia no sustituye la verificación del esquema vigente, y la sincronización actual no ejecuta migraciones.
-- Las pruebas de esa fecha no escribieron registros de negocio. El comportamiento actual forma parte del código v84.
-- El issue #38 está cerrado. La validación móvil posterior de #60 fue realizada por el propietario desde su teléfono.
+- La lectura de las obligaciones de ingreso devolvió ocho clasificaciones: cuatro confiables, cuatro inciertas y cero sin clasificar. No se reclasificó ni modificó ninguna obligación.
+- `/admin/mcp-schema` confirmó el manifiesto v16 compatible y listo, sin objetos faltantes ni conflictos. Eso confirma ambas columnas nullable `income_reliable` conforme al manifiesto. La migración canónica 0016 no se ejecutó en este cierre; no se modificó el ledger nativo, cuyo historial exacto no fue inspeccionado por el instalador.
+- La UI conservó los indicadores de presupuesto y reservas al cambiar de escenario; no se escribieron movimientos, presupuestos, obligaciones ni filas reales. El calendario, tareas y navegación cargaron correctamente.
+- Issue #38 está cerrada como completada con evidencia de UI productiva, inspección administrativa y CI. La interfaz fue comprobada en escritorio; las reglas responsive se inspeccionaron en código, sin una prueba en dispositivo móvil.
 
 ## Alcance implementado
 
@@ -46,7 +40,7 @@ La fórmula anterior del indicador leía filas de `incomeBudgets` filtradas al m
 
 Resumen, el indicador compartido del encabezado, Finanzas, Reportes y sus comparaciones históricas usan esta regla común. Los lectores MCP existentes exponen las obligaciones y ocurrencias como datos de origen; no existe un indicador MCP «Después de ingresos» ni un contrato MCP separado que replicar. Las filas presupuestarias y agregados MCP siguen reflejando su mes de vencimiento original, sin convertirse en una cifra de disponibilidad con vencimientos trasladados.
 
-Esta corrección se publicó en Sites v74 con el código `[sha privado omitido]`. Pasaron las pruebas dirigidas de proyección/matemáticas financieras (18), dominio financiero MCP (19), lectura MCP (5), TypeScript y build. La verificación en producción confirmó que el indicador reacciona al escenario conservador y vuelve al completo al restaurar el selector. No se ejecutó DDL ni se alteraron datos de negocio. El release coincidió; la autorización WebAuthn R1/R2 de ese release no se reutiliza en releases posteriores.
+Esta corrección se publicó en Sites v74 con el código `17cfb17b7d5383681bded648a14eadf4f7457e6b`. Pasaron las pruebas dirigidas de proyección/matemáticas financieras (18), dominio financiero MCP (19), lectura MCP (5), TypeScript y build. La verificación en producción confirmó que el indicador reacciona al escenario conservador y vuelve al completo al restaurar el selector. No se ejecutó DDL ni se alteraron datos de negocio. El release coincidió; la autorización WebAuthn R1/R2 de ese release no se reutiliza en releases posteriores.
 
 ## Indicador «Después de ingresos» fijo en escenario completo · Sites-first
 
@@ -54,7 +48,7 @@ El indicador debajo de «Disponible sin comprometer» en Resumen y Finanzas, inc
 
 La regla se centraliza en `calculateAfterIncomeAvailabilityMinor`, que solicita explícitamente el escenario completo al cálculo de ingresos esperados; las mismas reglas de vencimientos atrasados, cobros parciales, cancelaciones y detenciones siguen aplicándose. La prueba dirigida comprueba que el indicador devuelve el importe completo aunque la proyección seleccionada sea conservadora. No requiere cambios de MCP, esquema ni D1.
 
-La corrección se publicó en Sites v75 desde el commit `[sha privado omitido]`; v74 permanece disponible como rollback. En producción, al desactivar «Incluir ingresos inciertos», el rótulo y los valores de la proyección cambiaron a conservadores mientras «Después de ingresos» permaneció igual en el encabezado y en Finanzas. La preferencia se restauró al escenario completo. Pasaron las 18 pruebas financieras dirigidas, TypeScript y build; el paquete `existing-site-code-only` no contiene `drizzle/` ni SQL. No se modificaron D1 ni datos de negocio. El release coincide y el Worker está listo para MCP; las escrituras R1/R2 permanecen cerradas hasta renovar WebAuthn para v75.
+La corrección se publicó en Sites v75 desde el commit `d5d35b99f3d89adf588926821057d0f73899d0d5`; v74 permanece disponible como rollback. En producción, al desactivar «Incluir ingresos inciertos», el rótulo y los valores de la proyección cambiaron a conservadores mientras «Después de ingresos» permaneció igual en el encabezado y en Finanzas. La preferencia se restauró al escenario completo. Pasaron las 18 pruebas financieras dirigidas, TypeScript y build; el paquete `existing-site-code-only` no contiene `drizzle/` ni SQL. No se modificaron D1 ni datos de negocio. El release coincide y el Worker está listo para MCP; las escrituras R1/R2 permanecen cerradas hasta renovar WebAuthn para v75.
 
 ## Esquema y autorización
 

@@ -3,6 +3,7 @@ import { domainDatabase, domainNow, isProposalDomainExecution, type DomainDataba
 import { DomainReferenceError, DomainValidationError } from "./errors.ts";
 import { shoppingAction, shoppingStateFor } from "./shopping-service.ts";
 import { assertRestorableLogicalBackup } from "../backup/logical.ts";
+import { effectiveTransactionDistributions, inspectTransactionDistribution, validateExpenseDistribution, type TransactionDistributionLine } from "./transaction-distribution.ts";
 import { HOUSEHOLD_SCOPE } from "../data-scopes.ts";
 import {
   calculateAccountBalance,
@@ -188,6 +189,20 @@ function financeSchemaV18Ready(database = db()) {
   return check;
 }
 
+const transactionDistributionSchemaCache = new WeakMap<DomainDatabase, Promise<boolean>>();
+function transactionDistributionSchemaReady(database = db()) {
+  const cached = transactionDistributionSchemaCache.get(database);
+  if (cached) return cached;
+  const check = Promise.all([
+    database.prepare("PRAGMA table_info(finance_transaction_distributions)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_transactions)").all<Row>(),
+  ]).then(([distribution, transaction]) =>
+    distribution.results.some((row) => String(row.name) === "transaction_id") && transaction.results.some((row) => String(row.name) === "distribution_revision"),
+  );
+  transactionDistributionSchemaCache.set(database, check);
+  return check;
+}
+
 async function ensureDefaults(ownerId: string) {
   const database = db();
   await ensureConceptSchema();
@@ -308,6 +323,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   const database = db();
   const month = today().slice(0, 7);
   const schemaV18Ready = await financeSchemaV18Ready(database);
+  const distributionSchemaReady = await transactionDistributionSchemaReady(database);
   const [areas, projects, events, accounts, categories, concepts, transactions, budgets, obligations, occurrences, goals, goalEntries, settings, audits] = await Promise.all([
     database.prepare("SELECT * FROM home_areas WHERE scope_id=? ORDER BY order_index,name").bind(HOUSEHOLD_SCOPE).all<Row>(),
     database.prepare("SELECT * FROM home_projects WHERE scope_id=? ORDER BY status,name").bind(HOUSEHOLD_SCOPE).all<Row>(),
@@ -331,6 +347,16 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     database.prepare("SELECT * FROM finance_task_budget_allocations WHERE owner_id=? ORDER BY task_id,budget_id").bind(ownerId).all<Row>(),
   ]) : [{ results: [] as Row[] }, { results: [] as Row[] }];
   const rechargeReady = await rechargeSchemaReady(database);
+  const distributionRows = distributionSchemaReady
+    ? await database.prepare("SELECT * FROM finance_transaction_distributions WHERE owner_id=? ORDER BY transaction_id,position,id").bind(ownerId).all<Row>()
+    : { results: [] as Row[] };
+  const distributionMap = new Map<string, TransactionDistributionLine[]>();
+  for (const row of distributionRows.results) {
+    const transactionId = String(row.transaction_id);
+    const lines = distributionMap.get(transactionId) || [];
+    lines.push({ id: String(row.id), categoryId: String(row.category_id), conceptId: String(row.concept_id), amountMinor: Number(row.amount_minor), detail: String(row.detail || ""), taskId: row.task_id ? String(row.task_id) : null, projectId: row.project_id ? String(row.project_id) : null, position: Number(row.position || 0) });
+    distributionMap.set(transactionId, lines);
+  }
   const shopping = await shoppingStateFor(ownerId);
 
   const tx = transactions.results.map((r) => ({
@@ -346,7 +372,9 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     reservationMonth: String(r.reservation_month || ""),
     goalId: r.goal_id ? String(r.goal_id) : null, goalReservationConsumedMinor: Number(r.goal_reservation_consumed_minor || 0),
     conceptId: r.concept_id ? String(r.concept_id) : null, detail: String(r.detail || ""),
+    distributionRevision: String(r.distribution_revision || ""),
     conceptReviewStatus: String(r.concept_review_status || "pending") === "reviewed" ? "reviewed" as const : "pending" as const,
+    distributions: distributionMap.get(String(r.id)) || [],
     voidedAt: r.voided_at ? String(r.voided_at) : null, createdAt: String(r.created_at), updatedAt: String(r.updated_at || ""),
   }));
   // A future-dated movement belongs to the projection, never to today's available balance.
@@ -383,17 +411,31 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   };
   for (const t of confirmed.filter((x) => x.type === "expense" || (x.type === "transfer" && x.feeMinor > 0))) {
     if (t.type === "expense") {
-      addSpend(t.categoryId || (t.obligationOccurrenceId ? "" : null), t.occurredOn, t.amountMinor);
+      for (const line of effectiveTransactionDistributions(t, t.distributions)) addSpend(line.categoryId, t.occurredOn, line.amountMinor);
       addSpend(t.categoryId || (t.obligationOccurrenceId ? "" : null), t.occurredOn, t.rechargeTaxMinor || 0);
       addSpend(t.feeCategoryId, t.occurredOn, t.feeMinor);
     } else addSpend(t.categoryId, t.occurredOn, t.feeMinor);
-    if (t.type === "expense" && t.taskId) {
-      const taskAmount = t.amountMinor + (t.rechargeTaxMinor || 0);
-      taskSpend.set(t.taskId, (taskSpend.get(t.taskId) || 0) + taskAmount);
-      const taskMonthKey = `${t.taskId}|${t.occurredOn.slice(0, 7)}`;
-      taskSpendByMonth.set(taskMonthKey, (taskSpendByMonth.get(taskMonthKey) || 0) + taskAmount);
+    if (t.type === "expense") {
+      const allocations = effectiveTransactionDistributions(t, t.distributions);
+      for (const line of allocations) {
+        if (!line.taskId) continue;
+        taskSpend.set(line.taskId, (taskSpend.get(line.taskId) || 0) + line.amountMinor);
+        const taskMonthKey = `${line.taskId}|${t.occurredOn.slice(0, 7)}`;
+        taskSpendByMonth.set(taskMonthKey, (taskSpendByMonth.get(taskMonthKey) || 0) + line.amountMinor);
+      }
+      const taxTaskId = t.taskId;
+      if (taxTaskId && t.rechargeTaxMinor) {
+        taskSpend.set(taxTaskId, (taskSpend.get(taxTaskId) || 0) + t.rechargeTaxMinor);
+        const taskMonthKey = `${taxTaskId}|${t.occurredOn.slice(0, 7)}`;
+        taskSpendByMonth.set(taskMonthKey, (taskSpendByMonth.get(taskMonthKey) || 0) + t.rechargeTaxMinor);
+      }
     }
-    if (t.type === "expense" && t.projectId) projectSpend.set(t.projectId, (projectSpend.get(t.projectId) || 0) + t.amountMinor + (t.rechargeTaxMinor || 0));
+    if (t.type === "expense") {
+      const allocations = effectiveTransactionDistributions(t, t.distributions);
+      for (const line of allocations) if (line.projectId) projectSpend.set(line.projectId, (projectSpend.get(line.projectId) || 0) + line.amountMinor);
+      const taxProjectId = t.projectId;
+      if (taxProjectId) projectSpend.set(taxProjectId, (projectSpend.get(taxProjectId) || 0) + t.rechargeTaxMinor);
+    }
     if (t.type === "expense" && t.categoryId && t.goalReservationConsumedMinor > 0) {
       if (t.occurredOn.startsWith(month)) goalSpendByCategory.set(t.categoryId, (goalSpendByCategory.get(t.categoryId) || 0) + t.goalReservationConsumedMinor);
       const key = `${t.occurredOn.slice(0, 7)}|${t.categoryId}`;
@@ -521,7 +563,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       occurrences: occurrences.results.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       goalEntries: goalEntries.results.map((r) => ({ id: String(r.id), goalId: String(r.goal_id), amountMinor: Number(r.amount_minor), occurredOn: String(r.occurred_on), concept: String(r.concept || ""), note: String(r.note || ""), voidedAt: r.voided_at ? String(r.voided_at) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
-      settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings) },
+      settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, distributionSchemaReady, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings) },
       summary: { liquidMinor: liquid, budgetRemainingMinor: commitment.budgetRemainingMinor, obligationReservedMinor: commitment.obligationReservedMinor, goalReservedMinor: commitment.goalReservedMinor, coveredByBudgetMinor: commitment.coveredByBudgetMinor, committedMinor: commitment.committedMinor, safetyBufferMinor: safety, uncommittedMinor: commitment.uncommittedMinor },
       taskSpend: Object.fromEntries(taskSpend),
       taskSpendByMonth: Object.fromEntries(taskSpendByMonth),
@@ -541,20 +583,57 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
   if(action!=="finance.transaction.reclassify"&&action!=="backup.restoreV2")await ensureDefaults(ownerId);
   const stamp = now();
   const schemaV18Ready = await financeSchemaV18Ready(database);
+  const distributionSchemaReady = await transactionDistributionSchemaReady(database);
 
   const requireV18 = async () => {
     if (!schemaV18Ready) throw new Error("El esquema financiero v18 debe instalarse mediante la autorización administrativa; no se ejecutó DDL.");
   };
-  const validateConceptForCategory = async (categoryId: string, conceptId: string) => {
+  const validateConceptForCategory = async (categoryId: string, conceptId: string, allowInactiveHistoricalPair = false) => {
     const [category, concept, relation] = await Promise.all([
       database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId, ownerId).first<Row>(),
       database.prepare("SELECT id,concept,active FROM finance_concepts WHERE id=? AND owner_id=?").bind(conceptId, ownerId).first<Row>(),
       database.prepare("SELECT id,active FROM finance_concept_categories WHERE owner_id=? AND concept_id=? AND category_id=?").bind(ownerId, conceptId, categoryId).first<Row>(),
     ]);
     if (!category || String(category.kind) !== "expense") throw new DomainReferenceError("La partida seleccionada no existe o no es de gastos");
-    if (!concept || Number(concept.active) !== 1) throw new DomainReferenceError("El concepto no existe o está inactivo");
-    if (!relation || Number(relation.active) !== 1) throw new DomainReferenceError("El concepto no está habilitado para esta partida");
+    if (!concept || (!allowInactiveHistoricalPair && Number(concept.active) !== 1)) throw new DomainReferenceError("El concepto no existe o está inactivo");
+    if (!relation || (!allowInactiveHistoricalPair && Number(relation.active) !== 1)) throw new DomainReferenceError("El concepto no está habilitado para esta partida");
     return concept;
+  };
+  const requireDistributions = async () => {
+    await requireV18();
+    if (!distributionSchemaReady) throw new DomainValidationError("distribution_schema_required", "El esquema de distribuciones no está instalado; no se guardó ningún cambio.");
+  };
+  const normalizeDistributionLines = async (value: unknown, header: { id: string; type: string; amountMinor: number; categoryId?: string | null; conceptId?: string | null; detail?: string | null; taskId?: string | null; projectId?: string | null; obligationOccurrenceId?: string | null; goalId?: string | null }) => {
+    if (!Array.isArray(value)) throw new DomainValidationError("distribution_invalid", "Envía la lista completa de líneas de distribución.");
+    const lines: TransactionDistributionLine[] = value.map((raw, index) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DomainValidationError("distribution_invalid", `La línea ${index + 1} no es válida.`);
+      const row = raw as Record<string, unknown>;
+      return {
+        ...(row.id ? { id: text(row.id, "El identificador de línea", true).slice(0, 160) } : {}),
+        categoryId: text(row.categoryId, `La partida de la línea ${index + 1}`, true),
+        conceptId: text(row.conceptId, `El concepto de la línea ${index + 1}`, true),
+        amountMinor: minor(row.amountMinor, `El importe de la línea ${index + 1}`, false),
+        detail: text(row.detail, `El detalle de la línea ${index + 1}`).slice(0, 2000),
+        taskId: row.taskId ? text(row.taskId, `La tarea de la línea ${index + 1}`, true) : null,
+        projectId: row.projectId ? text(row.projectId, `El proyecto de la línea ${index + 1}`, true) : null,
+      };
+    });
+    validateExpenseDistribution(header, lines);
+    for (const line of lines) {
+      let keepHistoricalClassification = header.categoryId === line.categoryId && header.conceptId === line.conceptId;
+      if (!keepHistoricalClassification && line.id) {
+        const previous = await database.prepare("SELECT category_id,concept_id FROM finance_transaction_distributions WHERE id=? AND owner_id=? AND transaction_id=?").bind(line.id, ownerId, header.id).first<Row>();
+        keepHistoricalClassification = !!previous && String(previous.category_id) === line.categoryId && String(previous.concept_id) === line.conceptId;
+      }
+      await validateConceptForCategory(line.categoryId, line.conceptId, keepHistoricalClassification);
+      await sharedTask(line.taskId);
+      await shared("home_projects", line.projectId);
+      if (line.taskId && line.projectId) {
+        const task = await database.prepare("SELECT project_id FROM home_tasks WHERE id=? AND user_id=?").bind(line.taskId, HOUSEHOLD_SCOPE).first<Row>();
+        if (task?.project_id && String(task.project_id) !== line.projectId) throw new DomainValidationError("distribution_task_project_mismatch", "El proyecto de una línea no coincide con el proyecto de su tarea.");
+      }
+    }
+    return lines;
   };
 
   if (action === "finance.concept.create") {
@@ -631,11 +710,65 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     ]);
     return;
   }
+  if (action === "finance.transaction.redistribute") {
+    await requireDistributions();
+    const id = text(body.id, "El movimiento", true);
+    const transaction = await database.prepare("SELECT * FROM finance_transactions WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
+    if (!transaction) throw new DomainReferenceError("Movimiento no encontrado");
+    if (String(transaction.type) !== "expense" || String(transaction.status) !== "confirmed") throw new DomainValidationError("transaction_not_reclassifiable", "Solo se pueden distribuir gastos confirmados.");
+    if (transaction.obligation_occurrence_id || transaction.goal_id) throw new DomainValidationError("distribution_link_unsupported", "No se puede distribuir un gasto vinculado a una obligación o a una reserva de meta.");
+    const expectedUpdatedAt = text(body.expectedUpdatedAt, "La versión del movimiento", true);
+    if (body.expectedDistributionRevision === undefined) throw new DomainValidationError("distribution_revision_required", "Indica la revisión de distribución que abriste.");
+    const expectedRevision = text(body.expectedDistributionRevision, "La revisión de distribución");
+    if (String(transaction.updated_at || "") !== expectedUpdatedAt || String(transaction.distribution_revision || "") !== expectedRevision) {
+      throw new DomainValidationError("stale_transaction", "El movimiento cambió desde que abriste esta edición. Recarga el movimiento y revisa la distribución.");
+    }
+    const existing = await database.prepare("SELECT * FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? ORDER BY position,id").bind(ownerId, id).all<Row>();
+    const normalized = Array.isArray(body.distributions) && body.distributions.length === 0 ? [] : await normalizeDistributionLines(body.distributions, {
+      id, type: String(transaction.type), amountMinor: Number(transaction.amount_minor), categoryId: transaction.category_id ? String(transaction.category_id) : null,
+      conceptId: transaction.concept_id ? String(transaction.concept_id) : null, detail: String(transaction.detail || ""),
+      taskId: transaction.task_id ? String(transaction.task_id) : null, projectId: transaction.project_id ? String(transaction.project_id) : null,
+      obligationOccurrenceId: transaction.obligation_occurrence_id ? String(transaction.obligation_occurrence_id) : null,
+      goalId: transaction.goal_id ? String(transaction.goal_id) : null,
+    });
+    if (!normalized.length && !existing.results.length) return { id, changed: false, lineCount: 0, amountMinor: Number(transaction.amount_minor), totalDebitMinor: Number(transaction.amount_minor) + Number(transaction.recharge_tax_minor || 0) + Number(transaction.fee_minor || 0) };
+    const existingById = new Map(existing.results.map((row) => [String(row.id), row]));
+    for (const line of normalized) if (line.id && !existingById.has(line.id)) throw new DomainReferenceError("Una línea seleccionada no pertenece a este movimiento");
+    const stamp = new Date(Math.max(Date.parse(now()), Date.parse(expectedUpdatedAt) + 1)).toISOString();
+    const revision = uid();
+    const persisted = normalized.map((line, position) => ({ ...line, id: line.id || uid(), position }));
+    const keep = new Set(persisted.filter((line) => existingById.has(line.id)).map((line) => line.id));
+    const statements: D1PreparedStatement[] = [database.prepare("UPDATE finance_transactions SET concept_review_status='reviewed',updated_at=?,distribution_revision=? WHERE id=? AND owner_id=? AND type='expense' AND status='confirmed' AND updated_at=? AND distribution_revision=?")
+      .bind(stamp, revision, id, ownerId, expectedUpdatedAt, expectedRevision)];
+    if (existing.results.length) {
+      const removal = existing.results.map((row) => String(row.id)).filter((lineId) => !keep.has(lineId));
+      if (removal.length) statements.push(database.prepare(`DELETE FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? AND id IN (${removal.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)`)
+        .bind(ownerId, id, ...removal, id, ownerId, revision));
+    }
+    for (const line of persisted) {
+      if (existingById.has(line.id)) {
+        statements.push(database.prepare("UPDATE finance_transaction_distributions SET category_id=?,concept_id=?,amount_minor=?,detail=?,position=?,task_id=?,project_id=?,updated_at=? WHERE id=? AND owner_id=? AND transaction_id=? AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)")
+          .bind(line.categoryId, line.conceptId, line.amountMinor, line.detail || "", line.position, line.taskId || null, line.projectId || null, stamp, line.id, ownerId, id, id, ownerId, revision));
+      } else {
+        statements.push(database.prepare("INSERT INTO finance_transaction_distributions (id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,project_id,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)")
+          .bind(line.id, ownerId, id, line.categoryId, line.conceptId, line.amountMinor, line.detail || "", line.position, line.taskId || null, line.projectId || null, stamp, stamp, id, ownerId, revision));
+      }
+    }
+    const before = existing.results.length ? existing.results.map((row) => ({ id: String(row.id), categoryId: String(row.category_id), conceptId: String(row.concept_id), amountMinor: Number(row.amount_minor), taskId: row.task_id ? String(row.task_id) : null, projectId: row.project_id ? String(row.project_id) : null })) : [{ id: `${id}:implicit`, categoryId: transaction.category_id ? String(transaction.category_id) : null, conceptId: transaction.concept_id ? String(transaction.concept_id) : null, amountMinor: Number(transaction.amount_minor), taskId: transaction.task_id ? String(transaction.task_id) : null, projectId: transaction.project_id ? String(transaction.project_id) : null }];
+    const after = persisted.map(({ id: lineId, categoryId, conceptId, amountMinor, taskId, projectId }) => ({ id: lineId, categoryId, conceptId, amountMinor, taskId: taskId || null, projectId: projectId || null }));
+    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)")
+      .bind(uid(), ownerId, "transaction", id, "distribution_replaced", JSON.stringify({ amountMinor: Number(transaction.amount_minor), totalDebitMinor: Number(transaction.amount_minor) + Number(transaction.recharge_tax_minor || 0) + Number(transaction.fee_minor || 0), before, after, bankFieldsPreserved: true, headerClassificationAndLinksPreserved: true, taxKeepsHeaderClassification: true }), stamp, id, ownerId, revision));
+    await database.batch(statements);
+    const committed = await database.prepare("SELECT id FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=? AND updated_at=?").bind(id, ownerId, revision, stamp).first<Row>();
+    if (!committed) throw new DomainValidationError("stale_transaction", "El movimiento cambió durante la operación; ninguna parte de la distribución fue aplicada.");
+    return { id, changed: true, lineCount: persisted.length, amountMinor: Number(transaction.amount_minor), totalDebitMinor: Number(transaction.amount_minor) + Number(transaction.recharge_tax_minor || 0) + Number(transaction.fee_minor || 0) };
+  }
   if (action === "finance.transaction.reclassify") {
     await requireV18();
     const id=text(body.id,"El movimiento",true),conceptId=text(body.conceptId,"El concepto",true);
     const transaction=await database.prepare("SELECT * FROM finance_transactions WHERE id=? AND owner_id=?").bind(id,ownerId).first<Row>();
     if(!transaction)throw new DomainReferenceError("Movimiento no encontrado");
+    if (distributionSchemaReady && (await database.prepare("SELECT id FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? LIMIT 1").bind(ownerId,id).first<Row>())) throw new DomainValidationError("distribution_action_required", "Este movimiento ya está distribuido; usa finance.transaction.redistribute para reemplazar sus líneas sin cambiar el débito.");
     if(String(transaction.type)!=="expense"||String(transaction.status)!=="confirmed")throw new DomainValidationError("transaction_not_reclassifiable","Solo se pueden reclasificar gastos confirmados.");
     const categoryId=body.categoryId===undefined?String(transaction.category_id||""):text(body.categoryId,"La partida",true);
     if(!categoryId)throw new DomainValidationError("category_type_mismatch","Selecciona una partida de gastos para este concepto.");
@@ -675,12 +808,27 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if(!task) throw new DomainReferenceError("La tarea no existe o no está disponible");
     if(task.estimated_expense_minor==null) throw new Error("La tarea necesita un estimado total antes de incorporar presupuesto");
     const [spentRows,links,budgetRows]=await Promise.all([
-      database.prepare("SELECT occurred_on,amount_minor,recharge_tax_minor FROM finance_transactions WHERE owner_id=? AND task_id=? AND type='expense' AND status='confirmed'").bind(ownerId,taskId).all<Row>(),
+      database.prepare("SELECT id,occurred_on,amount_minor,recharge_tax_minor,task_id FROM finance_transactions WHERE owner_id=? AND type='expense' AND status='confirmed'").bind(ownerId).all<Row>(),
       database.prepare("SELECT * FROM finance_task_budget_allocations WHERE owner_id=? AND task_id=?").bind(ownerId,taskId).all<Row>(),
       database.prepare("SELECT * FROM finance_budgets WHERE owner_id=?").bind(ownerId).all<Row>(),
     ]);
+    const transactionIds=spentRows.results.map((row)=>String(row.id));
+    const distributionRows=distributionSchemaReady&&transactionIds.length
+      ? await database.prepare(`SELECT transaction_id,amount_minor,task_id,position FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id IN (${transactionIds.map(()=>"?").join(",")}) ORDER BY transaction_id,position,id`).bind(ownerId,...transactionIds).all<Row>()
+      : {results:[] as Row[]};
+    const distributionsByTransaction=new Map<string,Row[]>();
+    for(const row of distributionRows.results){const key=String(row.transaction_id),lines=distributionsByTransaction.get(key)||[];lines.push(row);distributionsByTransaction.set(key,lines);}
     const spendByMonth=new Map<string,number>();let spentMinor=0;
-    for(const row of spentRows.results){const amount=Number(row.amount_minor||0)+Number(row.recharge_tax_minor||0),month=String(row.occurred_on).slice(0,7);spentMinor+=amount;spendByMonth.set(month,(spendByMonth.get(month)||0)+amount);}
+    for(const row of spentRows.results){
+      const lines=distributionsByTransaction.get(String(row.id))||[];
+      const principal=lines.length
+        ? lines.filter((line)=>String(line.task_id||"")===taskId).reduce((sum,line)=>sum+Number(line.amount_minor||0),0)
+        : String(row.task_id||"")===taskId?Number(row.amount_minor||0):0;
+      const taxOwnerTask=String(row.task_id||"");
+      const amount=principal+(taxOwnerTask===taskId?Number(row.recharge_tax_minor||0):0);
+      if(!amount)continue;
+      const month=String(row.occurred_on).slice(0,7);spentMinor+=amount;spendByMonth.set(month,(spendByMonth.get(month)||0)+amount);
+    }
     const budgetMap=new Map(budgetRows.results.map((row)=>[String(row.id),row]));
     const mappedLinks=links.results.map((row)=>({row,budget:budgetMap.get(String(row.budget_id))})).filter((item)=>item.budget);
     const categoryId=task.expense_category_id?String(task.expense_category_id):null,conceptId=task.expense_concept_id?String(task.expense_concept_id):null;
@@ -896,13 +1044,14 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       .bind(ownerId, kind, name, id).first<Row>();
     if (duplicate) throw new Error("Ya existe otra categoría con ese nombre y tipo");
     if (String(existing.kind) !== kind) {
-      const [transactions, budgets, obligations, goals] = await Promise.all([
+      const [transactions, distributions, budgets, obligations, goals] = await Promise.all([
         database.prepare("SELECT COUNT(*) AS count FROM finance_transactions WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
+        ...(distributionSchemaReady ? [database.prepare("SELECT COUNT(*) AS count FROM finance_transaction_distributions WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>()] : [Promise.resolve({ count: 0 })]),
         database.prepare("SELECT COUNT(*) AS count FROM finance_budgets WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
         database.prepare("SELECT COUNT(*) AS count FROM finance_obligations WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
         database.prepare("SELECT COUNT(*) AS count FROM finance_goals WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
       ]);
-      const references = [transactions, budgets, obligations, goals].reduce((sum, row) => sum + Number(row?.count || 0), 0);
+      const references = [transactions, distributions, budgets, obligations, goals].reduce((sum, row) => sum + Number(row?.count || 0), 0);
       if (references > 0) throw new Error("No puedes cambiar el tipo de una categoría que ya está vinculada a datos");
     }
     await database.prepare("UPDATE finance_categories SET name=?,kind=?,color=?,updated_at=? WHERE id=? AND owner_id=?")
@@ -917,14 +1066,15 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (String(existing.name) === "Comisiones bancarias" && String(existing.kind) === "expense") {
       throw new Error("La categoría de comisiones bancarias es necesaria para calcular transferencias y no se puede eliminar");
     }
-    const [transactions, budgets, obligations, goals] = await Promise.all([
+    const [transactions, distributions, budgets, obligations, goals] = await Promise.all([
       database.prepare("SELECT COUNT(*) AS count FROM finance_transactions WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
+      ...(distributionSchemaReady ? [database.prepare("SELECT COUNT(*) AS count FROM finance_transaction_distributions WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>()] : [Promise.resolve({ count: 0 })]),
       database.prepare("SELECT COUNT(*) AS count FROM finance_budgets WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
       database.prepare("SELECT COUNT(*) AS count FROM finance_obligations WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
       database.prepare("SELECT COUNT(*) AS count FROM finance_goals WHERE owner_id=? AND category_id=?").bind(ownerId, id).first<Row>(),
     ]);
-    const references = [transactions, budgets, obligations, goals].reduce((sum, row) => sum + Number(row?.count || 0), 0);
-    if (references > 0) throw new Error("No se puede eliminar una categoría que ya está vinculada a movimientos, presupuestos, obligaciones o metas");
+    const references = [transactions, distributions, budgets, obligations, goals].reduce((sum, row) => sum + Number(row?.count || 0), 0);
+    if (references > 0) throw new Error("No se puede eliminar una categoría que ya está vinculada a movimientos o líneas distribuidas, presupuestos, obligaciones o metas");
     await database.prepare("DELETE FROM finance_categories WHERE id=? AND owner_id=?").bind(id, ownerId).run();
     await audit(ownerId, "category", id, "deleted", { name: existing.name, kind: existing.kind });
     return;
@@ -961,6 +1111,12 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       ? String((await database.prepare("SELECT concept FROM finance_concepts WHERE id=? AND owner_id=?").bind(conceptId, ownerId).first<Row>())?.concept || "")
       : text(body.description, type === "expense" ? "El concepto" : "La descripción", type === "expense");
     const amountMinor = minor(body.amountMinor, "El importe", false);
+    let distributionLines: TransactionDistributionLine[] = [];
+    if (body.distributions !== undefined) {
+      await requireDistributions();
+      distributionLines = await normalizeDistributionLines(body.distributions, { id: "new", type, amountMinor, categoryId, conceptId, detail, taskId: body.taskId ? String(body.taskId) : null, projectId: body.projectId ? String(body.projectId) : null, goalId: body.goalId ? String(body.goalId) : null });
+      description = text(body.description, "La descripción") || (conceptId || "");
+    }
     const requestedPaymentMethod = String(body.paymentMethod || "standard");
     if (type === "expense" && !["standard", "transfer", "recharge"].includes(requestedPaymentMethod)) throw new Error("Método de pago inválido");
     const paymentMethod = type === "transfer" ? "transfer" : type === "expense" ? requestedPaymentMethod : "standard";
@@ -1019,10 +1175,14 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const id = uid();
     const transactionInsert = schemaV18Ready
       ? database.prepare("INSERT INTO finance_transactions (id,owner_id,type,account_id,destination_account_id,amount_minor,transfer_mode,fee_minor,recharge_tax_minor,payment_method,counterparty_bank,fee_category_id,occurred_on,status,category_id,concept_id,detail,concept_review_status,task_id,project_id,description,obligation_occurrence_id,reservation_consumed_minor,reservation_month,goal_id,goal_reservation_consumed_minor,voided_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,rechargeTaxMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,conceptId,detail,type==="expense"&&!conceptId?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed,null,stamp,stamp)
+        .bind(id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,rechargeTaxMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,conceptId,detail,type==="expense"&&!conceptId&&!distributionLines.length?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed,null,stamp,stamp)
       : database.prepare("INSERT INTO finance_transactions (id,owner_id,type,account_id,destination_account_id,amount_minor,transfer_mode,fee_minor,payment_method,counterparty_bank,fee_category_id,occurred_on,status,category_id,task_id,project_id,description,obligation_occurrence_id,reservation_consumed_minor,reservation_month,goal_id,goal_reservation_consumed_minor,voided_at,created_at,updated_at,recharge_tax_minor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed,null,stamp,stamp,rechargeTaxMinor);
     const statements: D1PreparedStatement[] = [transactionInsert];
+    for (const [position, line] of distributionLines.entries()) {
+      statements.push(database.prepare("INSERT INTO finance_transaction_distributions (id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(uid(), ownerId, id, line.categoryId, line.conceptId, line.amountMinor, line.detail || "", position, line.taskId || null, line.projectId || null, stamp, stamp));
+    }
     if (goal && goalId) {
       const reserved = Math.max(0, Number(goal.reserved_minor || 0) - goalConsumed);
       const used = Number(goal.used_minor || 0) + goalConsumed;
@@ -1030,7 +1190,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       const status = used >= target ? "completed" : reserved + used >= target ? "funded" : "active";
       statements.push(database.prepare("UPDATE finance_goals SET reserved_minor=?,used_minor=?,status=?,updated_at=? WHERE id=? AND owner_id=?").bind(reserved, used, status, stamp, goalId, ownerId));
     }
-    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"transaction",id,"created",JSON.stringify({type,amountMinor,rechargeTaxMinor,feeMinor,detail,categoryId,conceptId,totalDebitMinor:type==="expense"?amountMinor+rechargeTaxMinor+feeMinor:0,transferMode,paymentMethod,goalId,goalConsumed,taskId:body.taskId||null}),stamp));
+    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"transaction",id,"created",JSON.stringify({type,amountMinor,rechargeTaxMinor,feeMinor,detail,categoryId,conceptId,totalDebitMinor:type==="expense"?amountMinor+rechargeTaxMinor+feeMinor:0,transferMode,paymentMethod,goalId,goalConsumed,taskId:body.taskId||null,projectId:body.projectId||null,distribution:distributionLines.map(({categoryId,conceptId,amountMinor,taskId,projectId})=>({categoryId,conceptId,amountMinor,taskId,projectId}))}),stamp));
     await database.batch(statements);
     return { id: id };
   }
@@ -1044,12 +1204,35 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const sourceAccount = await database.prepare("SELECT id,type,bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>();
     if (!sourceAccount || Number(sourceAccount.archived) === 1) throw new DomainReferenceError("La cuenta de origen no existe o está archivada");
     if (String(transaction.occurred_on) < String(sourceAccount.opening_balance_date)) throw new Error("La fecha del movimiento no puede ser anterior al saldo inicial de la cuenta seleccionada");
-    const oldAmount = Number(transaction.amount_minor || 0);
     const type = String(transaction.type);
-    let description = text(body.description !== undefined ? body.description : transaction.description, "La descripción");
     const conceptId: string | null = schemaV18Ready ? (body.conceptId === undefined ? (transaction.concept_id ? String(transaction.concept_id) : null) : body.conceptId ? text(body.conceptId,"El concepto",true) : null) : null;
-    const detail = schemaV18Ready ? text(body.detail !== undefined ? body.detail : transaction.detail, "El detalle").slice(0,2000) : "";
     let categoryId: string | null = transaction.category_id ? String(transaction.category_id) : null;
+    const oldAmount = Number(transaction.amount_minor || 0);
+    const priorDistributionRows = distributionSchemaReady ? await database.prepare("SELECT * FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? ORDER BY position,id").bind(ownerId,id).all<Row>() : { results: [] as Row[] };
+    const hasExplicitDistribution = priorDistributionRows.results.length > 0;
+    if ((hasExplicitDistribution || body.distributions !== undefined) && (transaction.obligation_occurrence_id || transaction.goal_id)) throw new DomainValidationError("distribution_link_unsupported", "Este movimiento tiene un vínculo financiero que requiere conservar su regla existente.");
+    if (Array.isArray(body.distributions) && body.distributions.length > 0 && (body.categoryId !== undefined || body.conceptId !== undefined)) throw new DomainValidationError("distribution_action_required", "Envía la clasificación dentro de las líneas de distribución.");
+    if ((hasExplicitDistribution || body.distributions !== undefined) && amountMinor !== oldAmount && body.distributions === undefined) throw new DomainValidationError("distribution_amount_mismatch", "El importe no puede cambiar sin ajustar sus líneas de distribución en la misma operación.");
+    let updatedDistributionLines: TransactionDistributionLine[] | null = null;
+    let nextDistributionRevision: string | null = null;
+    const expectedDistributionUpdatedAt = body.expectedUpdatedAt ? text(body.expectedUpdatedAt,"La versión del movimiento",true) : "";
+    const expectedDistributionRevision = body.expectedDistributionRevision === undefined ? "" : text(body.expectedDistributionRevision,"La revisión de distribución");
+    if (body.distributions !== undefined) {
+      await requireDistributions();
+      if (type !== "expense") throw new DomainValidationError("distribution_type_unsupported", "Solo los gastos efectivos admiten distribución en esta versión.");
+      if (body.expectedUpdatedAt === undefined || body.expectedDistributionRevision === undefined) throw new DomainValidationError("distribution_revision_required", "Indica la versión y revisión de distribución que abriste.");
+      if (String(transaction.updated_at || "") !== expectedDistributionUpdatedAt || String(transaction.distribution_revision || "") !== expectedDistributionRevision) throw new DomainValidationError("stale_transaction", "El movimiento cambió desde que abriste esta edición. Recarga e inténtalo de nuevo.");
+      const priorIds = new Set(priorDistributionRows.results.map((row) => String(row.id)));
+      const normalized = Array.isArray(body.distributions) && body.distributions.length === 0
+        ? []
+        : await normalizeDistributionLines(body.distributions, { id, type, amountMinor, categoryId: transaction.category_id ? String(transaction.category_id) : null, conceptId: transaction.concept_id ? String(transaction.concept_id) : null, obligationOccurrenceId: transaction.obligation_occurrence_id ? String(transaction.obligation_occurrence_id) : null, goalId: transaction.goal_id ? String(transaction.goal_id) : null });
+      if (!normalized.length && !hasExplicitDistribution) throw new DomainValidationError("distribution_invalid", "Para guardar un movimiento simple, conserva una sola clasificación. Para distribuirlo, agrega al menos dos líneas.");
+      for (const line of normalized) if (line.id && !priorIds.has(line.id)) throw new DomainReferenceError("Una línea seleccionada no pertenece a este movimiento");
+      updatedDistributionLines = normalized.map((line) => ({ ...line, id: line.id || uid() }));
+      nextDistributionRevision = uid();
+    }
+    let description = text(body.description !== undefined ? body.description : transaction.description, "La descripción");
+    const detail = schemaV18Ready ? text(body.detail !== undefined ? body.detail : transaction.detail, "El detalle").slice(0,2000) : "";
     if ((type === "income" || type === "expense") && body.categoryId !== undefined) {
       categoryId = body.categoryId ? text(body.categoryId, "La categoría", true) : null;
       if (categoryId) {
@@ -1138,23 +1321,33 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       transferMode = null;
       feeCategoryId = null;
     }
-    if (amountMinor === oldAmount && accountId === String(transaction.account_id) && categoryId === (transaction.category_id ? String(transaction.category_id) : null) && conceptId === (transaction.concept_id ? String(transaction.concept_id) : null) && detail === String(transaction.detail || "") && paymentMethod === String(transaction.payment_method || "standard") && rechargeTaxMinor === Number(transaction.recharge_tax_minor || 0) && feeMinor === Number(transaction.fee_minor || 0) && description === String(transaction.description || "") && counterpartyBank === String(transaction.counterparty_bank || "") && transferMode === (transaction.transfer_mode ? String(transaction.transfer_mode) : null)) return;
+    if (!nextDistributionRevision && amountMinor === oldAmount && accountId === String(transaction.account_id) && categoryId === (transaction.category_id ? String(transaction.category_id) : null) && conceptId === (transaction.concept_id ? String(transaction.concept_id) : null) && detail === String(transaction.detail || "") && paymentMethod === String(transaction.payment_method || "standard") && rechargeTaxMinor === Number(transaction.recharge_tax_minor || 0) && feeMinor === Number(transaction.fee_minor || 0) && description === String(transaction.description || "") && counterpartyBank === String(transaction.counterparty_bank || "") && transferMode === (transaction.transfer_mode ? String(transaction.transfer_mode) : null)) return;
     const statements: D1PreparedStatement[] = [];
     const updateTransaction = (reservationColumn: "goal_reservation_consumed_minor" | "reservation_consumed_minor" | null = null, consumed = 0) => {
       const taxSet = hasRechargeTaxColumn ? "recharge_tax_minor=?," : "";
       const reservationSet = reservationColumn ? `${reservationColumn}=?,` : "";
+      const taskProjectSet = nextDistributionRevision ? "task_id=?,project_id=?," : "";
+      // A distributed movement keeps its header links. Per-line task/project
+      // links are additional budget attribution, not replacements.
+      const transactionTaskId = nextDistributionRevision ? (transaction.task_id ? String(transaction.task_id) : null) : null;
+      const transactionProjectId = nextDistributionRevision ? (transaction.project_id ? String(transaction.project_id) : null) : null;
       const values: unknown[] = [accountId, amountMinor, paymentMethod, counterpartyBank, transferMode, feeMinor, feeCategoryId];
       if (hasRechargeTaxColumn) values.push(rechargeTaxMinor);
       values.push(categoryId);
       if (schemaV18Ready) {
-        const reviewStatus = body.conceptId !== undefined || (type === "expense" && conceptId) ? "reviewed" : String(transaction.concept_review_status || "pending");
+        const reviewStatus = body.conceptId !== undefined || (type === "expense" && (conceptId || updatedDistributionLines?.length)) ? "reviewed" : String(transaction.concept_review_status || "pending");
         values.push(conceptId,detail,reviewStatus);
       }
       values.push(description);
+      if (nextDistributionRevision) values.push(transactionTaskId, transactionProjectId);
       if (reservationColumn) values.push(consumed);
+      if (nextDistributionRevision) values.push(nextDistributionRevision);
       values.push(stamp, id, ownerId);
+      if (nextDistributionRevision) values.push(expectedDistributionUpdatedAt, expectedDistributionRevision);
       const conceptFieldsSet = schemaV18Ready ? "concept_id=?,detail=?,concept_review_status=?," : "";
-      return database.prepare(`UPDATE finance_transactions SET account_id=?,amount_minor=?,payment_method=?,counterparty_bank=?,transfer_mode=?,fee_minor=?,fee_category_id=?,${taxSet}category_id=?,${conceptFieldsSet}description=?,${reservationSet}updated_at=? WHERE id=? AND owner_id=?`).bind(...values);
+      const distributionSet = nextDistributionRevision ? "distribution_revision=?," : "";
+      const distributionWhere = nextDistributionRevision ? " AND updated_at=? AND distribution_revision=?" : "";
+      return database.prepare(`UPDATE finance_transactions SET account_id=?,amount_minor=?,payment_method=?,counterparty_bank=?,transfer_mode=?,fee_minor=?,fee_category_id=?,${taxSet}category_id=?,${conceptFieldsSet}description=?,${taskProjectSet}${reservationSet}${distributionSet}updated_at=? WHERE id=? AND owner_id=?${distributionWhere}`).bind(...values);
     };
     if (transaction.goal_id && Number(transaction.goal_reservation_consumed_minor || 0) > 0) {
       const goal = await database.prepare("SELECT * FROM finance_goals WHERE id=? AND owner_id=?").bind(transaction.goal_id, ownerId).first<Row>();
@@ -1189,8 +1382,30 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     } else {
       statements.push(updateTransaction());
     }
-    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"transaction",id,"updated",JSON.stringify({oldAmountMinor:oldAmount,amountMinor,oldRechargeTaxMinor:Number(transaction.recharge_tax_minor||0),rechargeTaxMinor,oldFeeMinor:Number(transaction.fee_minor||0),feeMinor,oldAccountId:transaction.account_id,accountId,categoryId,conceptId,detail,paymentMethod,description}),stamp));
+    if (updatedDistributionLines && nextDistributionRevision) {
+      const ids = new Set(updatedDistributionLines.map((line) => line.id!));
+      const removed = priorDistributionRows.results.map((row) => String(row.id)).filter((lineId) => !ids.has(lineId));
+      if (removed.length) statements.push(database.prepare(`DELETE FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? AND id IN (${removed.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)`).bind(ownerId,id,...removed,id,ownerId,nextDistributionRevision));
+      for (const [position,line] of updatedDistributionLines.entries()) {
+        const old = priorDistributionRows.results.find((row) => String(row.id) === line.id);
+        if (old) {
+          statements.push(database.prepare("UPDATE finance_transaction_distributions SET category_id=?,concept_id=?,amount_minor=?,detail=?,position=?,task_id=?,project_id=?,updated_at=? WHERE id=? AND owner_id=? AND transaction_id=? AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)").bind(line.categoryId,line.conceptId,line.amountMinor,line.detail||"",position,line.taskId||null,line.projectId||null,stamp,line.id,ownerId,id,id,ownerId,nextDistributionRevision));
+        } else {
+          statements.push(database.prepare("INSERT INTO finance_transaction_distributions (id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,project_id,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)").bind(line.id,ownerId,id,line.categoryId,line.conceptId,line.amountMinor,line.detail||"",position,line.taskId||null,line.projectId||null,stamp,stamp,id,ownerId,nextDistributionRevision));
+        }
+      }
+      const committed = database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)").bind(uid(),ownerId,"transaction",id,"distributed_movement_updated",JSON.stringify({amountBeforeMinor:oldAmount,amountAfterMinor:amountMinor,distribution:updatedDistributionLines.map(({id:lineId,categoryId,conceptId,amountMinor})=>({id:lineId,categoryId,conceptId,amountMinor})),accountId,datePreserved:String(transaction.occurred_on),identityPreserved:true}),stamp,id,ownerId,nextDistributionRevision);
+      statements.push(committed);
+    }
+    const generalAuditMetadata=JSON.stringify({oldAmountMinor:oldAmount,amountMinor,oldRechargeTaxMinor:Number(transaction.recharge_tax_minor||0),rechargeTaxMinor,oldFeeMinor:Number(transaction.fee_minor||0),feeMinor,oldAccountId:transaction.account_id,accountId,categoryId,conceptId,detail,paymentMethod,description});
+    statements.push(nextDistributionRevision
+      ? database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)").bind(uid(),ownerId,"transaction",id,"updated",generalAuditMetadata,stamp,id,ownerId,nextDistributionRevision)
+      : database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"transaction",id,"updated",generalAuditMetadata,stamp));
     await database.batch(statements);
+    if (nextDistributionRevision) {
+      const committed = await database.prepare("SELECT id FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?").bind(id,ownerId,nextDistributionRevision).first<Row>();
+      if (!committed) throw new DomainValidationError("stale_transaction", "El movimiento cambió durante la operación; no se aplicó el importe ni la distribución.");
+    }
     return;
   }
   if (action === "finance.transaction.void") {
@@ -1758,9 +1973,37 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       if (t.feeCategoryId && !categoryIds.has(String(t.feeCategoryId))) throw new DomainReferenceError("Un cargo apunta a una categoría inexistente");
       if (t.conceptId && !conceptIds.has(String(t.conceptId))) throw new DomainReferenceError("Un movimiento apunta a un concepto inexistente");
     }
+    const restoredDistributionRows: Array<{id:string;transactionId:string;categoryId:string;conceptId:string;amountMinor:number;detail:string;position:number;taskId:string|null;projectId:string|null}> = [];
+    const distributionLineIds = new Set<string>();
+    const taskRows = new Map(rows(source.tasks).map((task) => [String(task.id), task]));
+    for (const transaction of rows(finance.transactions)) {
+      const lines = rows(transaction.distributions);
+      if (!lines.length) continue;
+      if (!distributionSchemaReady) throw new Error("Este respaldo contiene distribuciones; instala el esquema compatible antes de restaurarlo. No se aplicó ningún cambio.");
+      if (transaction.obligationOccurrenceId || transaction.goalId) throw new DomainValidationError("distribution_link_unsupported", "El respaldo intenta distribuir un pago vinculado a obligación o meta.");
+      const normalized = lines.map((line, position) => ({
+        id: String(line.id || ""), categoryId: String(line.categoryId || ""), conceptId: String(line.conceptId || ""),
+        amountMinor: minor(line.amountMinor, "El importe distribuido", false), detail: text(line.detail, "El detalle"),
+        position, taskId: line.taskId ? String(line.taskId) : null, projectId: line.projectId ? String(line.projectId) : null,
+      }));
+      const distributionCheck = inspectTransactionDistribution(normalized, minor(transaction.amountMinor, "El importe del movimiento", false));
+      if (String(transaction.type) !== "expense" || !distributionCheck.valid) throw new DomainValidationError("distribution_invalid", `La distribución del movimiento ${String(transaction.id)} no es válida. ${distributionCheck.errors.join(" ")}`);
+      for (const line of normalized) {
+        if (!line.id || distributionLineIds.has(line.id)) throw new DomainValidationError("distribution_invalid", "Las líneas del respaldo contienen identificadores vacíos o repetidos.");
+        distributionLineIds.add(line.id);
+        const categoryRow = rows(finance.categories).find((candidate) => String(candidate.id) === line.categoryId);
+        if (!categoryRow || String(categoryRow.kind) !== "expense" || !conceptIds.has(line.conceptId) || !relationPairs.has(`${line.conceptId}\u0000${line.categoryId}`)) throw new DomainReferenceError("Una línea distribuida apunta a una partida, concepto o relación incompatible");
+        if (line.taskId && !taskIds.has(line.taskId)) throw new DomainReferenceError("Una línea distribuida apunta a una tarea inexistente");
+        if (line.projectId && !projectIds.has(line.projectId)) throw new DomainReferenceError("Una línea distribuida apunta a un proyecto inexistente");
+        const task = line.taskId ? taskRows.get(line.taskId) : null;
+        if (task?.projectId && line.projectId && String(task.projectId) !== line.projectId) throw new DomainValidationError("distribution_task_project_mismatch", "El proyecto de una línea no coincide con el proyecto de su tarea.");
+        restoredDistributionRows.push({ id:line.id,transactionId:String(transaction.id),categoryId:line.categoryId,conceptId:line.conceptId,amountMinor:line.amountMinor,detail:line.detail,position:line.position,taskId:line.taskId,projectId:line.projectId });
+      }
+    }
     const statements = [
       database.prepare("DELETE FROM finance_goal_entries WHERE owner_id=?").bind(ownerId),
       database.prepare("DELETE FROM finance_obligation_occurrences WHERE owner_id=?").bind(ownerId),
+      ...(distributionSchemaReady ? [database.prepare("DELETE FROM finance_transaction_distributions WHERE owner_id=?").bind(ownerId)] : []),
       database.prepare("DELETE FROM finance_transactions WHERE owner_id=?").bind(ownerId),
       ...(schemaV18Ready ? [database.prepare("DELETE FROM finance_task_budget_allocations WHERE owner_id=?").bind(ownerId)] : []),
       database.prepare("DELETE FROM finance_budgets WHERE owner_id=?").bind(ownerId),
@@ -1794,8 +2037,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       columns.push("task_id","project_id","description","obligation_occurrence_id","reservation_consumed_minor","reservation_month","goal_id","goal_reservation_consumed_minor","voided_at","created_at","updated_at");
       values.push(t.taskId || null, t.projectId || null, text(t.description, "La descripción"), t.obligationOccurrenceId || null, minor(t.reservationConsumedMinor || 0, "La reserva consumida"), text(t.reservationMonth, "El mes de reserva"), t.goalId || null, minor(t.goalReservationConsumedMinor || 0, "La reserva de meta consumida"), t.voidedAt || null, text(t.createdAt, "La creación") || stamp, stamp);
       if (hasRechargeTaxColumn) { columns.push("recharge_tax_minor"); values.push(minor(t.rechargeTaxMinor || 0, "El impuesto de recarga")); }
+      if (distributionSchemaReady) { columns.push("distribution_revision"); values.push(text(t.distributionRevision, "La revisión de distribución")); }
       statements.push(database.prepare(`INSERT INTO finance_transactions (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).bind(...values));
     }
+    for (const line of restoredDistributionRows) statements.push(database.prepare("INSERT INTO finance_transaction_distributions (id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(line.id,ownerId,line.transactionId,line.categoryId,line.conceptId,line.amountMinor,line.detail,line.position,line.taskId,line.projectId,stamp,stamp));
     for (const b of restoredBudgets) {
       const manual = b.assignedMinor ?? b.manualAssignedMinor ?? 0;
       if (useStoredBudgetRows || Number(manual) > 0) {

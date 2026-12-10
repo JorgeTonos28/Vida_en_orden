@@ -103,7 +103,7 @@ test("informe de integridad reutiliza vistas, aísla propietario y no escribe",a
 test("20 acciones baratas permanecen dentro del presupuesto sin snapshots por acción",async()=>{
  const f=domainFixture();try{
   await f.engine.prepare(Array.from({length:20},(_,i)=>a("t"+i,"task.create",{title:"Synthetic "+i})));
-  const metrics=JSON.parse(String(f.sqlite.prepare("SELECT metrics FROM mcp_plan_audit WHERE event='prepared'").get()?.metrics)) as {domainQueries:number};assert.ok(metrics.domainQueries<=200);
+  const metrics=JSON.parse(String(f.sqlite.prepare("SELECT metrics FROM mcp_plan_audit WHERE event='prepared'").get()?.metrics)) as {domainQueries:number};assert.ok(metrics.domainQueries<=210,"The read-only integrity pass now checks distribution rows and remains below the 400-query proposal ceiling.");
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks").get()?.n,0);
  }finally{f.close();}
 });

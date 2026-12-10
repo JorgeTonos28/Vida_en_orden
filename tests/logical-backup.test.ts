@@ -23,6 +23,7 @@ type SyntheticBackup = {
     concepts: Array<Record<string, unknown>>;
     conceptCategories: Array<Record<string, unknown>>;
     transactions: Array<Record<string, unknown>>;
+    distributions?: Array<Record<string, unknown>>;
     budgets: Array<Record<string, unknown>>;
     budgetAllocations: Array<Record<string, unknown>>;
     taskBudgetAllocations: Array<Record<string, unknown>>;
@@ -47,7 +48,7 @@ function emptyBackup(): SyntheticBackup {
       categories: Array.from({ length: 49 }, (_, index) => ({ id: `category-${index}`, name: `Synthetic category ${index}`, kind: "expense", color: "#2463eb" })),
       concepts: [{ id: "concept-restored", concept: "Synthetic concept", active: true }],
       conceptCategories: Array.from({ length: 49 }, (_, index) => ({ id: `relation-${index}`, conceptId: "concept-restored", categoryId: `category-${index}`, active: index % 2 === 0 })),
-      transactions: [], budgets: [], budgetAllocations: [], taskBudgetAllocations: [], obligations: [], occurrences: [], goals: [], goalEntries: [],
+    transactions: [], distributions: [], budgets: [], budgetAllocations: [], taskBudgetAllocations: [], obligations: [], occurrences: [], goals: [], goalEntries: [],
       settings: { timezone: "America/Santo_Domingo", safetyBufferMinor: 0, transferSameBankRateBps: 0, transferAchRateBps: 0, transferLbtrSurchargeMinor: 0 },
     },
   };
@@ -102,7 +103,7 @@ test("la restauración lógica conserva clasificación, repartos, modos y campos
   try {
     const backup = emptyBackup();
     backup.tasks.push({ id: "task-restored", title: "Synthetic task", estimatedExpenseMinor: 24500, expenseCategoryId: "category-0", expenseConceptId: "concept-restored", expenseAdjustmentPending: true });
-    backup.finance.transactions.push({ id: "transaction-restored", type: "expense", accountId: "account-restored", amountMinor: 1200, occurredOn: "2026-12-01", status: "confirmed", categoryId: "category-0", conceptId: "concept-restored", detail: "Synthetic detail", conceptReviewStatus: "reviewed", rechargeTaxMinor: 0, createdAt: "2026-12-01T12:00:00.000Z" });
+    backup.finance.transactions.push({ id: "transaction-restored", type: "expense", accountId: "account-restored", amountMinor: 1200, occurredOn: "2026-12-01", status: "confirmed", categoryId: "category-0", conceptId: "concept-restored", detail: "Synthetic detail", conceptReviewStatus: "reviewed", distributionRevision: "revision-restored", distributions: [{ id: "distribution-restored-1", categoryId: "category-0", conceptId: "concept-restored", amountMinor: 700, detail: "Synthetic line one", taskId: "task-restored", projectId: null }, { id: "distribution-restored-2", categoryId: "category-2", conceptId: "concept-restored", amountMinor: 500, detail: "Synthetic line two", taskId: null, projectId: null }], rechargeTaxMinor: 0, createdAt: "2026-12-01T12:00:00.000Z" });
     backup.finance.budgetAllocations.push({ id: "budget-restored", month: "2026-12", categoryId: "category-0", assignedMinor: 24500, concept: "Synthetic concept", allocationType: "base", conceptId: "concept-restored", sourceTaskId: "task-restored" });
     backup.finance.taskBudgetAllocations.push({ id: "task-budget-restored", taskId: "task-restored", budgetId: "budget-restored", amountMinor: 24500 });
     backup.finance.obligations.push({ id: "obligation-restored", title: "Synthetic obligation", concept: "Synthetic obligation", kind: "expense", expectedAmountMinor: 9000, reservedMinor: 0, accountId: "account-restored", categoryId: "category-0", frequency: "once", coveredByBudget: false, reserveMonth: "", incomePaymentMode: "variable", expensePaymentMode: "variable", incomeReliable: false, nextDueDate: "2026-12-10", active: false, stoppedFromMonth: "2027-01" });
@@ -115,6 +116,8 @@ test("la restauración lógica conserva clasificación, repartos, modos y campos
     assert.equal(task.estimated_expense_minor, 24500); assert.equal(task.expense_category_id, "category-0"); assert.equal(task.expense_concept_id, "concept-restored"); assert.equal(task.expense_adjustment_pending, 1);
     const transaction = fixture.sqlite.prepare("SELECT concept_id,detail,concept_review_status,recharge_tax_minor FROM finance_transactions WHERE id='transaction-restored'").get() as Record<string, unknown>;
     assert.equal(transaction.concept_id, "concept-restored"); assert.equal(transaction.detail, "Synthetic detail"); assert.equal(transaction.concept_review_status, "reviewed"); assert.equal(transaction.recharge_tax_minor, 0);
+    assert.equal(fixture.sqlite.prepare("SELECT distribution_revision FROM finance_transactions WHERE id='transaction-restored'").get()?.distribution_revision, "revision-restored");
+    assert.deepEqual(fixture.sqlite.prepare("SELECT category_id,concept_id,amount_minor,detail,task_id FROM finance_transaction_distributions WHERE transaction_id='transaction-restored' ORDER BY position").all().map((row) => ({...row})), [{category_id:"category-0",concept_id:"concept-restored",amount_minor:700,detail:"Synthetic line one",task_id:"task-restored"},{category_id:"category-2",concept_id:"concept-restored",amount_minor:500,detail:"Synthetic line two",task_id:null}]);
     const budget = fixture.sqlite.prepare("SELECT concept_id,source_task_id FROM finance_budgets WHERE id='budget-restored'").get() as Record<string, unknown>;
     assert.equal(budget.concept_id, "concept-restored"); assert.equal(budget.source_task_id, "task-restored");
     assert.equal(fixture.sqlite.prepare("SELECT amount_minor FROM finance_task_budget_allocations WHERE id='task-budget-restored'").get()?.amount_minor, 24500);

@@ -49,6 +49,7 @@ export type FinanceAccount = {
 export type FinanceCategory = { id: string; name: string; kind: string; color: string };
 export type FinanceConcept = { id: string; concept: string; active: boolean };
 export type FinanceConceptCategory = { id: string; conceptId: string; categoryId: string; active: boolean };
+export type FinanceDistributionLine = { id: string; categoryId: string; conceptId: string; amountMinor: number; detail: string; taskId: string | null; projectId: string | null; position?: number };
 export type FinanceTaskBudgetAllocation = { id: string; taskId: string; budgetId: string; amountMinor: number; month: string; categoryId: string; conceptId: string | null };
 export type FinanceTransaction = {
   id: string; type: string; accountId: string; destinationAccountId: string | null; amountMinor: number;
@@ -58,6 +59,7 @@ export type FinanceTransaction = {
   obligationOccurrenceId: string | null; reservationConsumedMinor: number; reservationMonth: string;
   goalId: string | null; goalReservationConsumedMinor: number;
   conceptId: string | null; detail: string; conceptReviewStatus: "pending" | "reviewed";
+  distributions?: FinanceDistributionLine[]; distributionRevision?: string;
 };
 export type FinanceBudget = {
   id: string; month: string; categoryId: string; manualAssignedMinor: number; manualBaseMinor: number; manualAdditionalMinor: number; obligationPlannedMinor: number;
@@ -105,6 +107,7 @@ export type FinanceState = {
   goalEntries: FinanceGoalEntry[];
   settings: {
     currency: string; timezone: string; safetyBufferMinor: number;
+    distributionSchemaReady?: boolean;
     transferSameBankRateBps: number; transferAchRateBps: number; transferLbtrSurchargeMinor: number; rechargeTaxRateBps?: number;
     rechargeSchemaReady?: boolean;
     schemaV18Ready?: boolean;

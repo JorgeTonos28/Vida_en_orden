@@ -1,11 +1,5 @@
 # Compras — guía de configuración y uso
 
-## Estado del catálogo y validación móvil · v84
-
-El propietario confirmó que los 128 productos están clasificados y revisados en 22 categorías, y completó personalmente la prueba táctil de #60 desde su teléfono. Esta nota informa un resultado agregado; no publica nombres ni filas de D1. Los issues #31, #58 y #60 están cerrados.
-
-
-
 Al entrar a Compras se abre **Armar lista**. La sección muestra el catálogo completo, agrupado por categorías y ordenado alfabéticamente, para agregar productos sin buscarlos por texto. La navegación permite alternar entre **Armar lista**, **Mi lista**, **En compra**, **Historial / Comparar** y **Configuración**. Se muestra una sección a la vez; la lista y el carrito conservan su estado mientras la pantalla permanece abierta.
 
 ## En la interfaz
