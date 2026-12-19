@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import { domainDatabase } from "../lib/domain/context.ts";
 import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
 import { stageSql } from "../lib/mcp/plans/staging.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
+import { inspectMcpSchema, installMcpSchema } from "../lib/mcp/schema/installer.ts";
 import type { ActionRegistry, ApprovalVerifier, PlanAction } from "../lib/mcp/plans/types.ts";
 
 const actor={userId:"synthetic-review-owner",email:"owner@example.test",fullName:null};
@@ -118,7 +120,8 @@ for(const seeded of [false,true]){
    if(seeded)insert.run("synthetic-seed",actor.userId,"system","concepts-v1","seeded","{}","2020-01-01");
    insert.run("synthetic-other-seed","synthetic-other-owner","system","concepts-v1","seeded","{}","2020-01-01");
    const history=()=>JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log WHERE id GLOB 'synthetic-*' ORDER BY id").all());const before=history();
-   const plan=await f.engine.prepare([{actionId:"a",kind:"finance.account.create",input:{name:"Synthetic large-history account",type:"cash",openingBalanceMinor:1000,openingBalanceDate:"2026-11-24"}}]);
+   const spaceId=seedFinanceSpace(f.sqlite,actor.userId);
+   const plan=await f.engine.prepare([{actionId:"a",kind:"finance.account.create",input:{spaceId,name:"Synthetic large-history account",type:"cash",openingBalanceMinor:1000,openingBalanceDate:"2026-11-24"}}]);
    assert.equal(observedContext,seeded?1:0);assert.equal(history(),before);
    const additions=plan.payload.changes.filter(c=>c.table==="audit_log");assert.ok(additions.length>0);assert.ok(additions.every(c=>c.before===null&&c.after!==null));
    assert.equal(additions.filter(c=>c.after?.action==="seeded").length,0,"Forecast/concept catalog setup must never classify historical movement rows automatically.");
@@ -146,7 +149,16 @@ test("contexto parcial de auditoría solo admite inserts y las dos lecturas de d
  for(const sql of ["DELETE FROM audit_log WHERE owner_id=?","UPDATE audit_log SET metadata=? WHERE owner_id=?","SELECT COUNT(*) FROM audit_log WHERE owner_id=?"]){assert.throws(()=>stageSql(sql,id),/audit/i);}
 });
 
-test("upgrade 0011→0021 conserva historial y falla cerrado mientras falten migraciones",async()=>{
+test("upserts de espacios financieros particionan también la clave de conflicto",()=>{
+ const id="00000000-0000-4000-8000-000000000000";
+ const account=stageSql("INSERT INTO finance_space_accounts (id,owner_id,space_id,account_id,created_at) VALUES (?,?,?,?,?) ON CONFLICT(owner_id,account_id) DO UPDATE SET space_id=excluded.space_id",id);
+ assert.equal(account,"INSERT INTO mcp_stage_finance_space_accounts (proposal_id,id,owner_id,space_id,account_id,created_at) VALUES ('"+id+"',?,?,?,?,?) ON CONFLICT(proposal_id,owner_id,account_id) DO UPDATE SET space_id=excluded.space_id");
+ const preferences=stageSql("INSERT INTO finance_space_preferences (owner_id,default_space_id,selected_space_id,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET default_space_id=excluded.default_space_id,selected_space_id=excluded.selected_space_id,updated_at=excluded.updated_at",id);
+ assert.equal(preferences,"INSERT INTO mcp_stage_finance_space_preferences (proposal_id,owner_id,default_space_id,selected_space_id,updated_at) VALUES ('"+id+"',?,?,?,?) ON CONFLICT(proposal_id,owner_id) DO UPDATE SET default_space_id=excluded.default_space_id,selected_space_id=excluded.selected_space_id,updated_at=excluded.updated_at");
+ assert.throws(()=>stageSql("INSERT INTO finance_space_preferences (owner_id,default_space_id,selected_space_id,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id,selected_space_id) DO UPDATE SET selected_space_id=excluded.selected_space_id",id),/upsert target/i);
+});
+
+test("upgrade 0011→0026 conserva historial y falla cerrado hasta completar el manifiesto",async()=>{
  const f=testDatabase(11);try{
   const insert=f.sqlite.prepare("INSERT INTO audit_log VALUES(?,?,'task','synthetic','updated','{}','2020-01-01')");
   f.sqlite.exec("BEGIN");for(let i=0;i<2500;i++)insert.run("synthetic-upgrade-"+i,actor.userId);f.sqlite.exec("COMMIT");
@@ -192,6 +204,14 @@ test("upgrade 0011→0021 conserva historial y falla cerrado mientras falten mig
   f.sqlite.exec(readFileSync(new URL("../drizzle/0021_brave_iron_patriot.sql",import.meta.url),"utf8"));
   assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
   assert.deepEqual(f.sqlite.prepare("SELECT * FROM mcp_installation").get(),metadata);
+  await assert.rejects(()=>engine.prepare(task()),{code:"migration_required"});
+  const inspection = await inspectMcpSchema(f.database);
+  assert.equal(inspection.compatible, true, JSON.stringify(inspection.conflicts));
+  assert.equal(inspection.ready, false);
+  const installed = await installMcpSchema(f.database, actor, Date.now(), inspection.schemaDigest);
+  assert.equal(installed.status, "installed");
+  assert.equal(installed.inspection.ready, true);
+  assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
   await engine.prepare(task());const health=await engine.health();assert.equal(health.limits.rows,2000);assert.equal(health.limits.auditContextRows,1);assert.equal(health.limits.auditHistoryIncluded,false);assert.equal(health.limits.rowLimitScope,"non_audit_source_rows");
   assert.equal(JSON.stringify(f.sqlite.prepare("SELECT * FROM audit_log ORDER BY id").all()),history);
  }finally{f.close();}

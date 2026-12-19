@@ -155,6 +155,76 @@
       "when": 1796838295088,
       "tag": "0021_brave_iron_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1796928328947,
+      "tag": "0022_cold_spirit",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796929084146,
+      "tag": "0023_cool_boomerang",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1796930069869,
+      "tag": "0024_faithful_mimic",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1796930151729,
+      "tag": "0025_silky_stingray",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1796949658678,
+      "tag": "0026_issue59_internal_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1797100859050,
+      "tag": "0027_issue43_invited_memberships",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1797282940594,
+      "tag": "0028_daffy_carmella_unuscione",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797339031582,
+      "tag": "0029_superb_pride",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1797522064980,
+      "tag": "0030_minor_shinko_yamashiro",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797580800000,
+      "tag": "0031_budget_allocation_detail",
+      "breakpoints": true
     }
   ]
 }

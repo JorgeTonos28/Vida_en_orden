@@ -8,21 +8,8 @@ import { hostingStatements } from "./hosting-migration-audit.mjs";
 import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-const supportedBaseline = 19;
-const supportedBaselineDigest = "0764be33a00a52dfd3d8c130639d11d54c8a34986c24c798a7fb847ea805ab94";
-const currentIssueManifest = 21;
-const currentIssueMigrations = new Map([
-  ["0020_warm_praxagora.sql", "65680dabc6ffeb85d9d56caeb2840249d6ed2aba6dc3beecdf8c9f5741dc2051"],
-  ["0021_brave_iron_patriot.sql", "6a9bedfccff05e1bdb2545b652e75ef994efcc5c5b3905f75f6f097f06bd803e"],
-]);
-const allowedTables = new Set(["finance_transaction_distributions", "mcp_stage_finance_transaction_distributions"]);
-const allowedIndexes = new Map([
-  ["finance_transaction_distributions_owner_id_unique", "finance_transaction_distributions"],
-  ["finance_transaction_distributions_owner_transaction_position_idx", "finance_transaction_distributions"],
-  ["finance_transaction_distributions_owner_category_concept_idx", "finance_transaction_distributions"],
-  ["mcp_stage_finance_transaction_distributions_partition", "mcp_stage_finance_transaction_distributions"],
-  ["mcp_stage_finance_transaction_distributions_owner_transaction_position_idx", "mcp_stage_finance_transaction_distributions"],
-]);
+const manifestPath = "lib/mcp/schema/manifest.generated.ts";
+const migrationName = /^([0-9]{4})_[a-z0-9_]+\.sql$/;
 
 function reject(message) {
   throw new Error("existing-site-code-only: " + message);
@@ -48,6 +35,11 @@ function normalizedSql(value) {
     .toLocaleLowerCase("en-US");
 }
 
+function manifestComparableSql(value) {
+  const normalized = normalizedSql(value);
+  return normalized.replace(/^(create\s+(?:unique\s+)?(?:table|index|trigger))(?!\s+if\s+not\s+exists)\s+/, "$1 if not exists ");
+}
+
 function sensitiveEvidenceKeys(value, pathName = "evidence") {
   if (!value || typeof value !== "object") return [];
   const rejected = [];
@@ -63,6 +55,21 @@ function sensitiveEvidenceKeys(value, pathName = "evidence") {
 
 function requireCondition(condition, message) {
   if (!condition) reject(message);
+}
+
+export function validatePrivateSiteAudience(access, databaseTables = []) {
+  requireCondition(access?.mode === "custom" && access?.policyMode === "custom", "la política no acredita acceso privado mediante allowlist.");
+  const onlyOwner = Array.isArray(access.users) && access.users.length === 1 && access.users[0]?.role === "owner"
+    && (access.users[0]?.pending === false || access.users[0]?.pending === undefined || access.users[0]?.pending === null)
+    && access.users[0]?.external !== true;
+  requireCondition(onlyOwner, "la allowlist debe contener únicamente al propietario como usuario de cuenta; no se aceptan editores ni otros usuarios internos.");
+  requireCondition([access.workspaceGroups, access.tenantGroups, access.groups].every(value => value === 0), "la audiencia incluye grupos de espacio de trabajo o tenant.");
+  requireCondition(Number.isInteger(access.externalVisitors) && access.externalVisitors >= 0
+    && Number.isInteger(access.applicationMembers) && access.applicationMembers >= 0
+    && access.externalVisitors === access.applicationMembers,
+    "los visitantes externos de solo lectura no coinciden con las membresías personales registradas; la aplicación debe denegar por defecto a visitantes sin membresía.");
+  if (access.externalVisitors > 0) requireCondition(databaseTables.includes("app_users"), "la audiencia externa requiere la tabla de membresías personales instalada.");
+  return true;
 }
 
 function rejectArtifactSecrets(content, { skipEmail = false } = {}) {
@@ -93,7 +100,62 @@ function rejectSourceMapSecrets(content) {
   }
 }
 
-function validateEvidence(evidence, hosting, sourceSha, archiveSha, now) {
+function verifyManifestDigest(manifest, label) {
+  requireCondition(manifest && typeof manifest === "object" && typeof manifest.digest === "string", `${label} no contiene digest verificable.`);
+  const { digest, ...payload } = manifest;
+  requireCondition(sha256(JSON.stringify(payload)) === digest, `${label} tiene un digest inconsistente.`);
+}
+
+function migrationVersion(filename) {
+  const match = String(filename).match(migrationName);
+  requireCondition(match, `nombre de migración inválido: ${filename}`);
+  return Number(match[1]);
+}
+
+function parseManifestSource(content, label) {
+  const source = content.match(/export const MCP_SCHEMA_MANIFEST = ([\s\S]*?) as const;/)?.[1];
+  requireCondition(source, `${label} no contiene un manifiesto MCP parseable.`);
+  let manifest;
+  try { manifest = JSON.parse(source); } catch { reject(`${label} no contiene JSON MCP válido.`); }
+  verifyManifestDigest(manifest, label);
+  requireCondition(Number.isInteger(manifest.version) && Array.isArray(manifest.sourceMigrations) && Array.isArray(manifest.steps), `${label} tiene una forma de manifiesto inválida.`);
+  return manifest;
+}
+
+function gitOutput(root, args, message) {
+  try { return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 }).trim(); }
+  catch { reject(message); }
+}
+
+function manifestFromCommit(root, commit) {
+  requireCondition(/^[a-f0-9]{40}$/.test(commit || ""), "el SHA publicado no es verificable.");
+  const content = gitOutput(root, ["show", `${commit}:${manifestPath}`], "no se pudo leer el manifiesto del release publicado desde el historial privado de Sites.");
+  return parseManifestSource(content, "el manifiesto del release publicado");
+}
+
+function manifestAtCommit(root, commit, label) {
+  const content = gitOutput(root, ["show", `${commit}:${manifestPath}`], `no se pudo leer ${label} desde el historial privado de Sites.`);
+  return parseManifestSource(content, label);
+}
+
+function validateManifestLineage(candidate, installed, baseline) {
+  verifyManifestDigest(candidate, "el manifiesto candidato");
+  requireCondition(candidate.version === MCP_SCHEMA_MANIFEST.version && candidate.digest === MCP_SCHEMA_MANIFEST.digest, "el manifiesto inyectado no es el manifiesto generado de la fuente.");
+  const candidateVersions = candidate.sourceMigrations.map(migrationVersion);
+  requireCondition(candidateVersions.length > 0 && candidateVersions.at(-1) === candidate.version, "la versión del manifiesto no coincide con su última migración.");
+  requireCondition(new Set(candidateVersions).size === candidateVersions.length && candidateVersions.every((version, index) => index === 0 || candidateVersions[index - 1] < version), "el linaje candidato repite o desordena migraciones.");
+  const baselineVersions = baseline.sourceMigrations.map(migrationVersion);
+  requireCondition(baseline.version === installed && baselineVersions.at(-1) === installed, "el manifiesto publicado no acredita la versión de D1 instalada.");
+  requireCondition(sameJson(candidate.sourceMigrations.filter(file => migrationVersion(file) <= installed), baseline.sourceMigrations), "la lista de migraciones previas al esquema instalado cambió desde el release publicado.");
+  requireCondition(sameJson(candidate.steps.filter(step => migrationVersion(step.file) <= installed), baseline.steps), "los pasos del esquema instalado cambiaron respecto del release publicado.");
+  requireCondition(candidate.version >= installed, "D1 tiene un manifiesto más nuevo que el candidato.");
+  const pendingVersions = candidateVersions.filter(version => version > installed);
+  const expectedVersions = Array.from({ length: candidate.version - installed }, (_, index) => installed + index + 1);
+  requireCondition(sameJson(pendingVersions, expectedVersions), "la cadena pendiente tiene saltos de versión o migraciones faltantes.");
+  return candidate.sourceMigrations.filter(file => migrationVersion(file) > installed);
+}
+
+function validateEvidence(evidence, hosting, sourceSha, archiveSha, root, manifest, now) {
   requireCondition(evidence && typeof evidence === "object" && evidence.schemaVersion === 1, "la evidencia no tiene una versión admitida.");
   const observed = Date.parse(evidence.observedAt || "");
   requireCondition(Number.isFinite(observed), "falta la fecha de observación de la fuente oficial.");
@@ -108,14 +170,19 @@ function validateEvidence(evidence, hosting, sourceSha, archiveSha, now) {
   requireCondition(Number.isInteger(site.currentVersion) && site.currentVersion > 0, "no se pudo verificar la versión publicada actual.");
   requireCondition(/^[a-f0-9]{40}$/.test(site.currentSourceSha || "") && site.deploymentStatus === "succeeded", "el release anterior no tiene una fuente y deployment exitosos verificables.");
   requireCondition(site.releasePin === site.currentSourceSha, "el pin del release actual no coincide con el Worker publicado.");
-  requireCondition(Number.isInteger(site.latestVersion) && site.latestVersion === site.currentVersion, "la versión verificada no es la última versión publicada del Site.");
+  requireCondition(Number.isInteger(site.latestVersion) && site.latestVersion >= site.currentVersion, "no se pudo verificar la última versión guardada del Site.");
+  requireCondition(Array.isArray(site.unpublishedVersions), "la evidencia no enumera las versiones guardadas posteriores al deployment activo.");
+  const unpublished = site.unpublishedVersions;
+  requireCondition(unpublished.length === site.latestVersion - site.currentVersion && unpublished.every((item, index) => {
+    const validVersion = item.version === site.currentVersion + index + 1 && /^[a-f0-9]{40}$/.test(item.sourceSha || "");
+    const neverAttempted = item.deploymentId === null && item.deploymentStatus === "not_attempted";
+    const terminalFailure = typeof item.deploymentId === "string" && item.deploymentId.trim().length > 0 && item.deploymentStatus === "failed";
+    return validVersion && (neverAttempted || terminalFailure);
+  }), "hay versiones posteriores sin reconciliar o con deployments no terminales.");
+  requireCondition(unpublished.every(item => gitOutput(root, ["merge-base", "--is-ancestor", item.sourceSha, sourceSha], "una versión guardada posterior no pertenece al linaje de la fuente candidata.") === ""), "una versión guardada posterior no es ancestro de la candidata.");
+  requireCondition(gitOutput(root, ["merge-base", "--is-ancestor", site.currentSourceSha, sourceSha], "la fuente candidata no conserva el release publicado como ancestro.") === "", "la candidata no desciende del último release publicado.");
   const access = site.access || {};
-  requireCondition(access.mode === "custom" && access.policyMode === "custom", "la política no acredita acceso owner-only.");
-  const onlyOwner = Array.isArray(access.users) && access.users.length === 1 && access.users[0]?.role === "owner"
-    && (access.users[0]?.pending === false || access.users[0]?.pending === undefined && site.currentUserRole === "owner")
-    && (access.users[0]?.external === false || access.users[0]?.external === undefined && access.externalVisitors === 0);
-  requireCondition(onlyOwner, "la lista de acceso no contiene exclusivamente al propietario.");
-  requireCondition([access.workspaceGroups, access.tenantGroups, access.groups, access.externalVisitors].every(value => value === 0), "la audiencia incluye grupos o visitantes externos.");
+  validatePrivateSiteAudience(access, evidence.database?.tables || []);
 
   const database = evidence.database || {};
   requireCondition(database.binding === "DB" && hosting.d1 === "DB", "el binding D1 no coincide con el Site.");
@@ -131,82 +198,126 @@ function validateEvidence(evidence, hosting, sourceSha, archiveSha, now) {
   requireCondition(Array.isArray(compatibility.objectsToAdd) && compatibility.objectsToAdd.length === 0, "el esquema base publicado no está completo.");
 
   const runtimeConfiguration = evidence.runtimeConfiguration || {};
-  requireCondition(runtimeConfiguration.siteProjectIdMatchesSite === true, "la variable privada MCP_SITE_PROJECT_ID no está verificada contra la identidad del Site.");
+  const identityProof = runtimeConfiguration.identityProof || {};
+  const officialWriteReadback = identityProof.method === "official-sites-environment-write-readback"
+    && identityProof.variable === "MCP_SITE_PROJECT_ID"
+    && identityProof.target === "canonical-site-project-id"
+    && identityProof.writeSucceeded === true
+    && Number.isInteger(identityProof.writeRevision)
+    && identityProof.readbackSucceeded === true
+    && identityProof.readbackRevision === identityProof.writeRevision
+    && identityProof.currentRevision === identityProof.writeRevision
+    && identityProof.present === true
+    && identityProof.markedSensitive === true
+    && identityProof.redacted === true;
+  const officialComparator = identityProof.method === "official-same-site-comparator"
+    && identityProof.scope === "same-site"
+    && identityProof.source === "MCP_SITE_PROJECT_ID"
+    && identityProof.target === "canonical-site-project-id"
+    && identityProof.result === "match";
+  requireCondition(runtimeConfiguration.siteProjectIdMatchesSite === true && (officialWriteReadback || officialComparator), "MCP_SITE_PROJECT_ID no está verificada mediante evidencia oficial de comparación o escritura y lectura persistida en la misma revisión.");
 
-  const manifest = evidence.candidateManifest || {};
-  requireCondition(manifest.version === MCP_SCHEMA_MANIFEST.version && manifest.digest === MCP_SCHEMA_MANIFEST.digest, "el manifiesto candidato no coincide con el manifiesto generado en la fuente.");
+  const evidenceManifest = evidence.candidateManifest || {};
+  requireCondition(evidenceManifest.version === manifest.version && evidenceManifest.digest === manifest.digest, "el manifiesto candidato no coincide con el manifiesto generado en la fuente.");
   const release = evidence.release || {};
   requireCondition(release.sourceSha === sourceSha && release.workerSha === sourceSha && release.artifactSha256 === archiveSha, "la fuente, el Worker, el artefacto y el release no corresponden exactamente.");
 
   const installed = marker.manifestVersion;
-  requireCondition(installed === supportedBaseline || installed === currentIssueManifest, "la versión instalada es distinta de los baselines revisados; se requiere una matriz de compatibilidad nueva.");
-  const expectedInstalledDigest = installed === supportedBaseline ? supportedBaselineDigest : MCP_SCHEMA_MANIFEST.digest;
-  requireCondition(marker.manifestDigest === expectedInstalledDigest, "el digest del manifiesto instalado no coincide con la versión declarada en D1.");
-  requireCondition(MCP_SCHEMA_MANIFEST.version === currentIssueManifest, "la versión candidata no está cubierta por este control específico.");
-  requireCondition(installed <= MCP_SCHEMA_MANIFEST.version, "D1 tiene un manifiesto más nuevo que el candidato.");
-  return { installedManifestVersion: installed, candidateManifestVersion: MCP_SCHEMA_MANIFEST.version };
+  const baseline = manifestFromCommit(root, site.currentSourceSha);
+  const sourceManifest = manifestAtCommit(root, sourceSha, "el manifiesto de la candidata");
+  requireCondition(sourceManifest.version === manifest.version && sourceManifest.digest === manifest.digest, "el manifiesto candidato no coincide con el commit exacto de la fuente.");
+  requireCondition(marker.manifestDigest === baseline.digest, "el digest del manifiesto instalado no coincide con el release publicado y su versión.");
+  const pendingMigrations = validateManifestLineage(manifest, installed, baseline);
+  return { installedManifestVersion: installed, candidateManifestVersion: manifest.version, pendingMigrations };
 }
 
 function migrationObjectName(step) {
   return step.kind === "create" ? step.name : step.table + "." + step.column;
 }
 
-function classifyIssueMigration(statement) {
+function classifyAdditiveMigration(statement) {
+  requireCondition(statement.schemaOnly === true, "una migración pendiente incluye DML o una operación no estructural.");
   const sql = normalizedSql(statement.sql);
   const table = sql.match(/^create table (?:if not exists )?([a-z_][a-z0-9_]*)\s*\(/);
-  if (table) {
-    requireCondition(allowedTables.has(table[1]), "una migración pendiente crea una tabla fuera del esquema aprobado.");
-    return { kind: "create", name: table[1], table: table[1] };
-  }
+  if (table) return { kind: "create", objectType: "table", name: table[1], table: table[1] };
   const index = sql.match(/^create (?:unique )?index (?:if not exists )?([a-z_][a-z0-9_]*) on ([a-z_][a-z0-9_]*)\b/);
-  if (index) {
-    requireCondition(allowedIndexes.get(index[1]) === index[2], "una migración pendiente crea un índice fuera del esquema aprobado.");
-    return { kind: "create", name: index[1], table: index[2] };
-  }
-  const trigger = sql.match(/^create trigger (mcp_revision_finance_transaction_distributions_(insert|update|delete)) after (insert|update|delete) on finance_transaction_distributions begin update mcp_installation set business_revision=business_revision\+1 where id=1; end$/);
+  if (index) return { kind: "create", objectType: "index", name: index[1], table: index[2] };
+  const trigger = sql.match(/^create trigger (?:if not exists )?([a-z_][a-z0-9_]*) after (insert|update|delete) on ([a-z_][a-z0-9_]*) begin update mcp_installation set business_revision=business_revision\+1 where id=1; end$/);
   if (trigger) {
-    requireCondition(trigger[2] === trigger[3], "un trigger pendiente tiene un evento inesperado.");
-    return { kind: "create", name: trigger[1], table: "finance_transaction_distributions" };
+    requireCondition(trigger[1] === `mcp_revision_${trigger[3]}_${trigger[2]}`, "el trigger pendiente no coincide con la única operación metadata-only admitida.");
+    return { kind: "create", objectType: "trigger", name: trigger[1], table: trigger[3] };
   }
-  const column = sql.match(/^alter table (finance_transactions|mcp_stage_finance_transactions) add (?:column )?distribution_revision text default '' not null$/);
-  if (column) return { kind: "add_column", name: column[1] + ".distribution_revision", table: column[1], column: "distribution_revision" };
+  const column = sql.match(/^alter table ([a-z_][a-z0-9_]*) add (?:column )?([a-z_][a-z0-9_]*) (integer|real|numeric|text|blob)([\s\S]*)$/);
+  if (column) {
+    let suffix = column[4].trim(); let hasDefault = false; let notNull = false;
+    while (suffix) {
+      const defaultMatch = suffix.match(/^default\s+('(?:''|[^'])*'|"(?:""|[^"])*"|-?[0-9]+(?:\.[0-9]+)?|true|false|null)(?:\s+|$)/);
+      if (defaultMatch && !hasDefault) {
+        hasDefault = true;
+        if (notNull && /^null$/i.test(defaultMatch[1])) reject("una columna NOT NULL no puede tener DEFAULT NULL.");
+        suffix = suffix.slice(defaultMatch[0].length).trim();
+        continue;
+      }
+      const notNullMatch = suffix.match(/^not null(?:\s+|$)/);
+      if (notNullMatch && !notNull) { notNull = true; suffix = suffix.slice(notNullMatch[0].length).trim(); continue; }
+      reject("una columna pendiente usa una constraint no compatible con una adición segura.");
+    }
+    requireCondition(!notNull || hasDefault, "una columna NOT NULL sin valor predeterminado no es compatible con filas existentes.");
+    return { kind: "add_column", name: column[1] + "." + column[2], table: column[1], column: column[2] };
+  }
   reject("una migración pendiente contiene una instrucción no aditiva o no reconocida.");
 }
 
-async function verifyPendingMigrations(root, installedVersion, evidence) {
-  const manifestSources = MCP_SCHEMA_MANIFEST.sourceMigrations;
+async function verifyPendingMigrations(root, installedVersion, evidence, manifest, pendingNames) {
+  const manifestSources = manifest.sourceMigrations;
   requireCondition(Array.isArray(manifestSources), "el manifiesto candidato no declara su linaje de migraciones.");
-  const pendingNames = manifestSources.filter(file => Number(file.slice(0, 4)) > installedVersion);
-  const expectedNames = installedVersion === supportedBaseline ? [...currentIssueMigrations.keys()] : [];
-  requireCondition(sameJson(pendingNames, expectedNames), "la cadena pendiente no coincide con las migraciones revisadas para este baseline.");
   const tables = new Set(evidence.database.tables);
-  const columns = evidence.database.columns || {};
+  const tablesCreated = new Set();
+  const columns = Object.fromEntries(Object.entries(evidence.database.columns || {}).map(([table, names]) => [table, Array.isArray(names) ? [...names] : names]));
   const seenNames = new Set();
   let statementCount = 0;
+  const databaseObjects = Array.isArray(evidence.database.objects) ? evidence.database.objects : null;
+  const createdObjects = new Set();
 
   for (const filename of pendingNames) {
-    const expectedHash = currentIssueMigrations.get(filename);
-    requireCondition(expectedHash, "la migración pendiente no está aprobada por este control.");
     const fullPath = path.join(root, "drizzle", filename);
     const source = await readFile(fullPath, "utf8");
-    requireCondition(sha256(source) === expectedHash, "el contenido de una migración pendiente difiere del SQL revisado.");
     const parsed = hostingStatements(source);
     requireCondition(parsed.length > 0, "una migración pendiente está vacía.");
-    const actualSteps = parsed.map(classifyIssueMigration);
-    const manifestSteps = MCP_SCHEMA_MANIFEST.steps.filter(step => step.file === filename).map(step => ({ kind: step.kind, name: migrationObjectName(step) }));
-    requireCondition(sameJson(actualSteps.map(step => ({ kind: step.kind, name: step.name })), manifestSteps), "el manifiesto no coincide con cada instrucción pendiente.");
+    const actualSteps = parsed.map(classifyAdditiveMigration);
+    const sourceSteps = manifest.steps.filter(step => step.file === filename);
+    requireCondition(sourceSteps.length === parsed.length && parsed.every((statement, index) => manifestComparableSql(statement.sql) === manifestComparableSql(sourceSteps[index]?.sql || "")), "el SQL pendiente no coincide exactamente con las sentencias del manifiesto generado.");
+    const manifestSteps = sourceSteps.map(step => ({ kind: step.kind, objectType: step.objectType || null, name: migrationObjectName(step), table: step.kind === "add_column" ? step.table : null, column: step.kind === "add_column" ? step.column : null }));
+    const actualManifestSteps = actualSteps.map(step => ({ kind: step.kind, objectType: step.objectType || null, name: step.name, table: step.kind === "add_column" ? step.table : null, column: step.kind === "add_column" ? step.column : null }));
+    requireCondition(sameJson(actualManifestSteps, manifestSteps), "el manifiesto no corresponde exactamente a las instrucciones estructurales pendientes.");
     statementCount += parsed.length;
     for (const step of actualSteps) {
       requireCondition(!seenNames.has(step.name), "una migración pendiente repite un objeto o columna.");
       seenNames.add(step.name);
       if (step.kind === "create") {
-        requireCondition(!tables.has(step.table), "un objeto del esquema pendiente ya existe en D1; debe volver a inspeccionarse con el instalador.");
+        if (step.objectType === "table") {
+          requireCondition(!tables.has(step.table), "una tabla pendiente ya existe en D1; debe volver a inspeccionarse con el instalador.");
+          tables.add(step.table);
+          tablesCreated.add(step.table);
+        } else {
+          requireCondition(tables.has(step.table), "un índice o trigger pendiente hace referencia a una tabla que no existe en D1 ni en la cadena aditiva.");
+          if (!tablesCreated.has(step.table)) {
+            requireCondition(databaseObjects !== null, "la evidencia debe enumerar índices y triggers existentes cuando una adición los crea sobre una tabla instalada.");
+            requireCondition(!databaseObjects.some(object => object.name === step.name) && !createdObjects.has(step.name), "un índice o trigger pendiente ya existe en D1 o en esta cadena.");
+          }
+          createdObjects.add(step.name);
+        }
       } else {
-        requireCondition(Array.isArray(columns[step.table]) && !columns[step.table].includes(step.column), "una columna pendiente ya existe o no pudo verificarse en D1.");
+        requireCondition(tables.has(step.table), "una columna pendiente hace referencia a una tabla que no existe en D1 ni en la cadena aditiva.");
+        const tableCreatedInPending = manifest.steps.some(candidate => candidate.kind === "create" && candidate.objectType === "table" && candidate.name === step.table && migrationVersion(candidate.file) > installedVersion && migrationVersion(candidate.file) <= migrationVersion(filename));
+        if (!tableCreatedInPending) requireCondition(Array.isArray(columns[step.table]) && !columns[step.table].includes(step.column), `una columna pendiente ya existe o no pudo verificarse en D1 (${step.table}.${step.column}).`);
+        const priorAddedColumn = manifest.steps.some(candidate => candidate.kind === "add_column" && candidate.table === step.table && candidate.column === step.column && migrationVersion(candidate.file) > installedVersion && migrationVersion(candidate.file) < migrationVersion(filename));
+        requireCondition(!priorAddedColumn, "una columna pendiente se agrega más de una vez en la cadena.");
+        if (!Array.isArray(columns[step.table])) columns[step.table] = [];
+        columns[step.table].push(step.column);
       }
     }
   }
-  requireCondition(installedVersion !== supportedBaseline || statementCount === 12, "la cadena v19→v21 no contiene sus 12 adiciones exactas.");
   return { pendingMigrations: pendingNames, additiveStatements: statementCount };
 }
 
@@ -355,8 +466,8 @@ export async function verifyExistingSiteCodeOnly({
     siteEvidence = JSON.parse(await readFile(absoluteEvidence, "utf8"));
   }
   const artifactSha = await verifyArchive(root, archivePath, sourceSha, hosting);
-  const state = validateEvidence(siteEvidence, hosting, sourceSha, artifactSha, now);
-  const migrationState = await verifyPendingMigrations(root, state.installedManifestVersion, siteEvidence);
+  const state = validateEvidence(siteEvidence, hosting, sourceSha, artifactSha, root, manifest, now);
+  const migrationState = await verifyPendingMigrations(root, state.installedManifestVersion, siteEvidence, manifest, state.pendingMigrations);
   return {
     status: "approved_for_existing_site_code_only_prepublication",
     sourceSha,

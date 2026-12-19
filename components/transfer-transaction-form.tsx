@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import type { ActionFn, AppData } from "@/lib/app-types";
-import { calculateRateMinor, decimalToMinor, transferFeeFor } from "@/lib/finance-math";
+import { calculateRateMinor, decimalToMinor, normalizeBankName, transferFeeFor } from "@/lib/finance-math";
 import { Modal, legacyMoney, localToday, money } from "@/components/v2-modules";
 import { ConceptInput } from "@/components/concept-input";
 import { inspectTransactionDistribution } from "@/lib/domain/transaction-distribution";
@@ -21,6 +21,8 @@ export function TransferTransactionForm({ data, act, close, onManageConcepts, in
   const [distributed, setDistributed] = useState(false);
   const [distributionLines, setDistributionLines] = useState<Array<{ key: string; categoryId: string; conceptId: string; amount: string; detail: string; taskId: string; projectId: string }>>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [showNewBank, setShowNewBank] = useState(false);
+  const [newBankName, setNewBankName] = useState("");
   const change = (field: keyof typeof form, value: string) => { setSubmitError(""); setForm((current) => ({ ...current, [field]: value })); };
   const categories = data.finance.categories.filter((x) => x.kind === (form.type === "income" ? "income" : "expense"));
   const expenseConcepts = data.finance.concepts.filter((concept) => concept.active && data.finance.conceptCategories.some((relation) => relation.active && relation.categoryId === form.categoryId && relation.conceptId === concept.id));
@@ -31,9 +33,11 @@ export function TransferTransactionForm({ data, act, close, onManageConcepts, in
   const recharge = form.type === "expense" && form.paymentMethod === "recharge";
   const bankAccounts = accounts.filter((account) => account.type === "bank" || account.type === "savings");
   const targetBank = form.type === "transfer" ? destination?.bankName || "" : expenseTransfer ? form.counterpartyBank : "";
-  const sameBank = !!source?.bankName && !!targetBank && source.bankName.trim().localeCompare(targetBank.trim(), "es", { sensitivity: "base" }) === 0;
+  const targetBankRecord = data.finance.banks.find((bank) => bank.active && normalizeBankName(bank.displayName) === normalizeBankName(targetBank));
+  const sameBank = !!source?.bankName && !!targetBank && (source.bankId && targetBankRecord?.id ? source.bankId === targetBankRecord.id : normalizeBankName(source.bankName) === normalizeBankName(targetBank));
   const transferMode = sameBank ? "same_bank" : form.transferMode === "lbtr" ? "lbtr" : "ach";
-  const fee = (form.type === "transfer" || expenseTransfer) && source && targetBank ? transferFeeFor(transferMode, source.bankName, targetBank, minor(form.amount), data.finance.settings) : 0;
+  const targetBankId = form.type === "transfer" ? destination?.bankId : targetBankRecord?.id;
+  const fee = (form.type === "transfer" || expenseTransfer) && source && targetBank ? transferFeeFor(transferMode, source.bankName, targetBank, minor(form.amount), data.finance.settings, source.bankId, targetBankId) : 0;
   const rechargeRateBps = data.finance.settings.rechargeTaxRateBps ?? 20;
   const calculatedRechargeTax = calculateRateMinor(minor(form.amount), rechargeRateBps);
   const rechargeTaxMinor = manualRechargeTax === null ? calculatedRechargeTax : minor(manualRechargeTax);
@@ -67,7 +71,7 @@ export function TransferTransactionForm({ data, act, close, onManageConcepts, in
   };
   const amountAndDate = <div className="formgrid"><label>{form.type === "transfer" ? "Importe enviado RD$*" : recharge ? "Importe de la recarga RD$*" : "Importe RD$*"}<input name="amount" required type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => change("amount", e.target.value)} /></label><label>Fecha*<input name="occurredOn" required type="date" value={form.occurredOn} onChange={(e) => change("occurredOn", e.target.value)} /></label></div>;
   const sourceOptions = recharge ? bankAccounts : accounts;
-  const bankNames = [...new Set([...accounts.map((x) => x.bankName), ...Object.keys(data.finance.settings.transferBankFees || {})].filter(Boolean))].sort();
+  const bankNames = [...new Set([...data.finance.banks.filter((bank) => bank.active).map((bank) => bank.displayName), ...accounts.map((x) => x.bankName), ...Object.keys(data.finance.settings.transferBankFees || {})].filter(Boolean))].sort();
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitError("");
@@ -92,7 +96,7 @@ export function TransferTransactionForm({ data, act, close, onManageConcepts, in
       </div>
       {form.type === "expense" && <div className="distributionMode"><div><b>Clasificación</b><span>{distributed ? "Este gasto se dividirá entre varias partidas y conceptos." : "El gasto se guardará con una sola partida y un solo concepto."}</span></div>{distributed ? <button type="button" onClick={endDistribution}>Volver al modo simple</button> : <button type="button" disabled={!distributionEnabled} onClick={beginDistribution}>Distribuir entre varios conceptos</button>}</div>}
       {form.type === "expense" && !distributed && data.finance.settings.schemaV18Ready === true && data.finance.settings.distributionSchemaReady !== true && <small className="soft">La distribución estará disponible cuando se instale la actualización del esquema.</small>}
-      {form.type === "expense" && <div className="formgrid"><label>Método de pago<select name="paymentMethod" value={form.paymentMethod} onChange={(e) => { const method = e.target.value; setSubmitError(""); if (method !== "recharge") { setManualRechargeTax(null); setRechargeCommission("0.00"); setIncludeRechargeCommission(false); } setForm((current) => ({ ...current, paymentMethod: method, accountId: method === "recharge" && !bankAccounts.some((account) => account.id === current.accountId) ? bankAccounts[0]?.id || "" : current.accountId })); }}><option value="standard">Efectivo, tarjeta u otro</option><option value="transfer">Transferencia bancaria</option><option value="recharge" disabled={data.finance.settings.rechargeSchemaReady !== true}>Recarga</option></select></label>{expenseTransfer && <label>Banco destino*<input name="counterpartyBank" list="expense-bank-list" required value={form.counterpartyBank} onChange={(e) => change("counterpartyBank", e.target.value)} placeholder="Banco del destinatario" /><datalist id="expense-bank-list">{bankNames.map((bank) => <option value={bank} key={bank} />)}</datalist></label>}</div>}
+      {form.type === "expense" && <div className="formgrid"><label>Método de pago<select name="paymentMethod" value={form.paymentMethod} onChange={(e) => { const method = e.target.value; setSubmitError(""); if (method !== "recharge") { setManualRechargeTax(null); setRechargeCommission("0.00"); setIncludeRechargeCommission(false); } setForm((current) => ({ ...current, paymentMethod: method, accountId: method === "recharge" && !bankAccounts.some((account) => account.id === current.accountId) ? bankAccounts[0]?.id || "" : current.accountId })); }}><option value="standard">Efectivo, tarjeta u otro</option><option value="transfer">Transferencia bancaria</option><option value="recharge" disabled={data.finance.settings.rechargeSchemaReady !== true}>Recarga</option></select></label>{expenseTransfer && <div className="bankDestinationField"><label>Banco destino*<input name="counterpartyBank" list="expense-bank-list" required value={form.counterpartyBank} onChange={(e) => change("counterpartyBank", e.target.value)} placeholder="Banco del destinatario" /><datalist id="expense-bank-list">{bankNames.map((bank) => <option value={bank} key={bank} />)}</datalist></label><button type="button" className="textButton" onClick={() => setShowNewBank((value) => !value)}>{showNewBank ? "Cancelar banco nuevo" : "+ Agregar banco"}</button>{showNewBank && <div className="inlineBankCreate"><label>Nombre para mostrar<input autoFocus maxLength={100} value={newBankName} onChange={(event) => setNewBankName(event.target.value)} placeholder="Nombre del banco" /></label><button type="button" className="secondary" disabled={!newBankName.trim()} onClick={async () => { const displayName = newBankName.trim(); await act("finance.bank.create", { displayName }, { errorDisplay: "inline" }); setForm((current) => ({ ...current, counterpartyBank: displayName })); setNewBankName(""); setShowNewBank(false); }}>Guardar banco</button></div>}</div>}</div>}
       {recharge && amountAndDate}
       {(form.type === "transfer" || expenseTransfer) && <>
         <div className="formgrid">

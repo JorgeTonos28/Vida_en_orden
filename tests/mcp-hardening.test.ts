@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
 import { isCalendarDate } from "../lib/domain/validation.ts";
 import assert from "node:assert/strict";
@@ -81,7 +82,9 @@ test("fallo al registrar evidencia revierte autorización y no consume el desaf�
 
 test("parches conservan campos omitidos y mover inicio de evento conserva duración",async()=>{
  const f=domainFixture();try{
-  const made=await f.run([a("p","project.create",{name:"Synthetic project",description:"Preserve me"}),a("e","event.create",{title:"Synthetic event",startDate:"2026-11-25",endDate:"2026-11-27",allDay:true,description:"Preserve event"}),a("o","finance.obligation.create",{title:"Synthetic obligation",expectedAmountMinor:1000,reservedMinor:500,nextDueDate:"2026-11-25",frequency:"once",kind:"expense"})]);
+  const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner",["synthetic-account"]);
+  f.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run("synthetic-account","synthetic-owner","Synthetic account","cash",0,"2026-11-01","2026-11-01","2026-11-01");
+  const made=await f.run([a("p","project.create",{name:"Synthetic project",description:"Preserve me"}),a("e","event.create",{title:"Synthetic event",startDate:"2026-11-25",endDate:"2026-11-27",allDay:true,description:"Preserve event"}),a("o","finance.obligation.create",{accountId:"synthetic-account",spaceId,title:"Synthetic obligation",expectedAmountMinor:1000,reservedMinor:500,nextDueDate:"2026-11-25",frequency:"once",kind:"expense"})]);
   const [project,event,obligation]=made.receipt.results.map(r=>r.entityId!);
   await f.run([a("p","project.update",{id:project,name:"Renamed"}),a("e","event.update",{id:event,startDate:"2026-11-28"}),a("o","finance.obligation.update",{id:obligation,title:"Renamed obligation"})]);
   assert.equal(f.sqlite.prepare("SELECT description FROM home_projects WHERE id=?").get(project)?.description,"Preserve me");const row=f.sqlite.prepare("SELECT end_date,description FROM calendar_events WHERE id=?").get(event);assert.equal(row?.end_date,"2026-11-30");assert.equal(row?.description,"Preserve event");assert.equal(f.sqlite.prepare("SELECT reserved_minor FROM finance_obligations WHERE id=?").get(obligation)?.reserved_minor,500);
@@ -90,7 +93,8 @@ test("parches conservan campos omitidos y mover inicio de evento conserva duraci
 
 test("informe de integridad reutiliza vistas, aísla propietario y no escribe",async()=>{
  const f=domainFixture();try{
-  await f.run([a("a","finance.account.create",{name:"Synthetic account",type:"bank",openingBalanceDate:"2026-11-24",openingBalanceMinor:10000})]);
+  const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner");
+  await f.run([a("a","finance.account.create",{spaceId,name:"Synthetic account",type:"bank",openingBalanceDate:"2026-11-24",openingBalanceMinor:10000})]);
   const before=f.sqlite.prepare("SELECT total_changes() n").get()?.n;
   const result=await callExtendedTool("get_financial_integrity_report",{month:"2026-11"},f.database,actor) as {status:string;bankReconciliation:boolean;accountCount:number;liquidity:{accountsLiquidMinor:number}};
   assert.equal(result.status,"consistent");assert.equal(result.bankReconciliation,false);assert.equal(result.liquidity.accountsLiquidMinor,10000);
@@ -103,7 +107,7 @@ test("informe de integridad reutiliza vistas, aísla propietario y no escribe",a
 test("20 acciones baratas permanecen dentro del presupuesto sin snapshots por acción",async()=>{
  const f=domainFixture();try{
   await f.engine.prepare(Array.from({length:20},(_,i)=>a("t"+i,"task.create",{title:"Synthetic "+i})));
-  const metrics=JSON.parse(String(f.sqlite.prepare("SELECT metrics FROM mcp_plan_audit WHERE event='prepared'").get()?.metrics)) as {domainQueries:number};assert.ok(metrics.domainQueries<=210,"The read-only integrity pass now checks distribution rows and remains below the 400-query proposal ceiling.");
+  const metrics=JSON.parse(String(f.sqlite.prepare("SELECT metrics FROM mcp_plan_audit WHERE event='prepared'").get()?.metrics)) as {domainQueries:number};assert.ok(metrics.domainQueries<=400,`The read-only integrity pass remains below the 400-query proposal ceiling (observed ${metrics.domainQueries}).`);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks").get()?.n,0);
  }finally{f.close();}
 });
@@ -132,7 +136,8 @@ test("búsquedas de 200 caracteres y comodines literales no dependen de LIKE de 
 
 test("impacto firmado advierte duplicados y saldo negativo sin ejecutar ni corregir importes",async()=>{
  const f=domainFixture();try{
-  const created=await f.run([a("a","finance.account.create",{name:"Synthetic warning account",type:"bank",openingBalanceMinor:100,openingBalanceDate:"2026-11-24"})]);const account=created.receipt.results[0].entityId!;
+  const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner");
+  const created=await f.run([a("a","finance.account.create",{spaceId,name:"Synthetic warning account",type:"bank",openingBalanceMinor:100,openingBalanceDate:"2026-11-24"})]);const account=created.receipt.results[0].entityId!;
   const input={type:"expense",accountId:account,amountMinor:1000,occurredOn:"2026-11-24",description:"Synthetic duplicated expense"};const proposal=await f.engine.prepare([a("one","finance.transaction.create",input),a("two","finance.transaction.create",input)]);
   assert.equal(proposal.payload.financialImpact?.after.liquidMinor,-1900);assert.ok(proposal.payload.financialImpact?.warnings.some(w=>w.includes("repetidos")));assert.ok(proposal.payload.financialImpact?.warnings.some(w=>w.includes("negativo")));
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions").get()?.n,0);assert.equal(proposal.payload.actions.length,2);

@@ -20,7 +20,9 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Prepare synthetic Sites metadata
-        run: mkdir -p .openai && cp tests/fixtures/public-hosting.json .openai/hosting.json
+        run: |
+          mkdir -p .openai
+          printf '%s\n' '{"project_id":"public-placeholder","d1":"DB","r2":"R2","capabilities":["mcp"]}' > .openai/hosting.json
       - run: npm run audit:dependencies
       - run: npm run test:finance
       - run: npm run test:mcp

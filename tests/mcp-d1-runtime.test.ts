@@ -16,6 +16,8 @@ test("D1 local de workerd: migraciones, aprobación, idempotencia y rollback rea
   proxy=await getPlatformProxy<{DB:D1Database}>({configPath:config,envFiles:[],persist:false,remoteBindings:false});const db=proxy.env.DB;
   const files=readdirSync(new URL("../drizzle/",import.meta.url)).filter(file=>/^\d{4}.*\.sql$/.test(file)).sort();
   for(const file of files){const statements=unstable_splitSqlQuery(readFileSync(new URL("../drizzle/"+file,import.meta.url),"utf8"));await db.batch(statements.map(sql=>db.prepare(sql)));}
+  const manifest=await import("../lib/mcp/schema/manifest.generated.ts");
+  await db.prepare("INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,?,?,1,'synthetic-runtime-owner')").bind(manifest.MCP_SCHEMA_MANIFEST.version,manifest.MCP_SCHEMA_MANIFEST.digest).run();
   const actor={userId:"synthetic-runtime-owner",email:"owner@example.test",fullName:null};
   const engine=new ProposalEngine(db,{actor,registry:actionRegistry,executionEnabled:true,authorizeExecution:syntheticQaAuthorizer(db,actor,actionRegistry),verifier:{channel:"isolated-test",async verify(proof,challenge){if(proof!==challenge)throw Error("Test denied");return {credentialId:"synthetic-key"};}}});
   const actions=[{actionId:"t",kind:"task.create",input:{title:"Synthetic runtime task"}}];
@@ -41,7 +43,9 @@ test("D1 local de workerd: migraciones, aprobación, idempotencia y rollback rea
   assert.equal((await engine.get(reviewed.proposalId,1)).state,"INVALIDATED");
   // A large, fictitious audit history remains in D1; only seed context is staged.
   await db.exec("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<5000) INSERT INTO audit_log(id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT 'synthetic-history-'||x,'synthetic-runtime-owner','task','synthetic','updated','{}','2020-01-01' FROM n;");
-  await engine.prepare([{actionId:"a",kind:"finance.account.create",input:{name:"Synthetic history account",type:"cash",openingBalanceMinor:0,openingBalanceDate:"2026-11-24"}}]);
+  const space=await db.prepare("INSERT INTO finance_spaces(id,owner_id,name,active,created_at,updated_at) VALUES(?,?,?,1,?,?)").bind("synthetic-space",actor.userId,"Synthetic space","2026-11-01","2026-11-01").run();
+  assert.ok(space.success);
+  await engine.prepare([{actionId:"a",kind:"finance.account.create",input:{spaceId:"synthetic-space",name:"Synthetic history account",type:"cash",openingBalanceMinor:0,openingBalanceDate:"2026-11-24"}}]);
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM audit_log WHERE id LIKE 'synthetic-history-%'").first<{n:number}>())?.n,5000);
  }finally{
   await proxy?.dispose();const target=resolve(root);assert.ok(target.startsWith(resolve(tmpdir())+sep)&&target.includes("veo-d1-runtime-"));rmSync(target,{recursive:true,force:true,maxRetries:5,retryDelay:100});

@@ -1,0 +1,22 @@
+ALTER TABLE `finance_goals` ADD `space_id` text;--> statement-breakpoint
+ALTER TABLE `finance_obligations` ADD `space_id` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `source_account_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `source_bank_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `source_bank_id_snapshot` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `destination_account_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `destination_bank_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `destination_bank_id_snapshot` text;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `transfer_fee_rate_bps_snapshot` integer;--> statement-breakpoint
+ALTER TABLE `finance_transactions` ADD `transfer_fee_surcharge_minor_snapshot` integer;--> statement-breakpoint
+ALTER TABLE `home_tasks` ADD `finance_space_id` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_goals` ADD `space_id` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_obligations` ADD `space_id` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `source_account_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `source_bank_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `source_bank_id_snapshot` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `destination_account_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `destination_bank_name_snapshot` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `destination_bank_id_snapshot` text;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `transfer_fee_rate_bps_snapshot` integer;--> statement-breakpoint
+ALTER TABLE `mcp_stage_finance_transactions` ADD `transfer_fee_surcharge_minor_snapshot` integer;--> statement-breakpoint
+ALTER TABLE `mcp_stage_home_tasks` ADD `finance_space_id` text;

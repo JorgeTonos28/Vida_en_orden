@@ -15,6 +15,9 @@ const at = <T>(fixture: ReturnType<typeof testDatabase>, run: () => T) => runWit
 function financeFixture() {
   const fixture = testDatabase();
   const { sqlite } = fixture;
+  sqlite.prepare("INSERT INTO finance_spaces(id,owner_id,name,active,created_at,updated_at) VALUES(?,?,?,1,?,?)").run("space-1", owner, "Synthetic space", stamp, stamp);
+  sqlite.prepare("INSERT INTO finance_space_accounts(id,owner_id,space_id,account_id,created_at) VALUES(?,?,?,?,?)").run("space-account-1", owner, "space-1", "account-1", stamp);
+  sqlite.prepare("INSERT INTO finance_space_preferences(owner_id,selected_space_id,updated_at) VALUES(?,?,?)").run(owner,"space-1",stamp);
   sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,currency,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
     .run("account-1", owner, "Synthetic account", "bank", "DOP", 100000, "2026-01-01", stamp, stamp);
   sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,color,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
@@ -197,10 +200,10 @@ test("MCP reads expose stable concept IDs, task financial plans, shared budget p
     const concepts = await reads.listConcepts({ limit: 50 }) as { items: Array<{ id: string; active: boolean; categoryIds: string[] }> };
     assert.deepEqual(concepts.items.find((item) => item.id === "concept-shared"), { id: "concept-shared", concept: "Gastos Personales", normalized: "gastos personales", active: true, categoryIds: ["category-a", "category-b"], categoryRelations: [{ categoryId: "category-a", categoryName: "Synthetic A", active: true }, { categoryId: "category-b", categoryName: "Synthetic B", active: true }], createdAt: stamp, updatedAt: stamp });
     const budget = await reads.getBudget({ month: "2026-12", limit: 50 }) as { taskForecasts: Array<{ taskId: string; estimateMinor: number; spentMinor: number; remainingMinor: number; coveredRemainingMinor: number; unbudgetedMinor: number; allocationIds: Array<{ allocationId: string; budgetId: string }> }>; summary: { taskForecastUnbudgetedMinor: number } };
-    assert.deepEqual(budget.taskForecasts[0], { taskId: "mcp-task", title: "Synthetic MCP task", month: "2026-12", categoryId: "category-a", conceptId: "concept-shared", estimateMinor: 10000, spentMinor: 1000, remainingMinor: 9000, coveredRemainingMinor: 3000, unbudgetedMinor: 6000, adjustmentPending: false, allocationIds: [{ allocationId: "mcp-link", budgetId: "mcp-budget", month: "2026-12", amountMinor: 4000 }] });
+    assert.deepEqual(budget.taskForecasts[0], { taskId: "mcp-task", title: "Synthetic MCP task", month: "2026-12", categoryId: "category-a", conceptId: "concept-shared", financeSpaceId: null, estimateMinor: 10000, spentMinor: 1000, remainingMinor: 9000, coveredRemainingMinor: 3000, unbudgetedMinor: 6000, adjustmentPending: false, allocationIds: [{ allocationId: "mcp-link", budgetId: "mcp-budget", month: "2026-12", amountMinor: 4000 }] });
     assert.equal(budget.summary.taskForecastUnbudgetedMinor, 6000);
     const allocations = await reads.listBudgetAllocations({ month: "2026-12" }) as { items: Array<{ id: string; conceptId: string; taskPortions: Array<{ allocationId: string; taskId: string; amountMinor: number }> }> };
-    assert.deepEqual(allocations.items.find((item) => item.id === "mcp-budget"), { id: "mcp-budget", month: "2026-12", categoryId: "category-a", categoryName: "Synthetic A", categoryColor: "#123456", assignedMinor: 4000, concept: "Gastos Personales", conceptId: "concept-shared", sourceTaskId: null, allocationType: "additional", taskPortions: [{ allocationId: "mcp-link", taskId: "mcp-task", taskTitle: "Synthetic MCP task", amountMinor: 4000 }], createdAt: stamp, updatedAt: stamp });
+    assert.deepEqual(allocations.items.find((item) => item.id === "mcp-budget"), { id: "mcp-budget", month: "2026-12", categoryId: "category-a", categoryName: "Synthetic A", categoryColor: "#123456", assignedMinor: 4000, concept: "Gastos Personales", allocationDetail: "", conceptId: "concept-shared", sourceTaskId: null, allocationType: "additional", taskPortions: [{ allocationId: "mcp-link", taskId: "mcp-task", taskTitle: "Synthetic MCP task", amountMinor: 4000 }], createdAt: stamp, updatedAt: stamp });
     const task = await reads.getTask({ task_id: "mcp-task" }) as { task: { estimatedExpenseMinor: number; expenseCategoryId: string; expenseConceptId: string } };
     assert.equal(task.task.estimatedExpenseMinor, 10000); assert.equal(task.task.expenseCategoryId, "category-a"); assert.equal(task.task.expenseConceptId, "concept-shared");
     const transactions = await reads.searchTransactions({ query: "MCP detail", limit: 10 }) as { items: Array<{ conceptId: string; detail: string; conceptReviewStatus: string }> };
@@ -239,7 +242,7 @@ test("task schedule edits keep confirmed spend and old assignment rows unchanged
     await assert.rejects(() => at(fixture, () => v2Action(owner, { action: "finance.task_budget.incorporate", taskId: "scheduled-task", month: "2027-01", categoryId: "category-a", conceptId: "concept-shared", amountMinor: 7500 })), /revisa primero/i);
     await at(fixture, () => v2Action(owner, { action: "finance.task_budget.adjust", taskId: "scheduled-task", adjustments: [{ allocationId: "linked-portion", amountMinor: 2500 }] }));
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT amount_minor FROM finance_task_budget_allocations WHERE id='linked-portion'").get()! }, { amount_minor: 2500 });
-    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT assigned_minor FROM finance_budgets WHERE id='linked-budget'").get()! }, { assigned_minor: 2500 });
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT assigned_minor FROM finance_budgets WHERE id='linked-budget'").get()! }, { assigned_minor: 8000 }, "review reallocates the linked portion inside the existing row without reducing or increasing its total");
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT expense_adjustment_pending FROM home_tasks WHERE id='scheduled-task'").get()! }, { expense_adjustment_pending: 0 });
   } finally { fixture.close(); }
 });
@@ -273,6 +276,55 @@ test("schedule-only updates preserve the task's own inherited-context IDs", asyn
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT id,parent_id,area_id,project_id,scheduled_date,done,start_date,due_date FROM home_tasks WHERE id='context-child'").get()! }, {
       id: "context-child", parent_id: "context-parent", area_id: null, project_id: null, scheduled_date: "2026-12-12", done: 0, start_date: "", due_date: "",
     });
+  } finally { fixture.close(); }
+});
+
+test("reprogramar una tarea dentro del mismo mes conserva el vínculo y no crea una alerta ni forecast duplicado", async () => {
+  const fixture = financeFixture();
+  try {
+    fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,finance_space_id,expense_adjustment_pending,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,0,?,?)")
+      .run("same-month-task", HOUSEHOLD_SCOPE, "Same month task", "2026-12-14", 400000, "category-a", "concept-shared", "space-1", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run("same-month-budget", owner, "2026-12", "category-a", 400000, "space-1", "Gastos Personales", "concept-shared", "additional", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run("same-month-link", owner, "same-month-task", "same-month-budget", 400000, stamp, stamp);
+    await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "updateTask", id: "same-month-task", scheduledDate: "2026-12-16", description: "Updated ordinary text" }));
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT scheduled_date,expense_adjustment_pending FROM home_tasks WHERE id='same-month-task'").get()! }, { scheduled_date: "2026-12-16", expense_adjustment_pending: 0 });
+    assert.equal(fixture.sqlite.prepare("SELECT amount_minor FROM finance_task_budget_allocations WHERE id='same-month-link'").get()?.amount_minor, 400000);
+    assert.equal(fixture.sqlite.prepare("SELECT assigned_minor FROM finance_budgets WHERE id='same-month-budget'").get()?.assigned_minor, 400000);
+    const budget = await createMcpReadService(fixture.database, { userId: owner, email: "synthetic@example.test", fullName: null }).getBudget({ month: "2026-12", limit: 50 }) as { summary: { taskForecastUnbudgetedMinor: number }; taskForecasts: Array<{ taskId: string }> };
+    assert.equal(budget.summary.taskForecastUnbudgetedMinor, 0);
+    assert.equal(budget.taskForecasts.some((row) => row.taskId === "same-month-task"), false);
+  } finally { fixture.close(); }
+});
+
+test("la revisión MCP concilia gasto distribuido por encima del estimado sin duplicar el presupuesto compartido", async () => {
+  const fixture = financeFixture();
+  try {
+    fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,finance_space_id,expense_adjustment_pending,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?)")
+      .run("overrun-task", HOUSEHOLD_SCOPE, "Covered overrun", "2026-12-12", 50000, "category-a", "concept-shared", "space-1", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,finance_space_id,expense_adjustment_pending,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,0,?,?)")
+      .run("other-task", HOUSEHOLD_SCOPE, "Other shared task", "2026-12-12", 20000, "category-a", "concept-shared", "space-1", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run("shared-overrun-budget", owner, "2026-12", "category-a", 120000, "space-1", "Gastos Personales", "concept-shared", "additional", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run("overrun-link", owner, "overrun-task", "shared-overrun-budget", 50000, stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run("other-link", owner, "other-task", "shared-overrun-budget", 20000, stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,concept_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run("distributed-overrun", owner, "expense", "account-1", 100000, "2026-12-13", "confirmed", "category-a", "concept-shared", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_transaction_distributions(id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run("overrun-line", owner, "distributed-overrun", "category-a", "concept-shared", 100000, "Synthetic allocated principal", 0, "overrun-task", stamp, stamp);
+
+    await at(fixture, () => v2Action(owner, { action: "finance.task_budget.adjust", taskId: "overrun-task", adjustments: [{ allocationId: "overrun-link", amountMinor: 100000 }] }));
+    assert.equal(fixture.sqlite.prepare("SELECT amount_minor FROM finance_task_budget_allocations WHERE id='overrun-link'").get()?.amount_minor, 100000);
+    assert.equal(fixture.sqlite.prepare("SELECT amount_minor FROM finance_task_budget_allocations WHERE id='other-link'").get()?.amount_minor, 20000);
+    assert.equal(fixture.sqlite.prepare("SELECT assigned_minor FROM finance_budgets WHERE id='shared-overrun-budget'").get()?.assigned_minor, 120000, "reclassification moves existing coverage within the row; it does not raise the row total");
+    assert.equal(fixture.sqlite.prepare("SELECT expense_adjustment_pending FROM home_tasks WHERE id='overrun-task'").get()?.expense_adjustment_pending, 0);
+    const budget = await createMcpReadService(fixture.database, { userId: owner, email: "synthetic@example.test", fullName: null }).getBudget({ month: "2026-12", limit: 50 }) as { summary: { expenseBudgetedMinor: number; expenseActualMinor: number; taskForecastUnbudgetedMinor: number } };
+    assert.equal(budget.summary.expenseBudgetedMinor, 120000);
+    assert.equal(budget.summary.expenseActualMinor, 100000);
+    assert.equal(budget.summary.taskForecastUnbudgetedMinor, 0);
   } finally { fixture.close(); }
 });
 
@@ -323,5 +375,48 @@ test("estimate edits preserve assignments and reject totals below already confir
     assert.match(response.warning || "", /no puede quedar por debajo del gasto confirmado/i);
     assert.equal(fixture.sqlite.prepare("SELECT estimated_expense_minor FROM home_tasks WHERE id='estimate-task'").get()?.estimated_expense_minor, 12000);
     assert.deepEqual({ ...fixture.sqlite.prepare("SELECT amount_minor,occurred_on,status,category_id,concept_id,task_id,description FROM finance_transactions WHERE id='estimate-spend'").get()! }, { amount_minor: 8000, occurred_on: "2026-12-02", status: "confirmed", category_id: "category-a", concept_id: "concept-shared", task_id: "estimate-task", description: "Original movement" });
+  } finally { fixture.close(); }
+});
+
+test("ordinary task create, edit, completion, and archive work with Finance locked without changing ledger data", async () => {
+  const fixture = financeFixture();
+  try {
+    fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,description,priority,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("locked-task", HOUSEHOLD_SCOPE, "Original task", "Original notes", "P", "2026-12-10", 10000, "category-a", "concept-shared", 0, stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,concept,concept_id,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run("locked-budget", owner, "2026-12", "category-a", 4000, "Gastos Personales", "concept-shared", "additional", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run("locked-allocation", owner, "locked-task", "locked-budget", 4000, stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,concept_id,task_id,description,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("locked-spend", owner, "expense", "account-1", 8000, "2026-12-02", "confirmed", "category-a", "concept-shared", "locked-task", "Original expense", stamp, stamp);
+
+    const options = { financeUnlocked: false };
+    const refusedEstimate = await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "updateTask", id: "locked-task", title: "Tarea editada RD$100", description: "Nota ordinaria con RD$25", priority: "P++", estimatedExpenseMinor: 7000 }, options)) as { warning?: string };
+    assert.match(refusedEstimate.warning || "", /no se cambió el estimado/i);
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT title,description,priority,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending FROM home_tasks WHERE id='locked-task'").get()! }, {
+      title: "Tarea editada RD$100", description: "Nota ordinaria con RD$25", priority: "P++", estimated_expense_minor: 10000,
+      expense_category_id: "category-a", expense_concept_id: "concept-shared", expense_adjustment_pending: 0,
+    });
+
+    await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "updateTask", id: "locked-task", scheduledDate: "2026-12-11", estimatedExpenseMinor: 12000 }, options));
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending FROM home_tasks WHERE id='locked-task'").get()! }, {
+      scheduled_date: "2026-12-11", estimated_expense_minor: 12000, expense_category_id: "category-a", expense_concept_id: "concept-shared", expense_adjustment_pending: 1,
+    });
+    const completed = await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "setDone", id: "locked-task", done: true }, options)) as { warning?: string };
+    assert.equal(completed.warning, undefined);
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT done,expense_adjustment_pending FROM home_tasks WHERE id='locked-task'").get()! }, { done: 1, expense_adjustment_pending: 1 });
+    const archived = await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "archiveTask", id: "locked-task", archived: true }, options)) as { warning?: string };
+    assert.equal(archived.warning, undefined);
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT archived,expense_adjustment_pending FROM home_tasks WHERE id='locked-task'").get()! }, { archived: 1, expense_adjustment_pending: 1 });
+
+    const created = await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "createTask", title: "Nueva tarea RD$80", description: "Texto íntegro", estimatedExpenseMinor: 8000 }, options)) as { id: string };
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT title,description,estimated_expense_minor,expense_category_id,expense_concept_id FROM home_tasks WHERE id=?").get(created.id)! }, {
+      title: "Nueva tarea RD$80", description: "Texto íntegro", estimated_expense_minor: 8000, expense_category_id: null, expense_concept_id: null,
+    });
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT amount_minor,category_id,concept_id,task_id,description,status FROM finance_transactions WHERE id='locked-spend'").get()! }, {
+      amount_minor: 8000, category_id: "category-a", concept_id: "concept-shared", task_id: "locked-task", description: "Original expense", status: "confirmed",
+    });
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT amount_minor FROM finance_task_budget_allocations WHERE id='locked-allocation'").get()! }, { amount_minor: 4000 });
+    assert.deepEqual({ ...fixture.sqlite.prepare("SELECT assigned_minor FROM finance_budgets WHERE id='locked-budget'").get()! }, { assigned_minor: 4000 });
   } finally { fixture.close(); }
 });

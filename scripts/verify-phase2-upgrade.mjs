@@ -17,6 +17,7 @@ import { createMcpReadService } from '../lib/mcp/read-service.ts';
 import { canonicalize } from '../lib/mcp/plans/canonical.ts';
 import { BUSINESS_TABLES } from '../lib/mcp/plans/tables.ts';
 import { runtimeProposalEngine } from '../lib/mcp/plans/runtime.ts';
+import { MCP_SCHEMA_MANIFEST, MCP_SCHEMA_PREFIX_DIGESTS } from '../lib/mcp/schema/manifest.generated.ts';
 if (process.argv.length !== 2)
     throw Error('This rehearsal accepts no arguments or targets; it only creates temporary synthetic LOCAL databases.');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), scratch = mkdtempSync(join(tmpdir(), 'veo-phase2-upgrade-')), wrangler = join(root, 'node_modules/wrangler/bin/wrangler.js');
@@ -36,8 +37,8 @@ async function business(db) {
     // Compare the schema/data shared across the legacy v17 and candidate v18+ layouts.
     // v18 fields are intentionally excluded: this rehearsal proves older business rows survive
     // additive upgrades, while dedicated v17→v18 fixtures assert the new fields separately.
-    const excludedTables = new Set(['finance_concept_categories', 'finance_task_budget_allocations', 'finance_transaction_distributions']);
-    const excludedColumns = new Set(['income_reliable', 'recharge_tax_rate_bps', 'recharge_tax_minor', 'distribution_revision', 'concept_id', 'detail', 'concept_review_status', 'source_task_id', 'active', 'estimated_expense_minor', 'expense_category_id', 'expense_concept_id', 'expense_adjustment_pending']);
+    const excludedTables = new Set(['finance_banks', 'finance_spaces', 'finance_space_accounts', 'finance_space_preferences', 'finance_concept_categories', 'finance_task_budget_allocations', 'finance_transaction_distributions']);
+    const excludedColumns = new Set(['bank_id', 'holder_name', 'holder_identification', 'account_number', 'account_type', 'space_id', 'income_reliable', 'recharge_tax_rate_bps', 'recharge_tax_minor', 'distribution_revision', 'concept_id', 'detail', 'concept_review_status', 'source_task_id', 'active', 'estimated_expense_minor', 'expense_category_id', 'expense_concept_id', 'expense_adjustment_pending']);
     const existingTables = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(row => String(row.name)));
     const tables = [];
     for (const t of BUSINESS_TABLES.filter(t => !excludedTables.has(t.name) && !t.name.startsWith('shopping_') && existingTables.has(t.name))) {
@@ -92,7 +93,7 @@ try {
     const legacyPlan = planSitesUpgrade({ directory: join(root, 'drizzle'), lineage: 'sites-phase2', ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })), columns: { finance_obligations: obligationColumns } });
     assert.equal(legacyPlan.status, 'dry_run_only');
     assert.equal(legacyPlan.startsAt, 12);
-    assert.deepEqual(legacyPlan.migrations.map(item => item.id), [12,13,14,15,16,17,18,19,20,21,22,23,24,25]);
+    assert.deepEqual(legacyPlan.migrations.map(item => item.id), Array.from({ length: legacyPlan.migrations.length }, (_, index) => legacyPlan.startsAt + index), 'planned D1 migrations remain a contiguous sequence');
     assert.ok(legacyPlan.migrations[10].file.startsWith('0022_') && legacyPlan.migrations[10].basedOn === '0018_issue39_44_concepts_and_task_forecasts.sql');
     assert.ok(legacyPlan.migrations[11].file.startsWith('0023_') && legacyPlan.migrations[11].basedOn === '0019_bizarre_sister_grimm.sql');
     assert.equal(legacyPlan.ledgerUnchanged, true);
@@ -239,6 +240,7 @@ try {
     upgraded = live.env.DB;
     afterLedger = await ledger(upgraded);
     assert.equal(afterLedger.length, 21);
+    await upgraded.prepare('INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,?,?,?,?)').bind(21, MCP_SCHEMA_PREFIX_DIGESTS['21'], Date.now(), owner.userId).run();
     assert.deepEqual(afterLedger.slice(0, 11), beforeLedger);
     assert.equal((await upgraded.prepare('SELECT recharge_tax_rate_bps FROM finance_settings WHERE owner_id=?').bind(owner.userId).first()).recharge_tax_rate_bps, 20);
     assert.equal((await upgraded.prepare('SELECT recharge_tax_minor FROM finance_transactions WHERE description=?').bind('Synthetic preserved expense').first()).recharge_tax_minor, 0);
@@ -355,8 +357,78 @@ try {
     assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
     assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     const fullyInstalledEngine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
-    await assert.rejects(() => fullyInstalledEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 14, migrationsBefore: 11, migrationsPlanned: 25, migrationsApplied: 25, historicalTransactions: 2100, historicalAudits: 5000, v17RowsPreservedOnIssueMigration: true, oldConceptsLeftPendingReview: true, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreservedThroughV17: true, issue39And44MigrationAppliedSynthetic: true, shoppingSchemaAppliedSynthetic: true, financeDistributionSchemaAppliedSynthetic: true, shoppingBusinessTables: businessShoppingTables.length, shoppingStagingTables: stagedShoppingTables.length, shoppingRevisionTriggers: 63, noBusinessSeeded: true, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, snapshotLimitFailsClosedAfterFullSchema: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
+    await assert.rejects(() => fullyInstalledEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked until manifest is current' } }]), { code: 'migration_required' });
+    assert.equal(afterLedger.length, 25);
+    const privacyMigrations = legacyPlan.migrations.slice(14, 18);
+    assert.deepEqual(privacyMigrations.map(item => item.basedOn), ['0022_cold_spirit.sql','0023_cool_boomerang.sql','0024_faithful_mimic.sql','0025_silky_stingray.sql']);
+    await live.dispose();
+    live = undefined;
+    for (const migration of privacyMigrations) writeFileSync(join(restored.migrationDir, migration.file), migration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, 29);
+    const privacyTables = ['privacy_authenticators','privacy_challenges','privacy_devices','privacy_recovery_codes','privacy_recovery_generations','privacy_sessions','privacy_settings'];
+    const installedPrivacyTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'privacy_*' ORDER BY name").all()).results.map(row => String(row.name));
+    assert.deepEqual(installedPrivacyTables, privacyTables);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM privacy_authenticators').first()).total, 0);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM privacy_settings').first()).total, 0, 'new privacy policies remain disabled until owner configuration');
+    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    const notificationsMigration = legacyPlan.migrations[18];
+    assert.ok(notificationsMigration?.file.endsWith('_sites_issue59_internal_notifications.sql') && notificationsMigration.basedOn === '0026_issue59_internal_notifications.sql');
+    assert.equal(afterLedger.length, notificationsMigration.id - 1);
+    await live.dispose();
+    live = undefined;
+    writeFileSync(join(restored.migrationDir, notificationsMigration.file), notificationsMigration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    afterLedger = await ledger(upgraded);
+    assert.equal(afterLedger.length, notificationsMigration.id);
+    const notificationTables = ['notification_budget_threshold_states','notification_rules','notification_settings','notifications'];
+    const installedNotificationTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (name GLOB 'notification_*' OR name='notifications') ORDER BY name").all()).results.map(row => String(row.name));
+    assert.deepEqual(installedNotificationTables, notificationTables);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM notification_settings').first()).total, 0);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM notifications').first()).total, 0);
+    for (const table of ['shopping_lists','mcp_stage_shopping_lists']) {
+      const schema = (await upgraded.prepare(`PRAGMA table_info(${table})`).all()).results;
+      assert.ok(schema.some(item => item.name === 'planned_for'), `${table}.planned_for missing`);
+    }
+    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    const multiuserMigration = legacyPlan.migrations[19];
+    const financeWorkspaceMigration = legacyPlan.migrations[20];
+    assert.ok(multiuserMigration?.file.endsWith('_issue43_invited_memberships.sql') && multiuserMigration.basedOn === '0027_issue43_invited_memberships.sql');
+    assert.ok(financeWorkspaceMigration?.file.endsWith('_daffy_carmella_unuscione.sql') && financeWorkspaceMigration.basedOn === '0028_daffy_carmella_unuscione.sql');
+    for (const migration of [multiuserMigration, financeWorkspaceMigration]) writeFileSync(join(restored.migrationDir, migration.file), migration.sql);
+    await live.dispose();
+    live = undefined;
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    const workspaceLedger = await ledger(upgraded);
+    assert.equal(workspaceLedger.length, financeWorkspaceMigration.id);
+    const installedMultiuserTables = (await upgraded.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('app_access_audit','app_user_invites','app_users') ORDER BY name").all()).results.map(row => String(row.name));
+    assert.deepEqual(installedMultiuserTables, ['app_access_audit','app_user_invites','app_users']);
+    for (const table of ['finance_banks','finance_spaces','finance_space_accounts','finance_space_preferences','mcp_stage_finance_banks','mcp_stage_finance_spaces']) {
+      const count = await upgraded.prepare(`SELECT COUNT(*) AS total FROM ${table}`).first();
+      assert.equal(count.total, 0, `${table} must start empty and must not seed business data`);
+    }
+    for (const [table,column] of [['finance_accounts','bank_id'],['finance_accounts','holder_name'],['finance_accounts','holder_identification'],['finance_accounts','account_number'],['finance_accounts','account_type'],['finance_budgets','space_id'],['mcp_stage_finance_accounts','account_number'],['mcp_stage_finance_budgets','space_id']]) {
+      const schema = (await upgraded.prepare(`PRAGMA table_info(${table})`).all()).results;
+      assert.ok(schema.some(item => item.name === column), `${table}.${column} missing`);
+    }
+    const existingAccountDefaults = (await upgraded.prepare("SELECT bank_id,holder_name,holder_identification,account_number,account_type FROM finance_accounts WHERE id IN (?,?) ORDER BY id").bind(a,b).all()).results;
+    assert.equal(existingAccountDefaults.length, 2);
+    assert.ok(existingAccountDefaults.every(row => row.bank_id == null && row.holder_name === '' && row.holder_identification === '' && row.account_number === '' && row.account_type === ''), 'existing accounts gain only neutral empty detail defaults');
+    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    await upgraded.prepare('UPDATE mcp_schema_installation SET manifest_version=?,manifest_digest=?,installed_at=?,installed_by=? WHERE id=1').bind(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest, Date.now(), owner.userId).run();
+    const currentSchemaEngine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
+    await assert.rejects(() => currentSchemaEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 20, migrationsBefore: 11, migrationsPlanned: legacyPlan.migrations.length, migrationsApplied: workspaceLedger.length, historicalTransactions: 2100, historicalAudits: 5000, v17RowsPreservedOnIssueMigration: true, oldConceptsLeftPendingReview: true, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreservedThroughV17: true, issue39And44MigrationAppliedSynthetic: true, shoppingSchemaAppliedSynthetic: true, financeDistributionSchemaAppliedSynthetic: true, privacySchemaAppliedSynthetic: true, notificationsSchemaAppliedSynthetic: true, invitedMembershipSchemaAppliedSynthetic: true, financeWorkspaceSchemaAppliedSynthetic: true, privacyTables: installedPrivacyTables.length, notificationTables: installedNotificationTables.length, privacyDefaultsDisabled: true, workspaceDefaultsNeutral: true, shoppingBusinessTables: businessShoppingTables.length, shoppingStagingTables: stagedShoppingTables.length, shoppingRevisionTriggers: 63, noBusinessSeeded: true, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, snapshotLimitFailsClosedAfterFullSchema: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

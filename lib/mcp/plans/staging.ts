@@ -41,6 +41,20 @@ export function stageSql(sql: string, stageId: string): string | null {
     return `PRAGMA table_info(mcp_stage_${table})`;
   }
   if (method === "INSERT") {
+    // Scoped upserts need their conflict key partitioned as well. These two
+    // statements are the only domain upserts currently emitted by the service;
+    // mapping the tenant key onto the staging uniqueness key prevents one
+    // proposal from overwriting another proposal's staged rows.
+    const scopedUpsert = /^INSERT INTO (finance_space_accounts|finance_space_preferences)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON CONFLICT\s*\(([^)]+)\)\s*DO UPDATE SET ([\s\S]+)$/i.exec(sql);
+    if (scopedUpsert) {
+      const [, table, columns, values, conflictColumns, assignments] = scopedUpsert;
+      const allowed = table.toLowerCase() === "finance_space_accounts"
+        ? new Set(["owner_id,account_id"])
+        : new Set(["owner_id"]);
+      if (!allowed.has(conflictColumns.replace(/\s+/g, "").toLowerCase())) throw new Error("Unsupported scoped upsert target");
+      const partitionedConflict = ["proposal_id", ...conflictColumns.split(",").map((column) => column.trim())].join(",");
+      return `INSERT INTO mcp_stage_${table} (proposal_id,${columns}) VALUES ('${stageId}',${values}) ON CONFLICT(${partitionedConflict}) DO UPDATE SET ${assignments}`;
+    }
     const match = /^(INSERT(?: OR IGNORE)? INTO) (\w+)\s*\(([^)]+)\)\s*VALUES\s*\(([\s\S]+)\)$/i.exec(sql);
     if (match && names.has(match[2])) return `${match[1]} mcp_stage_${match[2]} (proposal_id,${match[3]}) VALUES ('${stageId}',${match[4]})`;
     const conditional = /^(INSERT INTO) (\w+)\s*\(([^)]+)\)\s*(SELECT\s+[\s\S]+)$/i.exec(sql);

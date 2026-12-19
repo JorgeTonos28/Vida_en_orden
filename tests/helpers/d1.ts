@@ -1,13 +1,16 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
-import { MCP_SCHEMA_MANIFEST } from "../../lib/mcp/schema/manifest.generated.ts";
+import { MCP_SCHEMA_MANIFEST, MCP_SCHEMA_PREFIX_DIGESTS } from "../../lib/mcp/schema/manifest.generated.ts";
 
 export function testDatabase(through = Number.POSITIVE_INFINITY, transform?: (file:string,sql:string)=>string) {
   const sqlite = new DatabaseSync(":memory:");
   const migrations = readdirSync(new URL("../../drizzle/", import.meta.url)).filter((file) => /^\d{4}_.+\.sql$/.test(file) && Number(file.slice(0,4))<=through).sort();
   for (const file of migrations) {const sql=readFileSync(new URL(`../../drizzle/${file}`, import.meta.url), "utf8");sqlite.exec(transform?transform(file,sql):sql);}
   if (migrations.includes("0019_bizarre_sister_grimm.sql")) {
-    sqlite.prepare("INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,?,?,1,'synthetic-owner')").run(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest);
+    const installedVersion = Math.max(...MCP_SCHEMA_MANIFEST.sourceMigrations.filter(file => migrations.includes(file)).map(file => Number(file.slice(0, 4))));
+    const digest = MCP_SCHEMA_PREFIX_DIGESTS[String(installedVersion) as keyof typeof MCP_SCHEMA_PREFIX_DIGESTS];
+    if (!digest) throw new Error(`Missing synthetic manifest prefix ${installedVersion}.`);
+    sqlite.prepare("INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by) VALUES(1,?,?,1,'synthetic-owner')").run(installedVersion, digest);
   }
   const sync = Symbol("synchronous-test-execution");
   let fail: ((sql: string) => boolean) | undefined;
@@ -18,7 +21,9 @@ export function testDatabase(through = Number.POSITIVE_INFINITY, transform?: (fi
     const wrapped = {
       [sync]() {
         if (fail?.(sql)) throw new Error("Injected batch failure");
-        return { results: getStatement().all(...values).map((row) => ({ ...row })), success: true, meta: {} };
+        const results = getStatement().all(...values).map((row) => ({ ...row }));
+        const changes = Number(sqlite.prepare("SELECT changes() AS changes").get()?.changes || 0);
+        return { results, success: true, meta: { changes } };
       },
       bind(...input: unknown[]) { values = input as SQLInputValue[]; return this; },
       async first<T>(column?: string) {

@@ -45,7 +45,7 @@ export function classifyProposalRisk(input: {
   if ((input.registryRisk ?? []).includes("R3")) return "R3";
   if (actions.length >= R3_MASS_ACTION_COUNT || changes.length >= R3_MASS_CHANGED_ROWS) return "R3";
   if (changes.some(({ before, after }) => before !== null && after === null)) return "R3";
-  if (changes.some((change) => change.table === "finance_accounts" && changedColumns(change).some((key)=>["name","type","opening_balance_minor","opening_balance_date","archived","bank_name"].includes(key)))) return "R3";
+  if (changes.some((change) => change.table === "finance_accounts" && changedColumns(change).some((key)=>["name","type","opening_balance_minor","opening_balance_date","archived","bank_name","safety_buffer_minor"].includes(key)))) return "R3";
   if (changes.some((change) => change.table === "finance_settings" && change.before !== null && changedColumns(change).some((key)=>key!=="updated_at"))) return "R3";
   if (actions.some(({ kind }) => irreversibleKinds.test(kind) || sensitiveKinds.has(kind))) return "R3";
   const amounts = actions.flatMap(({ input: actionInput }) => numericAmounts(actionInput));

@@ -14,10 +14,37 @@ export type TransferFeeSettings = {
   transferAchRateBps: number;
   transferLbtrSurchargeMinor: number;
   transferBankFees: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }>;
+  bankTransferFees?: Record<string, { sameBankRateBps?: number; default?: { achRateBps: number; lbtrSurchargeMinor: number }; destinations?: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }> }>;
 };
+
+export type TransferFeeTerms = { rateBps: number; surchargeMinor: number };
 
 export function normalizeBankName(value: string | null | undefined) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase();
+}
+
+export function transferFeeTermsFor(
+  mode: string,
+  sourceBank: string | null | undefined,
+  destinationBank: string | null | undefined,
+  settings: TransferFeeSettings,
+  sourceBankId?: string | null,
+  destinationBankId?: string | null,
+): TransferFeeTerms {
+  const source = sourceBankId ? settings.bankTransferFees?.[sourceBankId] : undefined;
+  const destinationOverride = destinationBankId ? source?.destinations?.[destinationBankId] : undefined;
+  if (mode === "same_bank") return { rateBps: Math.max(0, source?.sameBankRateBps ?? settings.transferSameBankRateBps), surchargeMinor: 0 };
+  const profile = Object.entries(settings.transferBankFees || {}).find(([name]) => normalizeBankName(name) === normalizeBankName(destinationBank));
+  const bankProfile = destinationOverride ?? source?.default;
+  const achRateBps = bankProfile?.achRateBps ?? profile?.[1].achRateBps ?? settings.transferAchRateBps ?? 0;
+  const surchargeMinor = mode === "lbtr" ? Math.max(0, bankProfile?.lbtrSurchargeMinor ?? profile?.[1].lbtrSurchargeMinor ?? settings.transferLbtrSurchargeMinor ?? 0) : 0;
+  return { rateBps: Math.max(0, achRateBps), surchargeMinor };
+}
+
+export function transferFeeFromTerms(amountMinor: number, terms: TransferFeeTerms) {
+  const amount = Math.max(0, Math.round(amountMinor || 0));
+  const percentageMinor = Math.max(0, Math.round(amount * Math.max(0, terms.rateBps || 0) / 10_000));
+  return percentageMinor + Math.max(0, Math.round(terms.surchargeMinor || 0));
 }
 
 export function transferFeeFor(
@@ -26,14 +53,10 @@ export function transferFeeFor(
   destinationBank: string | null | undefined,
   amountMinor: number,
   settings: TransferFeeSettings,
+  sourceBankId?: string | null,
+  destinationBankId?: string | null,
 ) {
-  const amount = Math.max(0, Math.round(amountMinor || 0));
-  const percent = (rateBps: number) => Math.max(0, Math.round(amount * Math.max(0, rateBps || 0) / 10_000));
-  if (mode === "same_bank") return percent(settings.transferSameBankRateBps);
-  const profile = Object.entries(settings.transferBankFees || {}).find(([name]) => normalizeBankName(name) === normalizeBankName(destinationBank));
-  const achRateBps = profile?.[1].achRateBps ?? settings.transferAchRateBps ?? 0;
-  if (mode === "lbtr") return percent(achRateBps) + Math.max(0, profile?.[1].lbtrSurchargeMinor ?? settings.transferLbtrSurchargeMinor ?? 0);
-  return percent(achRateBps);
+  return transferFeeFromTerms(amountMinor, transferFeeTermsFor(mode, sourceBank, destinationBank, settings, sourceBankId, destinationBankId));
 }
 
 /** Parse user-entered DOP amounts without binary-float rounding. */
@@ -201,15 +224,26 @@ export function calculateCommitments(input: {
   const obligationProvision = new Map<string, number>();
   for (const occurrence of input.obligationOccurrences) {
     const obligation = obligationById.get(occurrence.obligationId);
-    if (!obligation || !obligationActiveForMonth(obligation, input.month) || obligation.kind !== "expense" || !occurrence.dueDate.startsWith(input.month) || occurrence.status === "cancelled") continue;
-    obligationsDueThisMonth.add(obligation.id);
-    if (input.throughDate && occurrence.dueDate > input.throughDate) continue;
+    if (!obligation || obligation.kind !== "expense") continue;
+    const dueThisMonth = occurrence.dueDate.startsWith(input.month);
     const paidThisMonth = input.obligationPayments
       .filter((payment) => payment.status === "confirmed" && payment.occurrenceId === occurrence.id && payment.occurredOn.startsWith(input.month))
       .reduce((sum, payment) => sum + payment.amountMinor, 0);
-    const remaining = occurrence.status === "paid" ? 0 : Math.max(0, occurrence.expectedMinor - occurrence.paidMinor);
+    const activeForDueMonth = dueThisMonth && obligationActiveForMonth(obligation, input.month);
+    const settledHistory = occurrence.paidMinor > 0 && (occurrence.status === "paid" || occurrence.status === "cancelled");
+    if (!activeForDueMonth && !settledHistory && paidThisMonth <= 0) continue;
+    if (activeForDueMonth) obligationsDueThisMonth.add(obligation.id);
+    if (input.throughDate && dueThisMonth && occurrence.dueDate > input.throughDate && paidThisMonth <= 0) continue;
+    // A closed one-time obligation remains part of its paid month’s budget,
+    // while its inactive status continues to prevent future reservations.
+    // Late or early payments use the confirmed transaction month; an unpaid
+    // remainder is projected only in the active obligation’s due month.
+    const remaining = activeForDueMonth && occurrence.status !== "paid" && occurrence.status !== "cancelled"
+      ? Math.max(0, occurrence.expectedMinor - occurrence.paidMinor)
+      : 0;
     const categoryId = obligation.categoryId || "";
-    obligationProvision.set(categoryId, (obligationProvision.get(categoryId) || 0) + remaining + paidThisMonth);
+    const provision = remaining + paidThisMonth;
+    if (provision > 0) obligationProvision.set(categoryId, (obligationProvision.get(categoryId) || 0) + provision);
   }
 
   const goalById = new Map(input.goals.map((goal) => [goal.id, goal]));

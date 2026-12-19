@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deriveTaskForecasts } from "../lib/task-financial-planning.ts";
+import { deriveTaskForecasts, taskBudgetAdjustmentPending } from "../lib/task-financial-planning.ts";
 import { emptyFinance, type Task } from "../lib/app-types.ts";
 import { calculateFinanceAvailabilityAtDate } from "../lib/finance-availability.ts";
 
@@ -45,6 +45,27 @@ test("a completed task keeps an explicit zero-forecast row when assigned budget 
   assert.equal(result.forecasts[0]?.unbudgetedMinor, 0);
   assert.equal(result.forecasts[0]?.adjustmentPending, true);
   assert.equal(result.totalUnbudgetedMinor, 0);
+});
+
+test("same-month rescheduling and a covered estimate overrun do not create review alerts", () => {
+  const allocation = { id: "link-1", taskId: "task-1", budgetId: "budget-1", amountMinor: 10_000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a" };
+  assert.equal(taskBudgetAdjustmentPending(task({ scheduledDate: "2026-12-16" }), [allocation]), false);
+  assert.equal(taskBudgetAdjustmentPending(task({ done: true, estimatedExpenseMinor: 5_000 }), [allocation], { spendByMonth: { "2026-12": 10_000 } }), false,
+    "actual execution can exceed the original estimate while the historical budget portion fully covers it");
+});
+
+test("a real stale-month remainder stays reviewable while settled historical coverage does not", () => {
+  const moved = task({ scheduledDate: "2027-01-05" });
+  const allocation = { id: "link-1", taskId: "task-1", budgetId: "budget-1", amountMinor: 10_000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a" };
+  assert.equal(taskBudgetAdjustmentPending(moved, [allocation], { spendByMonth: { "2026-12": 4_000 } }), true);
+  assert.equal(taskBudgetAdjustmentPending(moved, [allocation], { spendByMonth: { "2026-12": 10_000 } }), false);
+});
+
+test("an explicit review marker survives unrelated edits until the review action resolves it", () => {
+  const taskWithReview = task({ expenseAdjustmentPending: true });
+  const allocation = { id: "link-1", taskId: "task-1", budgetId: "budget-1", amountMinor: 10_000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a" };
+  assert.equal(taskBudgetAdjustmentPending(taskWithReview, [allocation], { deriveFromLinks: false }), true);
+  assert.equal(taskBudgetAdjustmentPending({ ...taskWithReview, expenseAdjustmentPending: false }, [allocation], { deriveFromLinks: false }), false);
 });
 
 test("monthless tasks remain in a separate pool and consider explicit linked allocations", () => {

@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { testDatabase } from "./helpers/d1.ts";
@@ -290,6 +291,7 @@ test("R2 financiero sintético ejecuta desde MCP con datos completos dentro del 
     const date = today;
     f.db.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at,bank_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
       .run("synthetic-account", owner.userId, "Cuenta sintética", "cash", "DOP", 20_000_000, date, 0, date, date, "");
+    seedFinanceSpace(f.db.sqlite,owner.userId,["synthetic-account"]);
     const grant = await f.grantTemporary();
     assert.ok(grant.authorization.expiresAt > Date.now());
     const plan = asPlan(await f.mcpCall("prepare_change_plan", { actions: [{ actionId: "r2-expense", kind: "finance.transaction.create", input: {
@@ -311,6 +313,7 @@ test("R3 sin aprobación específica se rechaza; la firma WebAuthn exacta permit
     const date = today;
     f.db.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at,bank_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
       .run("synthetic-r3-account", owner.userId, "Cuenta R3 sintética", "cash", "DOP", 20_000_000, date, 0, date, date, "");
+    seedFinanceSpace(f.db.sqlite,owner.userId,["synthetic-r3-account"]);
     const plan = asPlan(await f.mcpCall("prepare_change_plan", { actions: [{ actionId: "r3-expense", kind: "finance.transaction.create", input: {
       type: "expense", accountId: "synthetic-r3-account", amountMinor: 6_000_000, occurredOn: date, description: "Gasto sintético R3",
     } }] }));

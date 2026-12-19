@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { testDatabase } from "./helpers/d1.ts";
 import { runWithDomainDatabase } from "../lib/domain/context.ts";
-import { assertRestorableLogicalBackup, logicalBackupCoverage } from "../lib/backup/logical.ts";
+import { assertRestorableLogicalBackup, assertRestorableLogicalBackupReferences, logicalBackupCoverage } from "../lib/backup/logical.ts";
 import { v2Action, v2StateFor } from "../lib/domain/v2-service.ts";
 import { action as homeAction } from "../lib/domain/home-service.ts";
 
@@ -19,6 +19,13 @@ type SyntheticBackup = {
   shopping: { available: boolean; products: Array<Record<string, unknown>>; brands: unknown[] };
   finance: {
     accounts: Array<Record<string, unknown>>;
+    banks: Array<Record<string, unknown>>;
+    spaces: Array<Record<string, unknown>>;
+    spaceAccounts: Array<Record<string, unknown>>;
+    spaceBudgetAllocations: Array<Record<string, unknown>>;
+    selectedSpaceId: string | null;
+    defaultSpaceId: string | null;
+    spaceSchemaReady: boolean;
     categories: Array<Record<string, unknown>>;
     concepts: Array<Record<string, unknown>>;
     conceptCategories: Array<Record<string, unknown>>;
@@ -44,9 +51,19 @@ function emptyBackup(): SyntheticBackup {
     tasks: [],
     shopping: { available: true, products: [] as Array<Record<string, unknown>>, brands: [] },
     finance: {
-      accounts: [{ id: "account-restored", name: "Synthetic account", type: "bank", openingBalanceMinor: 0, openingBalanceDate: "2026-01-01" }],
+      accounts: [{ id: "account-restored", name: "Synthetic account", type: "bank", bankName: "Synthetic Bank", bankId: "bank-restored", holderName: "Synthetic Holder", holderIdentification: "000-0000000-0", accountNumber: "000000000000", accountType: "savings", currency: "DOP", openingBalanceMinor: 0, openingBalanceDate: "2026-01-01" }],
+      banks: [
+        { id: "bank-restored", displayName: "Synthetic Bank", active: true, transferFees: { sameBankRateBps: 10, default: { achRateBps: 25, lbtrSurchargeMinor: 150 }, destinations: { "bank-destination": { achRateBps: 40, lbtrSurchargeMinor: 220 } } } },
+        { id: "bank-destination", displayName: "Synthetic Destination", active: true, transferFees: {} },
+      ],
+      spaces: [{ id: "space-restored", name: "Synthetic personal", active: true, safetyBufferMinor: 500, accountIds: ["account-restored"] }],
+      spaceAccounts: [],
+      spaceBudgetAllocations: [{ id: "budget-restored", month: "2026-12", categoryId: "category-0", assignedMinor: 4000, concept: "Synthetic allocation", allocationType: "base", conceptId: null, sourceTaskId: null, spaceId: "space-restored" }],
+      selectedSpaceId: "space-restored",
+      defaultSpaceId: "space-restored",
+      spaceSchemaReady: true,
       categories: Array.from({ length: 49 }, (_, index) => ({ id: `category-${index}`, name: `Synthetic category ${index}`, kind: "expense", color: "#2463eb" })),
-      concepts: [{ id: "concept-restored", concept: "Synthetic concept", active: true }],
+    concepts: [{ id: "concept-restored", concept: "Synthetic concept", active: true }],
       conceptCategories: Array.from({ length: 49 }, (_, index) => ({ id: `relation-${index}`, conceptId: "concept-restored", categoryId: `category-${index}`, active: index % 2 === 0 })),
     transactions: [], distributions: [], budgets: [], budgetAllocations: [], taskBudgetAllocations: [], obligations: [], occurrences: [], goals: [], goalEntries: [],
       settings: { timezone: "America/Santo_Domingo", safetyBufferMinor: 0, transferSameBankRateBps: 0, transferAchRateBps: 0, transferLbtrSurchargeMinor: 0 },
@@ -85,6 +102,25 @@ test("el JSON conserva el alcance del propietario y exporta toda su auditoría s
   } finally { fixture.close(); }
 });
 
+test("el respaldo incluye todas las cuentas y obligaciones aunque haya un espacio seleccionado", async () => {
+  const fixture = testDatabase();
+  try {
+    const created = "2026-12-01T00:00:00.000Z";
+    for (const id of ["a", "b"]) {
+      fixture.sqlite.prepare("INSERT INTO finance_spaces(id,owner_id,name,active,created_at,updated_at) VALUES(?,?,?,1,?,?)").run(`space-${id}`, owner, `Space ${id}`, created, created);
+      fixture.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,'cash',0,'2026-12-01',?,?)").run(`account-${id}`, owner, `Account ${id}`, created, created);
+      fixture.sqlite.prepare("INSERT INTO finance_space_accounts(id,owner_id,space_id,account_id,created_at) VALUES(?,?,?,?,?)").run(`assignment-${id}`, owner, `space-${id}`, `account-${id}`, created);
+    }
+    fixture.sqlite.prepare("INSERT INTO finance_space_preferences(owner_id,selected_space_id,default_space_id,updated_at) VALUES(?,?,?,?)").run(owner,"space-a","space-a",created);
+    const normal = await at(fixture, () => v2StateFor(owner));
+    const backup = await at(fixture, () => v2StateFor(owner, { includeAllAuditsForBackup: true, includeAllFinanceSpacesForBackup: true }));
+    assert.equal(normal.finance.accounts.length, 1);
+    assert.deepEqual(backup.finance.accounts.map(row => row.id).sort(), ["account-a", "account-b"]);
+    assert.equal(backup.finance.selectedSpaceId, "space-a");
+    assert.doesNotThrow(() => assertRestorableLogicalBackupReferences({areas:[],projects:[],tasks:[],events:[],finance:backup.finance}));
+  } finally { fixture.close(); }
+});
+
 test("la restauración conserva las 49 relaciones concepto–categoría y la auditoría existente", async () => {
   const fixture = testDatabase();
   try {
@@ -104,6 +140,7 @@ test("la restauración lógica conserva clasificación, repartos, modos y campos
     const backup = emptyBackup();
     backup.tasks.push({ id: "task-restored", title: "Synthetic task", estimatedExpenseMinor: 24500, expenseCategoryId: "category-0", expenseConceptId: "concept-restored", expenseAdjustmentPending: true });
     backup.finance.transactions.push({ id: "transaction-restored", type: "expense", accountId: "account-restored", amountMinor: 1200, occurredOn: "2026-12-01", status: "confirmed", categoryId: "category-0", conceptId: "concept-restored", detail: "Synthetic detail", conceptReviewStatus: "reviewed", distributionRevision: "revision-restored", distributions: [{ id: "distribution-restored-1", categoryId: "category-0", conceptId: "concept-restored", amountMinor: 700, detail: "Synthetic line one", taskId: "task-restored", projectId: null }, { id: "distribution-restored-2", categoryId: "category-2", conceptId: "concept-restored", amountMinor: 500, detail: "Synthetic line two", taskId: null, projectId: null }], rechargeTaxMinor: 0, createdAt: "2026-12-01T12:00:00.000Z" });
+    backup.finance.spaceBudgetAllocations = [];
     backup.finance.budgetAllocations.push({ id: "budget-restored", month: "2026-12", categoryId: "category-0", assignedMinor: 24500, concept: "Synthetic concept", allocationType: "base", conceptId: "concept-restored", sourceTaskId: "task-restored" });
     backup.finance.taskBudgetAllocations.push({ id: "task-budget-restored", taskId: "task-restored", budgetId: "budget-restored", amountMinor: 24500 });
     backup.finance.obligations.push({ id: "obligation-restored", title: "Synthetic obligation", concept: "Synthetic obligation", kind: "expense", expectedAmountMinor: 9000, reservedMinor: 0, accountId: "account-restored", categoryId: "category-0", frequency: "once", coveredByBudget: false, reserveMonth: "", incomePaymentMode: "variable", expensePaymentMode: "variable", incomeReliable: false, nextDueDate: "2026-12-10", active: false, stoppedFromMonth: "2027-01" });
@@ -127,13 +164,31 @@ test("la restauración lógica conserva clasificación, repartos, modos y campos
   } finally { fixture.close(); }
 });
 
+test("el respaldo lógico conserva bancos, comisiones, detalles de cuenta y espacios financieros", async () => {
+  const fixture = testDatabase();
+  try {
+    const backup = emptyBackup();
+    await at(fixture, () => v2Action(owner, { action: "backup.restoreV2", data: backup }));
+    const account = fixture.sqlite.prepare("SELECT bank_id,holder_name,holder_identification,account_number,account_type,currency FROM finance_accounts WHERE id='account-restored'").get() as Record<string, unknown>;
+    assert.deepEqual({ ...account }, { bank_id: "bank-restored", holder_name: "Synthetic Holder", holder_identification: "000-0000000-0", account_number: "000000000000", account_type: "savings", currency: "DOP" });
+    assert.equal(fixture.sqlite.prepare("SELECT normalized FROM finance_banks WHERE id='bank-restored'").get()?.normalized, "synthetic bank");
+    const feeProfile = JSON.parse(String(fixture.sqlite.prepare("SELECT transfer_fees_json FROM finance_banks WHERE id='bank-restored'").get()?.transfer_fees_json));
+    assert.deepEqual(feeProfile, { sameBankRateBps: 10, default: { achRateBps: 25, lbtrSurchargeMinor: 150 }, destinations: { "bank-destination": { achRateBps: 40, lbtrSurchargeMinor: 220 } } });
+    assert.equal(fixture.sqlite.prepare("SELECT account_id FROM finance_space_accounts WHERE space_id='space-restored'").get()?.account_id, "account-restored");
+    assert.equal(fixture.sqlite.prepare("SELECT default_space_id,selected_space_id FROM finance_space_preferences WHERE owner_id=?").get(owner)?.default_space_id, "space-restored");
+    assert.equal(fixture.sqlite.prepare("SELECT space_id FROM finance_budgets WHERE id='budget-restored'").get()?.space_id, "space-restored");
+    assert.equal((await at(fixture, () => v2StateFor(owner))).finance.selectedSpaceId, "space-restored");
+    assert.equal(fixture.sqlite.prepare("PRAGMA foreign_key_check").all().length, 0);
+  } finally { fixture.close(); }
+});
+
 test("una relación inválida o un fallo del lote no deja una restauración financiera parcial", async () => {
   const fixture = testDatabase();
   try {
     seedExistingConceptAndAudit(fixture);
     const invalid = emptyBackup();
     invalid.finance.conceptCategories[0].categoryId = "missing-category";
-    await assert.rejects(() => at(fixture, () => v2Action(owner, { action: "backup.restoreV2", data: invalid })), /relaciones de conceptos|referencias inexistentes/i);
+    await assert.rejects(() => at(fixture, () => v2Action(owner, { action: "backup.restoreV2", data: invalid })), /relaciones de conceptos|referencias inexistentes|no pertenece a este respaldo/i);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM finance_categories WHERE owner_id=? AND id='category-old'").get(owner)?.n, 1);
 
     fixture.failWhen((sql) => sql.startsWith("INSERT INTO finance_concept_categories"));
@@ -141,6 +196,35 @@ test("una relación inválida o un fallo del lote no deja una restauración fina
     fixture.failWhen();
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM finance_categories WHERE owner_id=? AND id='category-old'").get(owner)?.n, 1);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM finance_concept_categories WHERE owner_id=? AND id='relation-old'").get(owner)?.n, 1);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE owner_id=? AND id='audit-before'").get(owner)?.n, 1);
+  } finally { fixture.close(); }
+});
+
+test("la validación previa rechaza referencias fuera del respaldo antes de reemplazar datos del espacio", async () => {
+  const fixture = testDatabase();
+  try {
+    fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,updated_at) VALUES(?,?,?,?)")
+      .run("preserved-task", owner, "Preserved synthetic task", "2026-01-01");
+    const invalid = emptyBackup();
+    invalid.tasks.push({ id: "new-task", title: "Synthetic task", areaId: "area-from-another-space" });
+    assert.throws(() => assertRestorableLogicalBackupReferences(invalid), /área que no pertenece a este respaldo/i);
+    await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "validateBackup", data: invalid }));
+    await assert.rejects(() => at(fixture, () => v2Action(owner, { action: "backup.validateV2", data: invalid })), /área que no pertenece a este respaldo/i);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM home_tasks WHERE id='preserved-task'").get()?.n, 1);
+  } finally { fixture.close(); }
+});
+
+test("las acciones de prevalidación del respaldo no cambian el estado del espacio", async () => {
+  const fixture = testDatabase();
+  try {
+    seedExistingConceptAndAudit(fixture);
+    fixture.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,updated_at) VALUES(?,?,?,?)")
+      .run("preserved-task", owner, "Preserved synthetic task", "2026-01-01");
+    const backup = emptyBackup();
+    await at(fixture, () => homeAction(owner, "Synthetic owner", { action: "validateBackup", data: backup }));
+    await at(fixture, () => v2Action(owner, { action: "backup.validateV2", data: backup }));
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM home_tasks WHERE id='preserved-task'").get()?.n, 1);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM finance_categories WHERE owner_id=? AND id='category-old'").get(owner)?.n, 1);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE owner_id=? AND id='audit-before'").get(owner)?.n, 1);
   } finally { fixture.close(); }
 });

@@ -24,11 +24,12 @@ test("recarga usa centavos enteros, porcentaje en puntos básicos y redondeo hal
 
 async function setup(f: ReturnType<typeof domainFixture>) {
   const result = await f.run([
-    action("account", "finance.account.create", { name: "Synthetic recharge bank", type: "bank", bankName: "Synthetic Bank", openingBalanceMinor: 500_000, openingBalanceDate: "2026-11-01" }),
+    action("space", "finance.space.create", { name: "Synthetic recharge space" }),
+    action("account", "finance.account.create", { name: "Synthetic recharge bank", type: "bank", bankName: "Synthetic Bank", openingBalanceMinor: 500_000, openingBalanceDate: "2026-11-01", spaceId: { $ref: "space" } }),
     action("category", "finance.category.create", { name: "Synthetic telecom", kind: "expense" }),
-    action("budget", "finance.budget.set", { month: "2026-11", categoryId: { $ref: "category" }, assignedMinor: 400_000 }),
+    action("budget", "finance.budget.set", { month: "2026-11", categoryId: { $ref: "category" }, assignedMinor: 400_000, spaceId: { $ref: "space" } }),
   ]);
-  return { accountId: result.receipt.results[0].entityId!, categoryId: result.receipt.results[1].entityId! };
+  return { spaceId: result.receipt.results[0].entityId!, accountId: result.receipt.results[1].entityId!, categoryId: result.receipt.results[2].entityId! };
 }
 
 test("recarga registra principal, tasa histórica y componentes en un solo gasto conciliable", async () => {
@@ -131,9 +132,9 @@ test("tasa cero y 0.25 %, corrección manual, preservación histórica, comisió
 test("MCP conserva el riesgo R2 y rechaza categorías ausentes y cuentas que no son bancarias", async () => {
   const f = domainFixture();
   try {
-    const { accountId, categoryId } = await setup(f);
+    const { spaceId, accountId, categoryId } = await setup(f);
     assert.equal(actionRegistry.get("finance.transaction.create")?.risk, "R2");
-    const cash = await f.run([action("cash", "finance.account.create", { name: "Synthetic cash", type: "cash", bankName: "", openingBalanceMinor: 0, openingBalanceDate: "2026-11-01" })]);
+    const cash = await f.run([action("cash", "finance.account.create", { name: "Synthetic cash", type: "cash", bankName: "", openingBalanceMinor: 0, openingBalanceDate: "2026-11-01", spaceId })]);
     const cashId = cash.receipt.results[0].entityId!;
     await assert.rejects(() => f.engine.prepare([action("missing-category", "finance.transaction.create", {
       type: "expense", accountId, amountMinor: 1000, occurredOn: date, description: "Synthetic invalid recharge", paymentMethod: "recharge",
@@ -148,9 +149,11 @@ test("MCP conserva el riesgo R2 y rechaza categorías ausentes y cuentas que no 
 test("el cierre de cuenta reconoce también el impuesto y no deja un saldo residual", async () => {
   const f = domainFixture();
   try {
+    const space = await f.run([action("space", "finance.space.create", { name: "Synthetic archive space" })]);
+    const spaceId = space.receipt.results[0].entityId!;
     const category = await f.run([action("category", "finance.category.create", { name: "Synthetic archive telecom", kind: "expense" })]);
     const categoryId = category.receipt.results[0].entityId!;
-    const account = await f.run([action("account", "finance.account.create", { name: "Synthetic fully debited bank", type: "bank", bankName: "Synthetic Bank", openingBalanceMinor: 100_200, openingBalanceDate: "2026-11-01" })]);
+    const account = await f.run([action("account", "finance.account.create", { name: "Synthetic fully debited bank", type: "bank", bankName: "Synthetic Bank", openingBalanceMinor: 100_200, openingBalanceDate: "2026-11-01", spaceId })]);
     const accountId = account.receipt.results[0].entityId!;
     await f.run([action("recharge", "finance.transaction.create", { type: "expense", accountId, amountMinor: 100_000, occurredOn: date, categoryId, description: "Synthetic fully debited recharge", paymentMethod: "recharge" })]);
     const reads = createMcpReadService(f.database, actor, () => new Date("2026-12-02T12:00:00.000Z"));

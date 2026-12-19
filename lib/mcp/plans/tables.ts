@@ -56,8 +56,21 @@ export const BUSINESS_TABLES = [
       "archived",
       "created_at",
       "updated_at",
-      "bank_name"
+      "bank_name",
+      "bank_id",
+      "holder_name",
+      "holder_identification",
+      "account_number",
+      "account_type",
+      "safety_buffer_minor"
     ],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "finance_banks",
+    "columns": ["id", "owner_id", "display_name", "normalized", "active", "transfer_fees_json", "created_at", "updated_at"],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
     "shared": false
@@ -75,7 +88,9 @@ export const BUSINESS_TABLES = [
       "concept",
       "allocation_type",
       "concept_id",
-      "source_task_id"
+      "source_task_id",
+      "space_id",
+      "allocation_detail"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -154,7 +169,8 @@ export const BUSINESS_TABLES = [
       "updated_at",
       "category_id",
       "covered_by_budget",
-      "used_minor"
+      "used_minor",
+      "space_id"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -200,7 +216,8 @@ export const BUSINESS_TABLES = [
       "income_payment_mode",
       "expense_payment_mode",
       "stopped_from_month",
-      "income_reliable"
+      "income_reliable",
+      "space_id"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -224,6 +241,27 @@ export const BUSINESS_TABLES = [
       "recharge_tax_rate_bps"
     ],
     "primaryKey": "owner_id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "finance_space_accounts",
+    "columns": ["id", "owner_id", "space_id", "account_id", "created_at"],
+    "primaryKey": "id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "finance_space_preferences",
+    "columns": ["owner_id", "default_space_id", "selected_space_id", "updated_at"],
+    "primaryKey": "owner_id",
+    "scopeColumn": "owner_id",
+    "shared": false
+  },
+  {
+    "name": "finance_spaces",
+    "columns": ["id", "owner_id", "name", "safety_buffer_minor", "active", "created_at", "updated_at"],
+    "primaryKey": "id",
     "scopeColumn": "owner_id",
     "shared": false
   },
@@ -259,7 +297,15 @@ export const BUSINESS_TABLES = [
       "concept_id",
       "detail",
       "concept_review_status",
-      "distribution_revision"
+      "distribution_revision",
+      "source_account_name_snapshot",
+      "source_bank_name_snapshot",
+      "source_bank_id_snapshot",
+      "destination_account_name_snapshot",
+      "destination_bank_name_snapshot",
+      "destination_bank_id_snapshot",
+      "transfer_fee_rate_bps_snapshot",
+      "transfer_fee_surcharge_minor_snapshot"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",
@@ -381,7 +427,8 @@ export const BUSINESS_TABLES = [
       "estimated_expense_minor",
       "expense_category_id",
       "expense_concept_id",
-      "expense_adjustment_pending"
+      "expense_adjustment_pending",
+      "finance_space_id"
     ],
     "primaryKey": "id",
     "scopeColumn": "user_id",
@@ -612,6 +659,7 @@ export const BUSINESS_TABLES = [
       "name",
       "status",
       "is_template",
+      "planned_for",
       "last_used_at",
       "created_at",
       "updated_at"
