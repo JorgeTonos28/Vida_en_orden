@@ -15,12 +15,18 @@ import type { Row, Snapshot } from "../../lib/mcp/plans/types.ts";
 
 /** Every key, signature, grant, identity and record in this scenario is synthetic. */
 export async function businessRoundTrip(database:D1Database){
- const actor={userId:"synthetic-complete-owner",email:"owner@example.test",fullName:null},origin="https://approval.example.test",key=credential(actor.userId),now=new Date(),date=dateInTimeZone(now,"America/Santo_Domingo"),month=date.slice(0,7);
+ const actor={userId:"synthetic-complete-owner",email:"owner@example.test",fullName:null},origin="https://approval.example.test",key=credential(actor.userId);let now=new Date();const date=dateInTimeZone(now,"America/Santo_Domingo"),month=date.slice(0,7);
  await initializeRuntimeMetadata(database,actor.userId,now.getTime());
  const installation=(await runtimeMetadata(database))!,context={projectId:"synthetic-qa-complete",origin,releaseId:"c".repeat(40)};
- const grant:QaExecutionGrant={audience:"vida-en-orden/qa-execution/v1",dataClass:"synthetic-qa",projectId:context.projectId,origin,releaseId:context.releaseId,ownerId:actor.userId,installationId:installation.installation_id,catalogDigest:await executionCatalogDigest(actionRegistry),issuedAt:Date.now()-1000,expiresAt:Date.now()+14*60_000,nonce:"synthetic-complete-"+"x".repeat(32)};
- const serializedPermit=JSON.stringify({grant,proof:key.assertion(await qaExecutionChallenge(grant))});
- const engine=new ProposalEngine(database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),executionEnabled:true,now:()=>now,authorizeExecution:async()=>authorizeQaExecution({serializedPermit,context,actor,installation:await runtimeMetadata(database),approvalOrigin:origin,credentials:[key.pin],registry:actionRegistry})});
+ const catalogDigest=await executionCatalogDigest(actionRegistry);
+ const engine=new ProposalEngine(database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),executionEnabled:true,now:()=>now,authorizeExecution:async()=>{
+  // D1 enforces proposal expiry against SQLite wall time. Advance the fake
+  // clock and issue a fresh short-lived synthetic grant for each operation;
+  // freezing one clock for this long roundtrip incorrectly expires later steps.
+  const issuedAt=Date.now()-1000,grant:QaExecutionGrant={audience:"vida-en-orden/qa-execution/v1",dataClass:"synthetic-qa",projectId:context.projectId,origin,releaseId:context.releaseId,ownerId:actor.userId,installationId:installation.installation_id,catalogDigest,issuedAt,expiresAt:issuedAt+14*60_000,nonce:"synthetic-complete-"+crypto.randomUUID()};
+  const serializedPermit=JSON.stringify({grant,proof:key.assertion(await qaExecutionChallenge(grant))});
+  return authorizeQaExecution({serializedPermit,context,actor,installation:await runtimeMetadata(database),approvalOrigin:origin,credentials:[key.pin],registry:actionRegistry});
+ }});
  const reads=createMcpReadService(database,actor,()=>now),covered=new Set<string>();let steps=0;
  const snapshot=async():Promise<Snapshot>=>{
   const results=await database.batch(BUSINESS_TABLES.map(t=>database.prepare(`SELECT ${t.columns.join(",")} FROM ${t.name} ORDER BY ${t.primaryKey}`)));
@@ -28,6 +34,7 @@ export async function businessRoundTrip(database:D1Database){
  };
  const normalized=(value:Snapshot)=>canonicalize(Object.fromEntries(BUSINESS_TABLES.map(t=>[t.name,value[t.name].map(canonicalize).sort()])));
  async function step(kind:string,input:Record<string,unknown>){
+  now=new Date();
   const before=await snapshot(),plan=await engine.prepare([{actionId:"operation",kind,input}],`synthetic-step-${++steps}`);
   assert.equal(normalized(await snapshot()),normalized(before),kind+": prepare changed business");
   const challenge=await engine.requestApproval(plan.proposalId);await engine.approve(plan.proposalId,challenge.challenge,key.assertion(challenge.challenge));
