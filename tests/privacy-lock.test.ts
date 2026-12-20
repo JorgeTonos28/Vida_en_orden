@@ -103,6 +103,30 @@ test("privacy requires separate, device-bound app and Finance WebAuthn sessions"
   } finally { f.close(); }
 });
 
+test("la comprobación de privacidad para exportar un respaldo puede ser estrictamente de solo lectura", async () => {
+  const f = fixture();
+  try {
+    const initial = await f.bootstrap();
+    const app = await f.unlock(initial, "app");
+    const finance = await f.unlock(app, "finance");
+    const now = 1_800_000_060_000;
+    f.clock(now);
+    const beforeDevice = f.sqlite.prepare("SELECT last_seen_at FROM privacy_devices WHERE owner_id=?").get(owner.userId) as { last_seen_at: number };
+    const beforeSessions = f.sqlite.prepare("SELECT level,last_activity_at FROM privacy_sessions WHERE owner_id=? ORDER BY level").all(owner.userId) as { level: string; last_activity_at: number }[];
+    const request = new Request(`${origin}/api/backup`, { headers: { ...identity, cookie: finance.cookie } });
+
+    const readOnlyAccess = await privacyAccess(request, f.database, { ownerPolicy, origin, now, readOnly: true });
+    assert.deepEqual([readOnlyAccess.appUnlocked, readOnlyAccess.financeUnlocked], [true, true]);
+    assert.deepEqual(f.sqlite.prepare("SELECT last_seen_at FROM privacy_devices WHERE owner_id=?").get(owner.userId), beforeDevice);
+    assert.deepEqual(f.sqlite.prepare("SELECT level,last_activity_at FROM privacy_sessions WHERE owner_id=? ORDER BY level").all(owner.userId), beforeSessions);
+
+    const normalAccess = await privacyAccess(request, f.database, { ownerPolicy, origin, now: now + 60_000 });
+    assert.deepEqual([normalAccess.appUnlocked, normalAccess.financeUnlocked], [true, true]);
+    assert.equal(Number((f.sqlite.prepare("SELECT last_seen_at FROM privacy_devices WHERE owner_id=?").get(owner.userId) as { last_seen_at: number }).last_seen_at), now + 60_000);
+    assert.ok((f.sqlite.prepare("SELECT level,last_activity_at FROM privacy_sessions WHERE owner_id=?").all(owner.userId) as { last_activity_at: number }[]).every(row => Number(row.last_activity_at) === now + 60_000));
+  } finally { f.close(); }
+});
+
 test("un intento WebAuthn fallido consume el desafío y no permite probar firmas repetidas", async () => {
   const f = fixture();
   try {

@@ -45,6 +45,33 @@ function siteV18Database() {
   return fixture;
 }
 
+test("el inspector D1 v31 reutiliza las columnas por tabla y prepara solo home_user_preferences", async () => {
+  const fixture = testDatabase(31);
+  try {
+    let pragmaCount = 0;
+    const database = {
+      prepare(sql: string) {
+        if (sql.startsWith("PRAGMA table_info")) pragmaCount++;
+        return fixture.database.prepare(sql);
+      },
+    } as unknown as Parameters<typeof inspectMcpSchema>[0];
+    const actualTables = new Set((fixture.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(row => row.name));
+    const expectedTables = new Set([
+      ...BUSINESS_TABLES.map(table => table.name),
+      ...MCP_SCHEMA_MANIFEST.objects.filter(object => object.type === "table").map(object => object.name),
+      ...MCP_SCHEMA_MANIFEST.columnTargets.map(target => target.table),
+      ...MCP_SCHEMA_MANIFEST.steps.filter(step => step.kind === "add_column").map(step => step.table),
+    ].filter(name => actualTables.has(name)));
+    const plan = await inspectMcpSchema(database);
+    assert.equal(pragmaCount, expectedTables.size, "Each existing table must be inspected once, not once per manifest rule.");
+    assert.equal(plan.compatible, true, JSON.stringify(plan.conflicts));
+    assert.equal(plan.ready, false);
+    assert.equal(plan.manifestVersion, 32);
+    assert.deepEqual(plan.missing, [{ kind: "create", name: "home_user_preferences" }]);
+    assert.deepEqual(plan.conflicts, []);
+  } finally { fixture.close(); }
+});
+
 async function businessSnapshot(fixture: ReturnType<typeof sitePhase2Database>) {
   const result: Record<string, unknown[]> = {};
   const additiveColumns = new Map<string, Set<string>>();

@@ -22,16 +22,24 @@ export default function SchemaInstallerClient() {
   const [message, setMessage] = useState("");
 
   async function inspect() {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 30_000);
     setBusy(true);
+    setPlan(null);
+    setConfirmed(false);
+    setMessage("");
     try {
-      const response = await fetch("/api/admin/mcp-schema", { cache: "no-store", credentials: "same-origin" });
+      const response = await fetch("/api/admin/mcp-schema", { cache: "no-store", credentials: "same-origin", signal: controller.signal });
       const result = await response.json() as InstallPlan;
       if (!response.ok) throw new Error(result.message || "No se pudo inspeccionar el esquema.");
       setPlan(result);
       setMessage("");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "No se pudo inspeccionar el esquema.");
+      setMessage(controller.signal.aborted
+        ? "La inspección de D1 tardó demasiado. No se aplicaron cambios; puedes volver a intentarlo."
+        : error instanceof Error ? error.message : "No se pudo inspeccionar el esquema.");
     } finally {
+      window.clearTimeout(timeout);
       setBusy(false);
     }
   }
@@ -68,7 +76,7 @@ export default function SchemaInstallerClient() {
       <h1 className="text-2xl font-semibold">Preparar estructura MCP</h1>
       <p>Inspecciona D1 mediante el binding de esta aplicación. La instalación agrega únicamente objetos del manifiesto fijo; no acepta SQL ni modifica tareas, cuentas, movimientos o el ledger.</p>
     </header>
-    {message && <p role="status" className="rounded border p-3">{message}</p>}
+    {message && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><p>{message}</p><button className="rounded border px-3 py-2 disabled:opacity-50" disabled={busy} onClick={() => void inspect()}>Volver a inspeccionar</button></div>}
     {busy && <p role="status">Inspeccionando D1…</p>}
     {plan && <>
       <section className="space-y-2 rounded border p-4">

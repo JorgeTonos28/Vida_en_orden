@@ -1,11 +1,13 @@
 # Estado actual reproducible
 
-## Candidata Sites v109 — issues #55, #71 y #73
+## Cierre técnico del esquema v32 y respaldo lógico · 20 de diciembre de 2026
 
-- Se completaron el resumen financiero de tareas para MCP, el motor configurable de organización y el centro de aprobaciones. Los detalles funcionales y las pruebas están en [ISSUES_55_71_73_ORGANIZATION_APPROVAL_FINANCIAL_MCP.md](ISSUES_55_71_73_ORGANIZATION_APPROVAL_FINANCIAL_MCP.md).
-- La migración 0032 es aditiva y agrega solo preferencias de organización por propietario. La candidata se validó localmente con datos sintéticos.
-- v109 está guardada pero no desplegada. Producción continúa en v108 con D1 v31; no se ejecutó DDL ni se modificaron datos productivos. La instalación v32 y la publicación requieren sus autorizaciones oficiales.
-- Sigue pendiente la aceptación funcional del propietario en móvil y escritorio.
+- v109 está desplegada. La D1 productiva permanece en v31 y el pin de release sigue en v108; las escrituras MCP continúan cerradas.
+- El inspector oficial reportó un plan compatible con v32: crear únicamente `home_user_preferences`. No se ha ejecutado DDL.
+- El inspector de v109 repite consultas de columnas por varias reglas del manifiesto; la pantalla no tenía timeout ni salida recuperable. El cambio propuesto reutiliza una lectura por tabla, limita concurrencia y ofrece reintentar.
+- La exportación lógica publicada también tenía escrituras incidentales: inicializaba el workspace y tocaba marcas de actividad. No se ha llamado a esa ruta para este proceso ni se ha creado un respaldo con ella. El arreglo propuesto limita esas lecturas a solo consulta.
+- El respaldo lógico futuro no equivale a snapshot de D1 ni cubre el ledger completo, todo el estado de autorización o la restauración completa de Compras.
+- Los arreglos pendientes están documentados en el issue #76 y propuestos en la PR #75. Requieren guardado oficial de Sites y una publicación posterior antes de generar un respaldo actual. Después corresponderá aprobar por separado el DDL v32, verificarlo, alinear el pin y renovar R1/R2.
 
 ### Issue #66 — listas rápidas y saneamiento de duplicados, v108
 
@@ -29,3 +31,4 @@
 - Las correcciones de #68–#70 no requieren cambios del esquema de datos.
 
 Las verificaciones de esta versión se realizaron con pruebas sintéticas y bases locales aisladas. Los datos, identificadores, secretos, respaldos, configuración y estado operativo de cada instalación se mantienen fuera de este repositorio.
+

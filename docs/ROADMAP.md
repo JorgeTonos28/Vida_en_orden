@@ -1,11 +1,13 @@
 # Roadmap de Vida en Orden
 
-## Candidata v109 · issues #55, #71 y #73
+## Cierre técnico del esquema v32 · 20 de diciembre de 2026
 
-- Implementación y pruebas sintéticas completadas para organización jerárquica configurable, favoritos, paridad financiera de tareas en MCP y centro de aprobaciones.
-- La migración 0032 agrega una tabla de preferencias por propietario; la instalación productiva aún requiere autorización oficial. Producción permanece en v108/D1 v31 y no se ejecutó DDL.
-- El centro de aprobaciones reutiliza los flujos oficiales. No existe una cola persistente de propuestas de esquema; el estado se obtiene del diagnóstico del instalador y del historial de auditoría.
-- La aceptación móvil y de escritorio por el propietario sigue pendiente.
+- v109 está desplegada; D1 productiva v31, pin v108 y escrituras MCP cerradas.
+- El plan oficial de inspección es compatible y propone una sola tabla aditiva, `home_user_preferences`. No hace backfill ni altera filas existentes.
+- La inspección lenta se debía a `PRAGMA table_info` repetidos y seriales; la interfaz tampoco ponía límite ni mostraba reintento. El ajuste propuesto consulta cada tabla una vez, en grupos acotados.
+- La ruta publicada de respaldo no era estrictamente de solo lectura: inicializaba el workspace y actualizaba actividad de dispositivo/sesión. La corrección y sus pruebas están en la PR #75; el endpoint no se usó para generar un respaldo productivo.
+- Próximos pasos: guardar oficialmente el ajuste en Sites, publicar el release corregido, generar y validar el respaldo lógico limitado, solicitar autorización separada del DDL v32, verificar la tabla y el manifiesto, alinear el pin y renovar R1/R2. No se ha ejecutado DDL.
+- El seguimiento está en [issue #76](https://github.com/JorgeTonos28/Vida_en_orden/issues/76). La prueba funcional diaria de #55/#71/#73 sigue pendiente.
 
 ## Auditoría UX de Compras · 10 de diciembre de 2026
 
@@ -56,3 +58,4 @@ El cierre de código puede declararse **listo con limitaciones aceptadas** tras 
 - [Matriz de aceptación por operación](OPERATION_ACCEPTANCE_MATRIX.md)
 - [Pendientes](PENDIENTES.md)
 - [Registro de reconciliación Sites/GitHub](SITES_FIRST_RECONCILIATION.md)
+

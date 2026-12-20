@@ -148,13 +148,13 @@ async function priorDeviceLocks(database: D1Database, ownerId: string) {
 function recoveryIsReady(credentialCount: number, recoveryCodeCount: number) {
   return credentialCount >= 2 && recoveryCodeCount > 0;
 }
-async function deviceFor(request: Request, database: D1Database, ownerId: string, settings: PrivacySettings, now: number, allowCreate: boolean): Promise<{ device: Device | null; setCookie?: string }> {
+async function deviceFor(request: Request, database: D1Database, ownerId: string, settings: PrivacySettings, now: number, allowCreate: boolean, touchLastSeen = true): Promise<{ device: Device | null; setCookie?: string }> {
   const raw = cookieValue(request, deviceCookie);
   if (tokenSchema.safeParse(raw).success) {
     const deviceHash = await hashToken(raw);
     const row = await database.prepare("SELECT app_locked,finance_locked FROM privacy_devices WHERE device_hash=? AND owner_id=?").bind(deviceHash, ownerId).first<{ app_locked: number; finance_locked: number }>();
     if (row) {
-      await database.prepare("UPDATE privacy_devices SET last_seen_at=? WHERE device_hash=? AND owner_id=?").bind(now, deviceHash, ownerId).run();
+      if (touchLastSeen) await database.prepare("UPDATE privacy_devices SET last_seen_at=? WHERE device_hash=? AND owner_id=?").bind(now, deviceHash, ownerId).run();
       return { device: { deviceHash, rawToken: raw, appLocked: Number(row.app_locked) === 1, financeLocked: Number(row.finance_locked) === 1 } };
     }
   }
@@ -168,7 +168,7 @@ async function deviceFor(request: Request, database: D1Database, ownerId: string
   return { device: { deviceHash, rawToken, appLocked, financeLocked }, setCookie: cookie(deviceCookie, rawToken, 31_536_000) };
 }
 type ValidSession = { token: string; hash: string };
-async function findSession(request: Request, database: D1Database, ownerId: string, deviceHash: string, level: PrivacyLevel, idleMinutes: number, now: number, parentHash?: string | null): Promise<ValidSession | null> {
+async function findSession(request: Request, database: D1Database, ownerId: string, deviceHash: string, level: PrivacyLevel, idleMinutes: number, now: number, parentHash?: string | null, touchActivity = true): Promise<ValidSession | null> {
   const raw = cookieValue(request, level === "app" ? appCookie : financeCookie);
   if (!tokenSchema.safeParse(raw).success) return null;
   const hash = await hashToken(raw);
@@ -176,17 +176,17 @@ async function findSession(request: Request, database: D1Database, ownerId: stri
     .bind(hash, ownerId, deviceHash, level).first<{ parent_session_hash: string | null; created_at: number; expires_at: number; last_activity_at: number; revoked_at: number | null }>();
   if (!row || row.revoked_at !== null || Number(row.expires_at) <= now || Number(row.created_at) + 28_800_000 <= now || Number(row.last_activity_at) <= now - idleMinutes * 60_000) return null;
   if (level === "finance" && (row.parent_session_hash || null) !== (parentHash || null)) return null;
-  if (now - Number(row.last_activity_at) >= 30_000) await database.prepare("UPDATE privacy_sessions SET last_activity_at=? WHERE session_hash=? AND revoked_at IS NULL").bind(now, hash).run();
+  if (touchActivity && now - Number(row.last_activity_at) >= 30_000) await database.prepare("UPDATE privacy_sessions SET last_activity_at=? WHERE session_hash=? AND revoked_at IS NULL").bind(now, hash).run();
   return { token: raw, hash };
 }
 type Access = { settings: PrivacySettings; appUnlocked: boolean; financeUnlocked: boolean; device: Device | null; appSession: ValidSession | null; financeSession: ValidSession | null; setCookie?: string };
-export async function privacyAccess(request: Request, database: D1Database, options: { ownerPolicy: McpOwnerPolicy; origin: string; now?: number; scopeId?: string }): Promise<Access> {
+export async function privacyAccess(request: Request, database: D1Database, options: { ownerPolicy: McpOwnerPolicy; origin: string; now?: number; scopeId?: string; readOnly?: boolean }): Promise<Access> {
   requireSecureOrigin(request, options.origin, false);
   const ownerId = options.scopeId || authenticateMcpRequest(request, options.ownerPolicy).userId;
   if (!await privacySchemaReady(database)) return { settings: { ...defaultSettings }, appUnlocked: true, financeUnlocked: true, device: null, appSession: null, financeSession: null };
   const now = options.now ?? Date.now();
   const settings = await readSettings(database, ownerId);
-  const { device, setCookie } = await deviceFor(request, database, ownerId, settings, now, false);
+  const { device, setCookie } = await deviceFor(request, database, ownerId, settings, now, false, !options.readOnly);
   if (!device) {
     const priorLocks = await priorDeviceLocks(database, ownerId);
     const appUnlocked = !(settings.appLockEnabled || priorLocks.appLocked);
@@ -194,10 +194,10 @@ export async function privacyAccess(request: Request, database: D1Database, opti
     return { settings, appUnlocked, financeUnlocked, device: null, appSession: null, financeSession: null };
   }
   const appRequired = settings.appLockEnabled || device.appLocked;
-  const appSession = appRequired ? await findSession(request, database, ownerId, device.deviceHash, "app", settings.appIdleMinutes, now) : null;
+  const appSession = appRequired ? await findSession(request, database, ownerId, device.deviceHash, "app", settings.appIdleMinutes, now, undefined, !options.readOnly) : null;
   const appUnlocked = !appRequired || !!appSession;
   const financeRequired = settings.financeLockEnabled || device.financeLocked;
-  const financeSession = financeRequired && appUnlocked ? await findSession(request, database, ownerId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null) : null;
+  const financeSession = financeRequired && appUnlocked ? await findSession(request, database, ownerId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null, !options.readOnly) : null;
   const financeUnlocked = appUnlocked && (!financeRequired || !!financeSession);
   return { settings, appUnlocked, financeUnlocked, device, appSession, financeSession, setCookie };
 }
