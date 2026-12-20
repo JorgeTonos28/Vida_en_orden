@@ -169,8 +169,20 @@ export const mcp_stage_finance_accounts = sqliteTable("mcp_stage_finance_account
   archived: integer("archived").notNull().default(sql.raw("0")),
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
-  bank_name: text("bank_name").notNull().default(sql.raw("''"))
+  bank_name: text("bank_name").notNull().default(sql.raw("''")),
+  bank_id: text("bank_id"),
+  holder_name: text("holder_name").notNull().default(sql.raw("''")),
+  holder_identification: text("holder_identification").notNull().default(sql.raw("''")),
+  account_number: text("account_number").notNull().default(sql.raw("''")),
+  account_type: text("account_type").notNull().default(sql.raw("''")),
+  safety_buffer_minor: integer("safety_buffer_minor")
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_finance_accounts_partition").on(table.proposal_id)]);
+
+export const mcp_stage_finance_banks = sqliteTable("mcp_stage_finance_banks", {
+  proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(),
+  display_name: text("display_name").notNull(), normalized: text("normalized").notNull(), active: integer("active").notNull().default(sql.raw("1")),
+  transfer_fees_json: text("transfer_fees_json").notNull().default(sql.raw("'{}'")), created_at: text("created_at").notNull(), updated_at: text("updated_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }), uniqueIndex("mcp_stage_finance_banks_unique").on(table.proposal_id,table.owner_id,table.normalized), index("mcp_stage_finance_banks_partition").on(table.proposal_id)]);
 
 export const mcp_stage_finance_budgets = sqliteTable("mcp_stage_finance_budgets", {
   proposal_id: text("proposal_id").notNull(),
@@ -182,8 +194,9 @@ export const mcp_stage_finance_budgets = sqliteTable("mcp_stage_finance_budgets"
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
   concept: text("concept").notNull().default(sql.raw("'Asignación base'")),
+  allocation_detail: text("allocation_detail").notNull().default(sql.raw("''")),
   concept_id: text("concept_id"), source_task_id: text("source_task_id"),
-  allocation_type: text("allocation_type").notNull().default(sql.raw("'base'"))
+  allocation_type: text("allocation_type").notNull().default(sql.raw("'base'")), space_id: text("space_id")
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_finance_budgets_partition").on(table.proposal_id)]);
 
 export const mcp_stage_finance_concept_categories = sqliteTable("mcp_stage_finance_concept_categories", {
@@ -258,6 +271,7 @@ export const mcp_stage_finance_goals = sqliteTable("mcp_stage_finance_goals", {
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
   category_id: text("category_id"),
+  space_id: text("space_id"),
   covered_by_budget: integer("covered_by_budget").notNull().default(sql.raw("1")),
   used_minor: integer("used_minor").notNull().default(sql.raw("0"))
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_finance_goals_partition").on(table.proposal_id)]);
@@ -286,6 +300,7 @@ export const mcp_stage_finance_obligations = sqliteTable("mcp_stage_finance_obli
   reserved_minor: integer("reserved_minor").notNull().default(sql.raw("0")),
   account_id: text("account_id"),
   category_id: text("category_id"),
+  space_id: text("space_id"),
   frequency: text("frequency").notNull().default(sql.raw("'monthly'")),
   next_due_date: text("next_due_date").notNull(),
   active: integer("active").notNull().default(sql.raw("1")),
@@ -317,6 +332,21 @@ export const mcp_stage_finance_settings = sqliteTable("mcp_stage_finance_setting
   recharge_tax_rate_bps: integer("recharge_tax_rate_bps").notNull().default(sql.raw("20"))
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.owner_id] }),index("mcp_stage_finance_settings_partition").on(table.proposal_id)]);
 
+export const mcp_stage_finance_space_accounts = sqliteTable("mcp_stage_finance_space_accounts", {
+  proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(),
+  space_id: text("space_id").notNull(), account_id: text("account_id").notNull(), created_at: text("created_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }), uniqueIndex("mcp_stage_finance_space_account_unique").on(table.proposal_id,table.owner_id,table.account_id), index("mcp_stage_finance_space_accounts_partition").on(table.proposal_id)]);
+
+export const mcp_stage_finance_space_preferences = sqliteTable("mcp_stage_finance_space_preferences", {
+  proposal_id: text("proposal_id").notNull(), owner_id: text("owner_id").notNull(), default_space_id: text("default_space_id"),
+  selected_space_id: text("selected_space_id"), updated_at: text("updated_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.proposal_id,table.owner_id] }), index("mcp_stage_finance_space_preferences_partition").on(table.proposal_id)]);
+
+export const mcp_stage_finance_spaces = sqliteTable("mcp_stage_finance_spaces", {
+  proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(), name: text("name").notNull(),
+  safety_buffer_minor: integer("safety_buffer_minor"), active: integer("active").notNull().default(sql.raw("1")), created_at: text("created_at").notNull(), updated_at: text("updated_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }), uniqueIndex("mcp_stage_finance_spaces_name_unique").on(table.proposal_id,table.owner_id,table.name), index("mcp_stage_finance_spaces_partition").on(table.proposal_id)]);
+
 export const mcp_stage_finance_transactions = sqliteTable("mcp_stage_finance_transactions", {
   proposal_id: text("proposal_id").notNull(),
   id: text("id").notNull(),
@@ -339,6 +369,14 @@ export const mcp_stage_finance_transactions = sqliteTable("mcp_stage_finance_tra
   reservation_month: text("reservation_month").notNull().default(sql.raw("''")),
   transfer_mode: text("transfer_mode"),
   fee_minor: integer("fee_minor").notNull().default(sql.raw("0")),
+  source_account_name_snapshot: text("source_account_name_snapshot"),
+  source_bank_name_snapshot: text("source_bank_name_snapshot"),
+  source_bank_id_snapshot: text("source_bank_id_snapshot"),
+  destination_account_name_snapshot: text("destination_account_name_snapshot"),
+  destination_bank_name_snapshot: text("destination_bank_name_snapshot"),
+  destination_bank_id_snapshot: text("destination_bank_id_snapshot"),
+  transfer_fee_rate_bps_snapshot: integer("transfer_fee_rate_bps_snapshot"),
+  transfer_fee_surcharge_minor_snapshot: integer("transfer_fee_surcharge_minor_snapshot"),
   payment_method: text("payment_method").notNull().default(sql.raw("'standard'")),
   counterparty_bank: text("counterparty_bank").notNull().default(sql.raw("''")),
   fee_category_id: text("fee_category_id"),
@@ -440,6 +478,7 @@ export const mcp_stage_home_tasks = sqliteTable("mcp_stage_home_tasks", {
   scheduled_end_time: text("scheduled_end_time").notNull().default(sql.raw("''")),
   estimated_expense_minor: integer("estimated_expense_minor"),
   expense_category_id: text("expense_category_id"), expense_concept_id: text("expense_concept_id"),
+  finance_space_id: text("finance_space_id"),
   expense_adjustment_pending: integer("expense_adjustment_pending").notNull().default(sql.raw("0"))
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_home_tasks_partition").on(table.proposal_id)]);
 
@@ -466,5 +505,46 @@ export const mcp_stage_leases=sqliteTable("mcp_stage_leases",{
 export const mcp_approval_evidence=sqliteTable("mcp_approval_evidence",{
  proposal_id:text("proposal_id").notNull(),revision:integer("revision").notNull(),owner_id:text("owner_id").notNull(),digest:text("digest").notNull(),challenge:text("challenge").notNull(),credential_id:text("credential_id").notNull(),evidence:text("evidence").notNull(),created_at:integer("created_at").notNull()
 },table=>[primaryKey({columns:[table.proposal_id,table.revision]})]);
+
+export const app_users = sqliteTable("app_users", {
+  user_id: text("user_id").notNull().primaryKey(),
+  email: text("email").notNull().unique(),
+  tenant_id: text("tenant_id").notNull().unique(),
+  invitation_id: text("invitation_id").notNull().unique(),
+  full_name: text("full_name").notNull().default(sql.raw("''")),
+  status: text("status").notNull(),
+  invited_at: integer("invited_at").notNull(),
+  activated_at: integer("activated_at").notNull(),
+  created_at: integer("created_at").notNull(),
+  updated_at: integer("updated_at").notNull(),
+}, (table) => [check("app_users_status_check", sql` ${table.status} IN ('active','suspended','revoked')`), index("app_users_status_idx").on(table.status)]);
+
+export const app_user_invites = sqliteTable("app_user_invites", {
+  id: text("id").notNull().primaryKey(),
+  email: text("email").notNull(),
+  token_hash: text("token_hash").notNull().unique(),
+  tenant_id: text("tenant_id").notNull().unique(),
+  created_by_user_id: text("created_by_user_id").notNull(),
+  status: text("status").notNull(),
+  created_at: integer("created_at").notNull(),
+  expires_at: integer("expires_at").notNull(),
+  accepted_at: integer("accepted_at"),
+  accepted_user_id: text("accepted_user_id"),
+  revoked_at: integer("revoked_at"),
+}, (table) => [
+  check("app_user_invites_status_check", sql` ${table.status} IN ('pending','accepted','expired','revoked')`),
+  check("app_user_invites_expiry_check", sql`${table.expires_at} > ${table.created_at}`),
+  uniqueIndex("app_user_invites_one_pending_email").on(table.email).where(sql`${table.status} = 'pending'`),
+  index("app_user_invites_status_expiry_idx").on(table.status, table.expires_at),
+]);
+
+export const app_access_audit = sqliteTable("app_access_audit", {
+  id: text("id").notNull().primaryKey(),
+  actor_user_id: text("actor_user_id").notNull(),
+  target_user_id: text("target_user_id"),
+  invitation_id: text("invitation_id"),
+  action: text("action").notNull(),
+  occurred_at: integer("occurred_at").notNull(),
+}, (table) => [index("app_access_audit_actor_time_idx").on(table.actor_user_id, table.occurred_at), index("app_access_audit_target_time_idx").on(table.target_user_id, table.occurred_at)]);
 
 export * from "./mcp-shopping-schema.ts";

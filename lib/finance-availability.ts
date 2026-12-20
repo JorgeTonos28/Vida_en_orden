@@ -1,6 +1,7 @@
 import type { FinanceState } from "./app-types.ts";
 import { calculateAccountBalance, calculateCommitments, obligationActiveForMonth } from "./finance-math.ts";
 import { effectiveTransactionDistributions } from "./domain/transaction-distribution.ts";
+import { calculateSafetyBuffer } from "./finance-safety-buffer.ts";
 import { calculateCashflowProjectionThroughDate, calculateExpectedIncomeDetailsThroughDate, type CashflowEvent, type ExpectedIncomeItem } from "./finance-projection.ts";
 
 export type FinanceAvailabilityBudgetRow = {
@@ -265,10 +266,11 @@ export function calculateFinanceAvailabilityAtDate(
   });
   const goalContributions = finance.goalEntries.filter((entry) => entry.occurredOn <= asOfDate && (!entry.voidedAt || day(entry.voidedAt) > asOfDate))
     .map((entry) => ({ goalId: entry.goalId, amountMinor: entry.amountMinor, occurredOn: entry.occurredOn }));
+  const safetyMinor = calculateSafetyBuffer({ accounts: finance.accounts, spaces: finance.spaces, selectedSpaceId: finance.selectedSpaceId, legacyMinor: finance.legacySafetyBufferMinor ?? finance.settings.safetyBufferMinor });
   const result = calculateCommitments({
     // Availability protects the selected month's full budget horizon. Due dates
     // shape cashflow, but do not make already-committed funds temporarily free.
-    month, liquidMinor, safetyMinor: finance.settings.safetyBufferMinor,
+    month, liquidMinor, safetyMinor,
     budgets, expenseSpendByCategory: spend, goalSpendByCategory: goalSpend,
     obligations: obligations.map((item) => ({ id: item.id, kind: item.kind, active: item.active, stoppedFromMonth: item.stoppedFromMonth, reservedMinor: item.reservedMinor, categoryId: item.categoryId, coveredByBudget: item.coveredByBudget, reserveMonth: item.reserveMonth })),
     obligationOccurrences: occurrencesAtCutoff.map((item) => ({ id: item.id, obligationId: item.obligationId, dueDate: item.dueDate, expectedMinor: item.expectedMinor, paidMinor: item.paidMinor, status: item.status })),
@@ -301,7 +303,7 @@ export function calculateFinanceAvailabilityAtDate(
     uncommittedMinor: result.uncommittedMinor, afterIncomeMinor: result.uncommittedMinor + expectedIncome.remainingMinor,
     excludedIncomeMinor: expectedIncome.excludedMinor, budgetRemainingMinor: result.budgetRemainingMinor,
     obligationReservedMinor: result.obligationReservedMinor, goalReservedMinor: result.goalReservedMinor,
-    safetyMinor: finance.settings.safetyBufferMinor, flowMinor, confirmedIncomeMinor, confirmedExpenseDebitMinor, budgetMonth: month,
+    safetyMinor, flowMinor, confirmedIncomeMinor, confirmedExpenseDebitMinor, budgetMonth: month,
     coveredByBudgetMinor: result.coveredByBudgetMinor, budgetBreakdown: result.budgetRows, expenseObligations,
     expectedIncome: expectedIncome.considered, excludedIncome: expectedIncome.excluded, closedIncome: expectedIncome.closed,
     cashflowMode: cashflow.mode, cashflowProjectedMinor: cashflow.balanceMinor, cashflowChangeMinor: cashflow.changeMinor,

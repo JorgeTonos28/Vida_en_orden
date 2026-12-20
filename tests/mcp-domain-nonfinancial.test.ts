@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { actionRegistry } from "../lib/mcp/plans/catalog.ts";
@@ -25,7 +26,8 @@ test("MCP task scheduling validates unfinished dependency dates during proposal 
 });
 
 test("catálogo no financiero cerrado y sin restauraciones, SQL ni privilegios", () => {
-  assert.equal([...actionRegistry.values()].filter((entry)=>entry.phase===4).length,45);
+  assert.equal([...actionRegistry.values()].filter((entry)=>entry.phase===4).length,46);
+  assert.equal([...actionRegistry.keys()].some((kind)=>kind.startsWith("notification.")),false,"notifications remain outside the MCP write catalog");
   assert.ok([...actionRegistry.keys()].some((kind)=>kind.startsWith("shopping.")));
   for (const definition of actionRegistry.values()) {
     assert.equal(definition.inputSchema?.additionalProperties,false);
@@ -174,7 +176,8 @@ test("la interfaz escribe auditoría de tareas consultable por dominio y no mezc
   const {runWithDomainDatabase}=await import("../lib/domain/context.ts"),{action}=await import("../lib/domain/home-service.ts"),{createMcpReadService}=await import("../lib/mcp/read-service.ts");
   const task=await runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic owner",{action:"createTask",title:"Synthetic audited task"})) as {id:string};
   await runWithDomainDatabase(f.database,()=>action("synthetic-owner","Synthetic owner",{action:"updateTask",id:task.id,title:"Synthetic audited task updated"}));
-  await f.run([a("account","finance.account.create",{name:"Synthetic audited account",type:"bank",openingBalanceMinor:10000,openingBalanceDate:"2026-11-28"}),a("settings","finance.settings.update",{timezone:"America/Santo_Domingo",safetyBufferMinor:0,transferSameBankRateBps:0,transferAchRateBps:0,transferLbtrSurchargeMinor:0,transferBankFees:{}})]);
+  const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner");
+  await f.run([a("account","finance.account.create",{spaceId,name:"Synthetic audited account",type:"bank",openingBalanceMinor:10000,openingBalanceDate:"2026-11-28"}),a("settings","finance.settings.update",{timezone:"America/Santo_Domingo",safetyBufferMinor:0,transferSameBankRateBps:0,transferAchRateBps:0,transferLbtrSurchargeMinor:0,transferBankFees:{}})]);
   const reads=createMcpReadService(f.database,{userId:"synthetic-owner",email:"owner@example.test",fullName:"Synthetic owner"});
   const home=await reads.listAuditLog({domain:"home",entity_id:task.id,query:"updated",limit:50}) as {items:Array<{entityType:string;action:string;metadata:Record<string,unknown>}>};
   const finance=await reads.listAuditLog({domain:"finance",limit:50}) as {items:Array<{entityType:string}>};

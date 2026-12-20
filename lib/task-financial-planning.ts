@@ -13,6 +13,51 @@ export type TaskForecast = {
   adjustmentPending: boolean;
 };
 
+/**
+ * Derive the review marker from the current schedule and its stored allocations.
+ * Partial allocations are valid: the unbudgeted remainder remains available
+ * to incorporate separately. An allocation in another financial space is
+ * always out of scope for this task.
+ */
+export function taskBudgetAdjustmentPending(
+  task: Pick<Task, "id" | "scheduledDate" | "estimatedExpenseMinor" | "expenseCategoryId" | "expenseConceptId" | "financeSpaceId" | "expenseAdjustmentPending"> & Partial<Pick<Task, "done" | "archived">>,
+  allocations: FinanceTaskBudgetAllocation[],
+  options: { spendByMonth?: ReadonlyMap<string, number> | Record<string, number>; preserveStoredFlag?: boolean; deriveFromLinks?: boolean } = {},
+) {
+  if (options.preserveStoredFlag !== false && task.expenseAdjustmentPending) return true;
+  if (options.deriveFromLinks === false) return false;
+  const links = allocations.filter((item) => item.taskId === task.id && item.amountMinor > 0);
+  if (!links.length || task.estimatedExpenseMinor == null) return false;
+  const scheduledMonth = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(task.scheduledDate) ? task.scheduledDate.slice(0, 7) : null;
+  const taskSpaceId = task.financeSpaceId || null;
+  const isStale = (item: FinanceTaskBudgetAllocation) => (item.spaceId || null) !== taskSpaceId
+    || (!!scheduledMonth && item.month !== scheduledMonth)
+    || (!!task.expenseCategoryId && item.categoryId !== task.expenseCategoryId)
+    || (!!task.expenseConceptId && item.conceptId !== task.expenseConceptId);
+  const staleMonths = new Set(links.filter(isStale).map((item) => item.month));
+  const spendForMonth = (month: string) => {
+    const values = options.spendByMonth;
+    if (!values) return 0;
+    const value = typeof (values as ReadonlyMap<string, number>).get === "function"
+      ? (values as ReadonlyMap<string, number>).get(month)
+      : (values as Record<string, number>)[month];
+    return Math.max(0, value || 0);
+  };
+  // A stale link is actionable only while it leaves an actual shortfall or
+  // unspent amount in its historical month. Once that month's linked amount
+  // matches confirmed execution, it is settled history rather than a forecast.
+  for (const month of staleMonths) {
+    const assignedMinor = links.filter((item) => item.month === month).reduce((sum, item) => sum + item.amountMinor, 0);
+    if (assignedMinor !== spendForMonth(month)) return true;
+  }
+  if (task.done || task.archived) {
+    const byMonth = new Map<string, number>();
+    for (const link of links) byMonth.set(link.month, (byMonth.get(link.month) || 0) + link.amountMinor);
+    for (const [month, assignedMinor] of byMonth) if (assignedMinor > spendForMonth(month)) return true;
+  }
+  return false;
+}
+
 export function deriveTaskForecasts(input: {
   tasks: Task[];
   taskSpend: Record<string, number>;
@@ -22,20 +67,25 @@ export function deriveTaskForecasts(input: {
 }) {
   const forecasts: TaskForecast[] = [];
   for (const task of input.tasks) {
-    if (((task.archived || task.done) && !task.expenseAdjustmentPending) || task.estimatedExpenseMinor == null) continue;
+    const links = input.allocations.filter((item) => item.taskId === task.id);
+    const adjustmentPending = taskBudgetAdjustmentPending(task, links);
+    if (((task.archived || task.done) && !adjustmentPending) || task.estimatedExpenseMinor == null) continue;
     const estimateMinor = task.estimatedExpenseMinor;
     const spentMinor = Math.max(0, input.taskSpend[task.id] || 0);
     const remainingMinor = task.archived || task.done ? 0 : Math.max(0, estimateMinor - spentMinor);
-    if (remainingMinor === 0 && !task.expenseAdjustmentPending) continue;
+    if (remainingMinor === 0 && !adjustmentPending) continue;
     const scheduledMonth = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(task.scheduledDate) ? task.scheduledDate.slice(0, 7) : null;
     if (input.month && scheduledMonth !== input.month) continue;
-    const links = input.allocations.filter((item) => item.taskId === task.id);
-    // A changed schedule leaves every old ID-bound assignment in place until
-    // its portions are explicitly reviewed. Treat those links as stale for
-    // the new forecast rather than allowing them to suppress it.
-    const eligible = (task.expenseAdjustmentPending ? [] : links).filter((item) => {
+    // Budget coverage belongs to the same month as the scheduled estimate.
+    // A review flag hides stale portions only until the owner reviews them.
+    const eligible = links.filter((item) => {
+      // Keep valid coverage visible while another legacy link needs review.
+      // Hiding every link when one is stale can count the same amount once in
+      // the budget and again as an unbudgeted task forecast.
+      if ((item.spaceId || null) !== (task.financeSpaceId || null)) return false;
       if (task.expenseCategoryId && item.categoryId !== task.expenseCategoryId) return false;
       if (task.expenseConceptId && item.conceptId !== task.expenseConceptId) return false;
+      if (scheduledMonth && item.month !== scheduledMonth) return false;
       return true;
     });
     const months = [...new Set(eligible.map((item) => item.month))];
@@ -46,9 +96,6 @@ export function deriveTaskForecasts(input: {
     }, 0);
     const covered = Math.min(remainingMinor, coveredRemainingMinor);
     const unbudgetedMinor = Math.max(0, remainingMinor - covered);
-    // A stale month is a review signal only until the owner explicitly adjusts
-    // the linked portions. Do not re-flag an intentionally retained allocation.
-    const adjustmentPending = task.expenseAdjustmentPending;
     if (unbudgetedMinor > 0 || adjustmentPending) forecasts.push({
       taskId: task.id, month: scheduledMonth, categoryId: task.expenseCategoryId, conceptId: task.expenseConceptId,
       estimateMinor, spentMinor, remainingMinor, coveredRemainingMinor: covered, unbudgetedMinor, adjustmentPending,

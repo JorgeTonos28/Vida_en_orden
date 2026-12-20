@@ -36,7 +36,7 @@ El endpoint también rechaza métodos HTTP distintos de POST con 405 y `Allow: P
 - Sin política de propietario configurada, el endpoint falla cerrado con 503.
 - Los parámetros de herramientas no contienen ni pueden cambiar `userId`, correo, scopes o propietario. Los esquemas cerrados rechazan, por ejemplo, `user_id` dentro de `get_my_profile`.
 - La capa de lectura solo permite consultas que empiezan con `SELECT`. El código MCP no importa ni invoca las rutas normales de escritura.
-- Los alcances se mantienen separados: tareas, proyectos, áreas y notas usan `casa-en-orden-shared`; cuentas, movimientos, presupuestos, obligaciones, metas, calendario y auditoría usan el propietario autenticado.
+- En la instalación actual del propietario, tareas, proyectos, áreas y notas conservan el ámbito histórico `casa-en-orden-shared`; cuentas, movimientos, presupuestos, obligaciones, metas, calendario y auditoría usan la identidad autenticada del propietario. Para la primera etapa multiusuario, los invitados utilizan únicamente la interfaz web y reciben un `tenant_id` aleatorio resuelto por el servidor; sus datos domésticos usan ese ámbito y sus dominios personales lo usan como `owner_id`. Los invitados no pueden autenticarse en MCP, y el ámbito histórico del propietario no se reasigna ni se comparte con ellos.
 
 La procedencia de esos headers no se puede demostrar criptográficamente desde el código del Site: la frontera de confianza es el dispatcher autenticado de Sites, que los agrega antes de entregar la solicitud a `/mcp`. No se identificó una ruta alternativa en la aplicación que exponga el router MCP sin esa validación, pero la verificación extremo a extremo del dominio publicado queda pendiente porque esta fase no autoriza publicar.
 

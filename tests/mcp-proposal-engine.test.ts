@@ -160,8 +160,9 @@ test("las 18 tablas de staging conservan exactamente las columnas de negocio", (
   try {
     for (const table of BUSINESS_TABLES) {
       const columns = (name: string) => f.sqlite.prepare(`PRAGMA table_info(${name})`).all().map((row) => row.name);
-      assert.deepEqual(columns(table.name), [...table.columns]);
-      assert.deepEqual(columns(`mcp_stage_${table.name}`), ["proposal_id", ...table.columns]);
+      const physical = table.name === "shopping_lists" ? [...table.columns.filter(column => column !== "planned_for"), "planned_for"] : [...table.columns];
+      assert.deepEqual(columns(table.name), physical);
+      assert.deepEqual(columns(`mcp_stage_${table.name}`), ["proposal_id", ...physical]);
     }
   } finally { f.close(); }
 });

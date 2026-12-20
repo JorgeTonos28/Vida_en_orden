@@ -2,6 +2,7 @@ import type { DomainDatabase } from "../../domain/context.ts";
 import type { McpReadDatabase } from "../read-service.ts";
 import { BUSINESS_TABLES } from "./tables.ts";
 import { PlanError } from "./types.ts";
+import { MCP_SCHEMA_MANIFEST } from "../schema/manifest.generated.ts";
 
 export const MCP_METADATA_VERSION = 1 as const;
 export type RuntimeMetadata = { installation_id:string; business_revision:number; metadata_version:number };
@@ -31,6 +32,13 @@ export async function requireRuntimeSchema(database:McpReadDatabase){
  for(const [table,column] of [["finance_settings","recharge_tax_rate_bps"],["finance_transactions","recharge_tax_minor"],["mcp_stage_finance_settings","recharge_tax_rate_bps"],["mcp_stage_finance_transactions","recharge_tax_minor"]] as const){
   const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
   if(!info.results.some(row=>row.name===column))throw new PlanError("migration_required","Faltan columnas de contabilización de recargas en el manifiesto MCP vigente.",503);
+ }
+ try {
+  const installed=await database.prepare("SELECT manifest_version,manifest_digest FROM mcp_schema_installation WHERE id=1").first<{manifest_version:number;manifest_digest:string}>();
+  if(!installed||installed.manifest_version!==MCP_SCHEMA_MANIFEST.version||installed.manifest_digest!==MCP_SCHEMA_MANIFEST.digest)throw new PlanError("migration_required","El manifiesto MCP instalado no coincide con este release; completa la actualización de esquema antes de usar el motor.",503);
+ } catch(error) {
+  if(error instanceof PlanError)throw error;
+  throw new PlanError("migration_required","Falta la marca del manifiesto MCP instalado.",503);
  }
  for(const table of ["finance_transactions","mcp_stage_finance_transactions"]){
   const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();

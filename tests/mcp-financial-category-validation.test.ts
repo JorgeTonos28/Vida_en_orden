@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { testDatabase } from "./helpers/d1.ts";
@@ -16,6 +17,7 @@ test("incompatible categories are typed and rejected without publishing a propos
  const engine=new ProposalEngine(f.database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),executionEnabled:false});
  try{
   f.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at,bank_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run("synthetic-account",actor.userId,"Synthetic account","bank","DOP",0,date,0,date,date,"Synthetic bank");
+  seedFinanceSpace(f.sqlite,actor.userId,["synthetic-account"]);
   f.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("synthetic-expense-category",actor.userId,"Synthetic expense","expense",date,date);
   f.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("synthetic-income-category",actor.userId,"Synthetic income","income",date,date);
   const rows=()=>JSON.stringify(BUSINESS_TABLES.map(table=>[table.name,f.sqlite.prepare(`SELECT ${table.columns.join(",")} FROM ${table.name} ORDER BY ${table.primaryKey}`).all()]));

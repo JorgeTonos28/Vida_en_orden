@@ -1,3 +1,9 @@
+# Corrección de espacios en previsiones de tareas · 2026-12-17
+
+- Se corrigió el motor de propuestas para que la acción de asignar espacio pueda consultar los vínculos de presupuesto de una tarea y recalcular su estado de revisión.
+- Se añadió una regresión sintética que confirma que una previsión se asigna al espacio destino y que la revisión vinculada se limpia cuando presupuesto y tarea quedan alineados.
+- La inspección productiva fue de solo lectura: las obligaciones, metas y presupuestos ya tenían espacios; las previsiones personales siguen pendientes de asignación mediante propuestas oficiales. No se aplicó DDL ni se modificaron movimientos financieros.
+
 # Auditoría UX de Compras · 2026-12-10
 
 - “Productos y opciones” ahora permite consultar y editar el catálogo completo por categoría, con variantes, presentaciones, alias, etiquetas, preferencias e historial asociado.

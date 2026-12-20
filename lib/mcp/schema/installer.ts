@@ -72,18 +72,12 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
   const byName = new Map(rows.map(row => [row.name, row]));
   const conflicts: Conflict[] = [];
   const columnSnapshots = new Map<string, ColumnRow[]>();
-  // These are application-owned tables deliberately introduced by additive
-  // manifests. Older business tables remain strict prerequisites. Shopping
-  // is a complete additive domain migration (0019), so an existing v18 Site
-  // must be allowed to install those fixed tables through this owner-only,
-  // manifest-backed path rather than being rejected as an incompatible base.
-  const manifestCreatedTables = new Set<string>([
-    ...MCP_SCHEMA_MANIFEST.steps
-      .filter(step => step.kind === "create" && (step.name === "finance_concept_categories" || step.name === "finance_task_budget_allocations" || step.name === "finance_transaction_distributions"))
-      .map(step => step.name),
-    ...MCP_SCHEMA_MANIFEST.steps
-      .flatMap(step => step.kind === "create" && step.file === "0019_bizarre_sister_grimm.sql" && step.name.startsWith("shopping_") ? [step.name] : []),
-  ]);
+  // Tables created by the fixed additive manifest can be absent on an older
+  // compatible Site until the owner-only installer applies the pending chain.
+  // Core application tables outside this manifest remain strict prerequisites.
+  const manifestCreatedTables = new Set<string>(MCP_SCHEMA_MANIFEST.steps
+    .filter(step => step.kind === "create" && step.objectType === "table")
+    .map(step => step.name));
 
   for (const table of BUSINESS_TABLES) {
     const row = byName.get(table.name);
@@ -96,7 +90,11 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
     columnSnapshots.set(table.name, info);
     const actual = new Set(info.map(column => column.name));
     const target = MCP_SCHEMA_MANIFEST.columnTargets.find(item => item.table === table.name);
-    const additive = new Set<string>(target?.columns.filter(column => column.additive).map(column => String(column.name)) || []);
+    const manifestTable = objects.find(item => item.type === "table" && item.name === table.name);
+    const additive = new Set<string>([
+      ...(target?.columns.filter(column => column.additive).map(column => String(column.name)) || []),
+      ...(manifestTable?.additiveColumns.map(column => String(column.name)) || []),
+    ]);
     for (const column of table.columns) if (!actual.has(column) && !additive.has(column)) conflicts.push({ name: `${table.name}.${column}`, reason: "required_application_column_missing" });
     const primaryKey = info.filter(column => Number(column.pk) > 0).sort((left, right) => Number(left.pk) - Number(right.pk)).map(column => column.name);
     if (primaryKey.length !== 1 || primaryKey[0] !== table.primaryKey) conflicts.push({ name: table.name, reason: "required_application_primary_key_mismatch" });

@@ -17,6 +17,12 @@ const nullableText = (value: unknown, label: string, max = 120) => {
   if (value === null || value === undefined || value === "") return null;
   return str(value, label, max);
 };
+const shoppingDate = (value: unknown, label: string) => {
+  const result = nullableText(value, label, 10);
+  if (result === null) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(result) || Number.isNaN(Date.parse(`${result}T12:00:00Z`)) || new Date(`${result}T12:00:00Z`).toISOString().slice(0, 10) !== result) throw new DomainValidationError("invalid_date", `${label} debe ser una fecha válida.`);
+  return result;
+};
 const nullableNumber = (value: unknown, label: string, max = 1_000_000_000_000) => {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
@@ -214,9 +220,16 @@ export async function shoppingAction(ownerId: string, body: Record<string, unkno
   }
 
   if (action === "shopping.list.create") {
-    const id = uid(), name = str(body.name, "Nombre de lista", 120, true), isTemplate = body.isTemplate === true ? 1 : 0;
-    await database.batch([insert("shopping_lists", { id, owner_id: ownerId, name, status: "open", is_template: isTemplate, last_used_at: null, created_at: at, updated_at: at }), await audit(ownerId, "shopping_list", id, isTemplate ? "template_created" : "created", {}, at)]);
+    const id = uid(), name = str(body.name, "Nombre de lista", 120, true), isTemplate = body.isTemplate === true ? 1 : 0, plannedFor = shoppingDate(body.plannedFor, "Fecha prevista de compra");
+    await database.batch([insert("shopping_lists", { id, owner_id: ownerId, name, status: "open", is_template: isTemplate, planned_for: plannedFor, last_used_at: null, created_at: at, updated_at: at }), await audit(ownerId, "shopping_list", id, isTemplate ? "template_created" : "created", { plannedFor }, at)]);
     return { id };
+  }
+
+  if (action === "shopping.list.update") {
+    const id = str(body.id, "Lista", 160, true); await list(id);
+    const plannedFor = shoppingDate(body.plannedFor, "Fecha prevista de compra");
+    await database.batch([database.prepare("UPDATE shopping_lists SET planned_for=?,updated_at=? WHERE id=? AND owner_id=?").bind(plannedFor, at, id, ownerId), await audit(ownerId, "shopping_list", id, "planned_date_changed", { plannedFor }, at)]);
+    return { id, plannedFor };
   }
 
   if (action === "shopping.list.copy") {

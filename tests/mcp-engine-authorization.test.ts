@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ProposalEngine } from "../lib/mcp/plans/engine.ts";
@@ -74,8 +75,9 @@ test("signed QA permit requires a separate proposal approval and receipts remain
     assert.equal(f.sqlite.prepare("SELECT title FROM home_tasks").get()?.title, "Synthetic legitimate task");
     assert.equal(f.sqlite.prepare("SELECT count(*) n FROM mcp_plan_audit WHERE event='qa_execution_authorized'").get()?.n, 1);
     const date = plan.payload.contextDate;
+    const spaceId=seedFinanceSpace(f.sqlite,actor.userId);
     const finance = await engine.prepare([
-      { actionId: "account", kind: "finance.account.create", input: { name: "Synthetic smoke cash", type: "cash", openingBalanceMinor: 10000, openingBalanceDate: date } },
+      { actionId: "account", kind: "finance.account.create", input: { spaceId, name: "Synthetic smoke cash", type: "cash", openingBalanceMinor: 10000, openingBalanceDate: date } },
       { actionId: "expense", kind: "finance.transaction.create", input: { type: "expense", accountId: { $ref: "account" }, amountMinor: 1250, occurredOn: date, description: "Synthetic smoke expense" } },
     ]);
     await assert.rejects(() => engine.commit(finance.proposalId, 1, finance.digest, "synthetic-finance"), { code: "approval_required" });

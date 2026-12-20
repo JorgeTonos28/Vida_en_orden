@@ -81,15 +81,34 @@ test("ignora identidades de argumentos rechazándolas por esquema", async () => 
 test("get_my_profile usa exclusivamente headers autenticados", async () => {
   const result = await call({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "get_my_profile", arguments: {} } });
   const tool = result.body.result as { structuredContent: { userId: string; email: string; role: string } };
-  assert.deepEqual(tool.structuredContent, { userId: "owner-id", email: "owner@example.com", fullName: null, role: "owner", scopes: ["shared_household:read", "owner_private:read"], client: { info: { name: "test-client", version: "1.0.0" }, capabilities: {} } });
+  assert.deepEqual(tool.structuredContent, {
+    userId: "owner-id", email: "owner@example.com", fullName: null, role: "owner",
+    scopes: ["shared_household:read", "owner_private:read"],
+    scopeSemantics: {
+      version: 2,
+      authorization: { mode: "site_owner_only", guestAccess: "denied", invitationMembershipUsed: false },
+      partitionLabels: {
+        shared_household: { meaning: "owner_legacy_home_partition", grantsAccess: false },
+        owner_private: { meaning: "owner_private_domain_partition", grantsAccess: false },
+      },
+    },
+    client: { info: { name: "test-client", version: "1.0.0" }, capabilities: {} },
+  });
   assert.equal((result.body.result as { resultType: string }).resultType, "complete");
 });
 
-test("get_capabilities declara escrituras deshabilitadas", async () => {
+test("get_capabilities conserva scopes legados y aclara que describen particiones, no permisos", async () => {
   const result = await call({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "get_capabilities", arguments: {} } });
-  const capabilities = (result.body.result as { structuredContent: { readOnly: boolean; businessWritesEnabled: boolean } }).structuredContent;
+  const capabilities = (result.body.result as { structuredContent: { readOnly: boolean; businessWritesEnabled: boolean; scopes: Record<string, string[]>; scopeSemantics: { authorization: { mode: string; guestAccess: string; invitationMembershipUsed: boolean }; partitionLabels: Record<string, { meaning: string; grantsAccess: boolean }> } } }).structuredContent;
   assert.equal(capabilities.readOnly, true);
   assert.equal(capabilities.businessWritesEnabled, false);
+  assert.deepEqual(capabilities.scopes.shared_household, ["tasks", "task_notes", "task_movements", "areas", "projects"]);
+  assert.equal(capabilities.scopeSemantics.authorization.mode, "site_owner_only");
+  assert.equal(capabilities.scopeSemantics.authorization.guestAccess, "denied");
+  assert.equal(capabilities.scopeSemantics.authorization.invitationMembershipUsed, false);
+  assert.equal(capabilities.scopeSemantics.partitionLabels.shared_household.meaning, "owner_legacy_home_partition");
+  assert.equal(capabilities.scopeSemantics.partitionLabels.shared_household.grantsAccess, false);
+  assert.equal(capabilities.scopeSemantics.partitionLabels.owner_private.grantsAccess, false);
 });
 
 test("una lectura de Compras devuelve migration_required durante la transición del esquema", async () => {

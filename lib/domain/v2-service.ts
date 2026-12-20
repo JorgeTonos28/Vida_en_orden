@@ -2,9 +2,12 @@ import { isCalendarDate } from "./validation.ts";
 import { domainDatabase, domainNow, isProposalDomainExecution, type DomainDatabase } from "./context.ts";
 import { DomainReferenceError, DomainValidationError } from "./errors.ts";
 import { shoppingAction, shoppingStateFor } from "./shopping-service.ts";
-import { assertRestorableLogicalBackup } from "../backup/logical.ts";
+import { assertRestorableLogicalBackupReferences } from "../backup/logical.ts";
 import { effectiveTransactionDistributions, inspectTransactionDistribution, validateExpenseDistribution, type TransactionDistributionLine } from "./transaction-distribution.ts";
-import { HOUSEHOLD_SCOPE } from "../data-scopes.ts";
+import { domainHomeScope } from "./context.ts";
+import { calculateSafetyBuffer } from "../finance-safety-buffer.ts";
+import { taskBudgetAdjustmentPending } from "../task-financial-planning.ts";
+import { taskBudgetPlanLinks, taskBudgetSpendByMonth } from "./home-service.ts";
 import {
   calculateAccountBalance,
   calculateCommitments,
@@ -14,14 +17,15 @@ import {
   dateInTimeZone,
   normalizeBankName,
   nextRecurringDate,
-  transferFeeFor,
+  transferFeeFromTerms,
+  transferFeeTermsFor,
 } from "../finance-math.ts";
 
 const now = domainNow;
 const today = () => dateInTimeZone(new Date(now()), "America/Santo_Domingo");
 const uid = () => crypto.randomUUID();
-async function deterministicTaskBudgetId(ownerId: string, taskId: string, month: string, categoryId: string, conceptId: string) {
-  const key = [ownerId, taskId, month, categoryId, conceptId].join("\u0000");
+async function deterministicTaskBudgetId(ownerId: string, taskId: string, month: string, categoryId: string, conceptId: string, spaceId?: string | null) {
+  const key = [ownerId, taskId, month, categoryId, conceptId, ...(spaceId ? [spaceId] : [])].join("\u0000");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `task-budget-${hex.slice(0, 40)}`;
@@ -63,7 +67,7 @@ function minor(value: unknown, label: string, allowZero = true) {
   return result;
 }
 
-async function tableHasColumn(database: DomainDatabase, table: "finance_transactions" | "finance_settings" | "mcp_stage_finance_transactions" | "mcp_stage_finance_settings", column: "recharge_tax_minor" | "recharge_tax_rate_bps") {
+async function tableHasColumn(database: DomainDatabase, table: "finance_transactions" | "finance_settings" | "mcp_stage_finance_transactions" | "mcp_stage_finance_settings" | "finance_accounts", column: "recharge_tax_minor" | "recharge_tax_rate_bps" | "safety_buffer_minor" | "bank_id") {
   const result = await database.prepare(`PRAGMA table_info(${table})`).all<Row>();
   return result.results.some((item) => String(item.name) === column);
 }
@@ -121,6 +125,136 @@ function settingsTransferFees(row: Row | null | undefined) {
   };
 }
 
+type BankTransferProfile = { sameBankRateBps?: number; default?: { achRateBps: number; lbtrSurchargeMinor: number }; destinations?: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }> };
+function transferOverrides(row: Row): BankTransferProfile {
+  try {
+    const parsed = JSON.parse(String(row.transfer_fees_json || "{}"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as BankTransferProfile;
+  } catch { return {}; }
+}
+
+function restorableBankFees(value: unknown, bankIds: Set<string>, sourceBankId: string): BankTransferProfile {
+  if (value == null) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new DomainValidationError("invalid_backup", "Una configuración de comisiones bancarias no es válida.");
+  const source = value as Record<string, unknown>;
+  const profile: BankTransferProfile = {};
+  if (source.sameBankRateBps != null) {
+    const rate = rateBps(source.sameBankRateBps, "La comisión del mismo banco");
+    if (rate > 10_000) throw new DomainValidationError("invalid_backup", "La comisión del mismo banco supera el 100 %.");
+    profile.sameBankRateBps = rate;
+  }
+  if (source.default != null) {
+    if (!source.default || typeof source.default !== "object" || Array.isArray(source.default)) throw new DomainValidationError("invalid_backup", "La tarifa bancaria predeterminada no es válida.");
+    const fallback = source.default as Record<string, unknown>;
+    const achRateBps = rateBps(fallback.achRateBps ?? 0, "La comisión ACH");
+    if (achRateBps > 10_000) throw new DomainValidationError("invalid_backup", "La comisión ACH supera el 100 %.");
+    profile.default = { achRateBps, lbtrSurchargeMinor: minor(fallback.lbtrSurchargeMinor ?? 0, "El cargo LBTR") };
+  }
+  if (source.destinations != null) {
+    if (!source.destinations || typeof source.destinations !== "object" || Array.isArray(source.destinations)) throw new DomainValidationError("invalid_backup", "Las excepciones por banco destino no son válidas.");
+    const destinations: NonNullable<BankTransferProfile["destinations"]> = {};
+    for (const [destinationId, raw] of Object.entries(source.destinations as Record<string, unknown>)) {
+      if (!bankIds.has(destinationId) || destinationId === sourceBankId || !raw || typeof raw !== "object" || Array.isArray(raw)) throw new DomainValidationError("invalid_backup", "Una comisión apunta a un banco destino inexistente o incompatible.");
+      const destination = raw as Record<string, unknown>;
+      const achRateBps = rateBps(destination.achRateBps ?? 0, "La comisión ACH");
+      if (achRateBps > 10_000) throw new DomainValidationError("invalid_backup", "La comisión ACH supera el 100 %.");
+      destinations[destinationId] = { achRateBps, lbtrSurchargeMinor: minor(destination.lbtrSurchargeMinor ?? 0, "El cargo LBTR") };
+    }
+    profile.destinations = destinations;
+  }
+  return profile;
+}
+
+async function budgetAllocationDetailReady(database: DomainDatabase) {
+  const columns = await database.prepare("PRAGMA table_info(finance_budgets)").all<Row>();
+  return columns.results.some((column) => String(column.name) === "allocation_detail");
+}
+
+async function financeWorkspaceSchemaReady(database: DomainDatabase) {
+  const [accounts, budgets, banks, spaces, assignments, preferences, obligations, goals, transactions, tasks] = await Promise.all([
+    database.prepare("PRAGMA table_info(finance_accounts)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_budgets)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_banks)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_spaces)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_space_accounts)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_space_preferences)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_obligations)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_goals)").all<Row>(),
+    database.prepare("PRAGMA table_info(finance_transactions)").all<Row>(),
+    database.prepare("PRAGMA table_info(home_tasks)").all<Row>(),
+  ]);
+  const has = (rows: { results: Row[] }, required: string[]) => required.every((name) => rows.results.some((row) => String(row.name) === name));
+  return has(accounts, ["bank_id", "holder_name", "holder_identification", "account_number", "account_type"])
+    && has(budgets, ["space_id"])
+    && has(banks, ["id", "owner_id", "display_name", "normalized", "active", "transfer_fees_json"])
+    && has(spaces, ["id", "owner_id", "name", "safety_buffer_minor", "active"])
+    && has(assignments, ["owner_id", "space_id", "account_id"])
+    && has(preferences, ["owner_id", "default_space_id", "selected_space_id"])
+    && has(obligations, ["space_id"])
+    && has(goals, ["space_id"])
+    && has(tasks, ["finance_space_id"])
+    && has(transactions, ["source_account_name_snapshot", "source_bank_name_snapshot", "source_bank_id_snapshot", "destination_account_name_snapshot", "destination_bank_name_snapshot", "destination_bank_id_snapshot", "transfer_fee_rate_bps_snapshot", "transfer_fee_surcharge_minor_snapshot"]);
+}
+
+async function transferSettingsFor(database: DomainDatabase, ownerId: string, settings: Row | null) {
+  const legacy = settingsTransferFees(settings);
+  const columns = await database.prepare("PRAGMA table_info(finance_banks)").all<Row>();
+  if (!columns.results.some((row) => String(row.name) === "transfer_fees_json")) return legacy;
+  const rows = await database.prepare("SELECT id,transfer_fees_json FROM finance_banks WHERE owner_id=? AND active=1").bind(ownerId).all<Row>();
+  return { ...legacy, bankTransferFees: Object.fromEntries(rows.results.map((row) => [String(row.id), transferOverrides(row)])) };
+}
+
+async function bankIdForName(database: DomainDatabase, ownerId: string, name: string) {
+  const columns = await database.prepare("PRAGMA table_info(finance_banks)").all<Row>();
+  if (!columns.results.some((row) => String(row.name) === "normalized")) return null;
+  const row = await database.prepare("SELECT id FROM finance_banks WHERE owner_id=? AND normalized=? AND active=1").bind(ownerId, normalizeBankName(name)).first<Row>();
+  return row?.id ? String(row.id) : null;
+}
+
+async function bankIdForAccount(database: DomainDatabase, ownerId: string, account: Row | null | undefined) {
+  if (!account) return null;
+  if (account.bank_id) return String(account.bank_id);
+  return bankIdForName(database, ownerId, String(account.bank_name || ""));
+}
+
+async function bankIdForHistoricalBank(database: DomainDatabase, ownerId: string, bankId: unknown, bankName: string) {
+  return bankId ? String(bankId) : bankIdForName(database, ownerId, bankName);
+}
+
+async function financeBudgetSpaceId(database: DomainDatabase, ownerId: string, requested: unknown, fallback?: unknown) {
+  const requestedSpace = requested !== undefined ? requested : fallback;
+  let spaceId: string | null;
+  if (requestedSpace !== undefined) spaceId = requestedSpace == null || requestedSpace === "" ? null : text(requestedSpace, "El espacio financiero", true);
+  else {
+    const preferences = await database.prepare("SELECT default_space_id,selected_space_id FROM finance_space_preferences WHERE owner_id=?").bind(ownerId).first<Row>();
+    spaceId = preferences?.selected_space_id ? String(preferences.selected_space_id) : preferences?.default_space_id ? String(preferences.default_space_id) : null;
+  }
+  if (!spaceId) {
+    throw new DomainValidationError("finance_space_required", "Selecciona un espacio financiero para esta asignación.");
+  }
+  if (spaceId && !(await database.prepare("SELECT id FROM finance_spaces WHERE id=? AND owner_id=? AND active=1").bind(spaceId, ownerId).first<Row>())) throw new DomainReferenceError("El espacio financiero no existe o está archivado");
+  return spaceId;
+}
+
+async function requireAccountSpace(database: DomainDatabase, ownerId: string, accountId: unknown) {
+  if (!(await financeWorkspaceSchemaReady(database))) return;
+  if (!(await database.prepare("SELECT id FROM finance_spaces WHERE owner_id=? AND active=1 LIMIT 1").bind(ownerId).first<Row>())) {
+    throw new DomainValidationError("finance_space_required", "Crea primero un espacio financiero.");
+  }
+  if (!accountId || !(await database.prepare("SELECT a.id FROM finance_space_accounts a JOIN finance_spaces s ON s.id=a.space_id AND s.owner_id=a.owner_id AND s.active=1 WHERE a.owner_id=? AND a.account_id=? LIMIT 1").bind(ownerId, String(accountId)).first<Row>())) {
+    throw new DomainValidationError("finance_account_space_required", "Selecciona una cuenta vinculada a un espacio financiero.");
+  }
+}
+
+async function accountCreationSpace(database: DomainDatabase, ownerId: string, requested: unknown) {
+  if (!(await financeWorkspaceSchemaReady(database))) return null;
+  const spaceId = requested ? text(requested, "El espacio", true) : null;
+  if (!spaceId) throw new DomainValidationError("finance_space_required", "Selecciona un espacio para la cuenta.");
+  if (spaceId && !(await database.prepare("SELECT id FROM finance_spaces WHERE id=? AND owner_id=? AND active=1").bind(spaceId, ownerId).first<Row>())) throw new DomainReferenceError("El espacio no existe o está archivado");
+  return spaceId;
+}
+
 async function audit(ownerId: string, entityType: string, entityId: string, action: string, metadata: unknown = {}) {
   await db().prepare(
     "INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)",
@@ -134,13 +268,13 @@ async function owned(table: string, id: string, ownerId: string) {
 
 async function shared(table: "home_areas" | "home_projects", id: unknown) {
   if (!id) return;
-  const row=await db().prepare(`SELECT id FROM ${table} WHERE id=? AND scope_id=?`).bind(String(id),HOUSEHOLD_SCOPE).first();
+  const row=await db().prepare(`SELECT id FROM ${table} WHERE id=? AND scope_id=?`).bind(String(id),domainHomeScope()).first();
   if(!row) throw new DomainReferenceError("El área o proyecto seleccionado no existe");
 }
 
 async function sharedTask(id: unknown) {
   if (!id) return;
-  const row=await db().prepare("SELECT id FROM home_tasks WHERE id=? AND user_id=?").bind(String(id),HOUSEHOLD_SCOPE).first();
+  const row=await db().prepare("SELECT id FROM home_tasks WHERE id=? AND user_id=?").bind(String(id),domainHomeScope()).first();
   if(!row) throw new DomainReferenceError("La tarea seleccionada no existe");
 }
 
@@ -203,19 +337,19 @@ function transactionDistributionSchemaReady(database = db()) {
   return check;
 }
 
-async function ensureDefaults(ownerId: string) {
+async function ensureDefaults(ownerId: string, seedPersonalDefaults = true) {
   const database = db();
   await ensureConceptSchema();
   const stamp = now();
   const settings = await database.prepare("SELECT owner_id FROM finance_settings WHERE owner_id=?").bind(ownerId).first();
   if (!settings) {
-    const defaults = [
+    const defaults = seedPersonalDefaults ? [
       ["Alimentación", "expense", "#2a9769"], ["Hogar", "expense", "#2463eb"],
       ["Transporte", "expense", "#7c5ce7"], ["Hijos", "expense", "#e48c2a"],
       ["Compromisos", "expense", "#c24247"], ["Ocio y salidas", "expense", "#d45fa8"],
       ["Emergencias", "expense", "#6b7787"], ["Metas", "expense", "#1e8397"], ["Comisiones bancarias", "expense", "#a86a22"],
       ["Salario", "income", "#21835a"], ["Otros ingresos", "income", "#3f9f69"],
-    ];
+    ] : [];
     await database.batch([
       database.prepare("INSERT INTO finance_settings (owner_id,currency,timezone,safety_buffer_minor,transfer_same_bank_rate_bps,transfer_ach_rate_bps,transfer_lbtr_surcharge_minor,transfer_bank_fees_json,updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
         .bind(ownerId, "DOP", "America/Santo_Domingo", 0, 0, 0, 0, "{}", stamp),
@@ -224,6 +358,7 @@ async function ensureDefaults(ownerId: string) {
       ).bind(uid(), ownerId, name, kind, color, stamp, stamp)),
     ]);
   }
+  if (!seedPersonalDefaults) return;
   const feeCategory = await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name=? AND kind='expense' LIMIT 1").bind(ownerId, "Comisiones bancarias").first();
   if (!feeCategory) await database.prepare("INSERT INTO finance_categories (id,owner_id,name,kind,color,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(uid(), ownerId, "Comisiones bancarias", "expense", "#a86a22", stamp, stamp).run();
   let goalsCategory = await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name=? AND kind='expense' LIMIT 1").bind(ownerId, "Metas").first<Row>();
@@ -238,10 +373,10 @@ async function ensureDefaults(ownerId: string) {
   ]);
   // Legacy descriptions can contain either a concept or a free-form detail.
   // Do not turn them into catalog entries by inference; the owner reviews each row.
-  const areas = await database.prepare("SELECT id FROM home_areas WHERE scope_id=? LIMIT 1").bind(HOUSEHOLD_SCOPE).first();
+  const areas = await database.prepare("SELECT id FROM home_areas WHERE scope_id=? LIMIT 1").bind(domainHomeScope()).first();
   if (!areas) {
     await database.prepare("INSERT INTO home_areas (id,scope_id,name,color,order_index,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(uid(), HOUSEHOLD_SCOPE, "Hogar", "#2463eb", 0, stamp, stamp).run();
+      .bind(uid(), domainHomeScope(), "Hogar", "#2463eb", 0, stamp, stamp).run();
   }
 }
 
@@ -269,6 +404,7 @@ async function prepareObligationUpdate(
   const incomeReliableValue = incomeReliable === null ? null : Number(incomeReliable);
   const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
   if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
+  await requireAccountSpace(database, ownerId, body.accountId);
   if (body.accountId) await owned("finance_accounts", String(body.accountId), ownerId);
   let categoryId = body.categoryId ? String(body.categoryId) : "";
   if (kind === "expense" && !categoryId) {
@@ -280,6 +416,9 @@ async function prepareObligationUpdate(
     if (!category || String(category.kind) !== kind) throw new Error("La categoría no corresponde al tipo de obligación");
   }
   if (kind === "expense" && !categoryId) throw new Error("Toda obligación de gasto necesita una categoría presupuestaria");
+  const workspaceReady = await financeWorkspaceSchemaReady(database);
+  const requestedSpace = Object.prototype.hasOwnProperty.call(body, "spaceId") ? body.spaceId : existing.space_id || undefined;
+  const spaceId = workspaceReady ? await financeBudgetSpaceId(database, ownerId, requestedSpace) : null;
   if (String(existing.kind) !== kind) {
     const linkedPayment = await database.prepare("SELECT id FROM finance_transactions WHERE owner_id=? AND obligation_occurrence_id IN (SELECT id FROM finance_obligation_occurrences WHERE obligation_id=? ) LIMIT 1").bind(ownerId, id).first<Row>();
     if (linkedPayment) throw new Error("No se puede cambiar el tipo de una obligación que ya tiene cobros o pagos registrados");
@@ -291,8 +430,10 @@ async function prepareObligationUpdate(
   if (pending && Number(pending.paid_minor) > amount && !variableMode) throw new Error("El importe no puede ser menor que lo ya pagado o cobrado en el próximo vencimiento fijo");
   const coveredByBudget = kind === "expense" ? 1 : 0;
   const reserveMonth = reserved ? today().slice(0, 7) : "";
-  const statements: D1PreparedStatement[] = [
-    database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
+  const statements: D1PreparedStatement[] = [workspaceReady
+    ? database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,space_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
+      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, spaceId, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId)
+    : database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
       .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId),
   ];
   if (pending) {
@@ -319,14 +460,14 @@ async function prepareObligationUpdate(
   };
 }
 
-export async function v2StateFor(ownerId: string, options: { includeAllAuditsForBackup?: boolean } = {}) {
+export async function v2StateFor(ownerId: string, options: { includeAllAuditsForBackup?: boolean; includeAllFinanceSpacesForBackup?: boolean; useDefaultFinanceSpace?: boolean } = {}) {
   const database = db();
   const month = today().slice(0, 7);
   const schemaV18Ready = await financeSchemaV18Ready(database);
   const distributionSchemaReady = await transactionDistributionSchemaReady(database);
   const [areas, projects, events, accounts, categories, concepts, transactions, budgets, obligations, occurrences, goals, goalEntries, settings, audits] = await Promise.all([
-    database.prepare("SELECT * FROM home_areas WHERE scope_id=? ORDER BY order_index,name").bind(HOUSEHOLD_SCOPE).all<Row>(),
-    database.prepare("SELECT * FROM home_projects WHERE scope_id=? ORDER BY status,name").bind(HOUSEHOLD_SCOPE).all<Row>(),
+    database.prepare("SELECT * FROM home_areas WHERE scope_id=? ORDER BY order_index,name").bind(domainHomeScope()).all<Row>(),
+    database.prepare("SELECT * FROM home_projects WHERE scope_id=? ORDER BY status,name").bind(domainHomeScope()).all<Row>(),
     database.prepare("SELECT * FROM calendar_events WHERE owner_id=? ORDER BY start_date,start_time").bind(ownerId).all<Row>(),
     database.prepare("SELECT * FROM finance_accounts WHERE owner_id=? ORDER BY archived,name").bind(ownerId).all<Row>(),
     database.prepare("SELECT * FROM finance_categories WHERE owner_id=? ORDER BY kind,name").bind(ownerId).all<Row>(),
@@ -342,6 +483,62 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       ? database.prepare("SELECT * FROM audit_log WHERE owner_id=? ORDER BY occurred_at DESC,id DESC").bind(ownerId).all<Row>()
       : database.prepare("SELECT * FROM audit_log WHERE owner_id=? ORDER BY occurred_at DESC,id DESC LIMIT 100").bind(ownerId).all<Row>(),
   ]);
+  const spaceSchemaReady = await financeWorkspaceSchemaReady(database);
+  const accountBufferSchemaReady = await tableHasColumn(database, "finance_accounts", "safety_buffer_minor");
+  const [bankRows, spaceRows, spaceAccountRows, spacePreferences] = spaceSchemaReady ? await Promise.all([
+    database.prepare("SELECT * FROM finance_banks WHERE owner_id=? ORDER BY active DESC,display_name COLLATE NOCASE").bind(ownerId).all<Row>(),
+    database.prepare("SELECT * FROM finance_spaces WHERE owner_id=? ORDER BY active DESC,name COLLATE NOCASE").bind(ownerId).all<Row>(),
+    database.prepare("SELECT * FROM finance_space_accounts WHERE owner_id=?").bind(ownerId).all<Row>(),
+    database.prepare("SELECT * FROM finance_space_preferences WHERE owner_id=?").bind(ownerId).first<Row>(),
+  ]) : [{ results: [] as Row[] }, { results: [] as Row[] }, { results: [] as Row[] }, null];
+  const accountIdsBySpace = new Map<string, string[]>();
+  for (const row of spaceAccountRows.results) {
+    const accountId = String(row.account_id), spaceId = String(row.space_id);
+    const values = accountIdsBySpace.get(spaceId) || [];
+    values.push(accountId); accountIdsBySpace.set(spaceId, values);
+  }
+  const activeSpaceRows = spaceRows.results.filter((row) => Number(row.active) === 1);
+  const validSpace = (id: unknown) => activeSpaceRows.find((row) => String(row.id) === String(id || ""));
+  const accountSpaceById = new Map<string, string>();
+  for (const row of spaceAccountRows.results) if (validSpace(row.space_id)) accountSpaceById.set(String(row.account_id), String(row.space_id));
+  const effectiveRecordSpace = (row: Row) => {
+    const explicit = row.space_id ? validSpace(row.space_id) : null;
+    return explicit ? String(explicit.id) : row.account_id ? accountSpaceById.get(String(row.account_id)) || null : null;
+  };
+  const defaultSpaceRow = validSpace(spacePreferences?.default_space_id);
+  const selectedSpaceRow = options.useDefaultFinanceSpace
+    ? defaultSpaceRow
+    : spacePreferences
+      ? (spacePreferences.selected_space_id ? validSpace(spacePreferences.selected_space_id) || defaultSpaceRow : null)
+      : defaultSpaceRow;
+  const selectedSpaceId = selectedSpaceRow ? String(selectedSpaceRow.id) : null;
+  const allSpaceAccountRows = accounts.results.slice();
+  const allSpaceBudgetRows = budgets.results.slice();
+  const allSpaceObligationRows = obligations.results.slice();
+  const allSpaceGoalRows = goals.results.slice();
+  const unassignedSpaceCounts = {
+    accounts: accounts.results.filter((row) => Number(row.archived) !== 1 && !spaceAccountRows.results.some((assignment) => String(assignment.account_id) === String(row.id) && !!validSpace(assignment.space_id))).length,
+    budgets: allSpaceBudgetRows.filter((row) => !validSpace(row.space_id)).length,
+    obligations: allSpaceObligationRows.filter((row) => !validSpace(row.space_id)).length,
+    goals: allSpaceGoalRows.filter((row) => !validSpace(row.space_id)).length,
+    taskForecasts: 0,
+  };
+  if (await financeWorkspaceSchemaReady(database)) {
+    const taskForecasts = await database.prepare("SELECT COUNT(*) AS total FROM home_tasks t LEFT JOIN finance_spaces s ON s.id=t.finance_space_id AND s.owner_id=? AND s.active=1 WHERE t.user_id=? AND t.estimated_expense_minor IS NOT NULL AND t.archived=0 AND t.done=0 AND s.id IS NULL").bind(ownerId, domainHomeScope()).first<Row>();
+    unassignedSpaceCounts.taskForecasts = Number(taskForecasts?.total || 0);
+  }
+  if (selectedSpaceId && !options.includeAllFinanceSpacesForBackup) {
+    const allowedAccountIds = new Set(accountIdsBySpace.get(selectedSpaceId) || []);
+    const allowedObligationIds = new Set(allSpaceObligationRows.filter((row) => effectiveRecordSpace(row) === selectedSpaceId).map((row) => String(row.id)));
+    const allowedGoalIds = new Set(allSpaceGoalRows.filter((row) => effectiveRecordSpace(row) === selectedSpaceId).map((row) => String(row.id)));
+    accounts.results = accounts.results.filter((row) => allowedAccountIds.has(String(row.id)));
+    transactions.results = transactions.results.filter((row) => allowedAccountIds.has(String(row.account_id)) || !!row.destination_account_id && allowedAccountIds.has(String(row.destination_account_id)));
+    budgets.results = budgets.results.filter((row) => String(row.space_id || "") === selectedSpaceId);
+    obligations.results = obligations.results.filter((row) => allowedObligationIds.has(String(row.id)));
+    occurrences.results = occurrences.results.filter((row) => allowedObligationIds.has(String(row.obligation_id)));
+    goals.results = goals.results.filter((row) => allowedGoalIds.has(String(row.id)));
+    goalEntries.results = goalEntries.results.filter((row) => allowedGoalIds.has(String(row.goal_id)));
+  }
   const [conceptCategories, taskAllocations] = schemaV18Ready ? await Promise.all([
     database.prepare("SELECT * FROM finance_concept_categories WHERE owner_id=? ORDER BY category_id,concept_id").bind(ownerId).all<Row>(),
     database.prepare("SELECT * FROM finance_task_budget_allocations WHERE owner_id=? ORDER BY task_id,budget_id").bind(ownerId).all<Row>(),
@@ -364,6 +561,14 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     destinationAccountId: r.destination_account_id ? String(r.destination_account_id) : null,
     amountMinor: Number(r.amount_minor), transferMode: r.transfer_mode ? String(r.transfer_mode) : null, feeMinor: Number(r.fee_minor || 0), rechargeTaxMinor: Number(r.recharge_tax_minor || 0),
     paymentMethod: String(r.payment_method || "standard"), counterpartyBank: String(r.counterparty_bank || ""), feeCategoryId: r.fee_category_id ? String(r.fee_category_id) : null,
+    sourceAccountNameSnapshot: r.source_account_name_snapshot ? String(r.source_account_name_snapshot) : null,
+    sourceBankNameSnapshot: r.source_bank_name_snapshot ? String(r.source_bank_name_snapshot) : null,
+    sourceBankIdSnapshot: r.source_bank_id_snapshot ? String(r.source_bank_id_snapshot) : null,
+    destinationAccountNameSnapshot: r.destination_account_name_snapshot ? String(r.destination_account_name_snapshot) : null,
+    destinationBankNameSnapshot: r.destination_bank_name_snapshot ? String(r.destination_bank_name_snapshot) : null,
+    destinationBankIdSnapshot: r.destination_bank_id_snapshot ? String(r.destination_bank_id_snapshot) : null,
+    transferFeeRateBpsSnapshot: r.transfer_fee_rate_bps_snapshot == null ? null : Number(r.transfer_fee_rate_bps_snapshot),
+    transferFeeSurchargeMinorSnapshot: r.transfer_fee_surcharge_minor_snapshot == null ? null : Number(r.transfer_fee_surcharge_minor_snapshot),
     occurredOn: String(r.occurred_on), status: String(r.status),
     categoryId: r.category_id ? String(r.category_id) : null, taskId: r.task_id ? String(r.task_id) : null,
     projectId: r.project_id ? String(r.project_id) : null, description: String(r.description || ""),
@@ -389,6 +594,9 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     );
     return {
       id: String(r.id), name: String(r.name), type: String(r.type), bankName: String(r.bank_name || ""), currency: String(r.currency),
+      bankId: r.bank_id ? String(r.bank_id) : null, holderName: String(r.holder_name || ""), holderIdentification: String(r.holder_identification || ""),
+      accountNumber: String(r.account_number || ""), accountType: String(r.account_type || ""),
+      safetyBufferMinor: r.safety_buffer_minor == null ? null : Number(r.safety_buffer_minor),
       openingBalanceMinor: Number(r.opening_balance_minor), openingBalanceDate: String(r.opening_balance_date),
       archived: Number(r.archived) === 1, balanceMinor, createdAt: String(r.created_at), updatedAt: String(r.updated_at || ""),
     };
@@ -442,7 +650,11 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       goalSpendByPeriod.set(key, (goalSpendByPeriod.get(key) || 0) + t.goalReservationConsumedMinor);
     }
   }
-  const safety = Number(settings?.safety_buffer_minor || 0);
+  const safety = calculateSafetyBuffer({
+    accounts: allSpaceAccountRows.map(r => ({ id: String(r.id), type: String(r.type), archived: Number(r.archived) === 1, safetyBufferMinor: r.safety_buffer_minor == null ? null : Number(r.safety_buffer_minor) })),
+    spaces: spaceRows.results.map(r => ({ id: String(r.id), active: Number(r.active) === 1, safetyBufferMinor: r.safety_buffer_minor == null ? null : Number(r.safety_buffer_minor), accountIds: accountIdsBySpace.get(String(r.id)) || [] })),
+    selectedSpaceId, legacyMinor: Number(settings?.safety_buffer_minor || 0),
+  });
   const obligationInputs = obligations.results.map((row) => ({
     id: String(row.id), kind: String(row.kind), active: Number(row.active) === 1,
     reservedMinor: Number(row.reserved_minor), categoryId: row.category_id ? String(row.category_id) : null,
@@ -509,8 +721,17 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     });
   });
   const incomeBudgetRows = calculateIncomeBudgetRows(
-    obligations.results.map((row) => ({ id: String(row.id), title: String(row.title), kind: String(row.kind), categoryId: row.category_id ? String(row.category_id) : null })),
-    occurrenceInputs.map((row) => ({ id: row.id, obligationId: row.obligationId, dueDate: row.dueDate, expectedMinor: row.expectedMinor, paidMinor: row.paidMinor })),
+    obligations.results.map((row) => ({
+      id: String(row.id), title: String(row.title), kind: String(row.kind),
+      categoryId: row.category_id ? String(row.category_id) : null,
+      active: Number(row.active) === 1,
+      stoppedFromMonth: row.stopped_from_month ? String(row.stopped_from_month) : null,
+      incomePaymentMode: String(row.income_payment_mode || "fixed"),
+    })),
+    occurrenceInputs.map((row) => ({
+      id: row.id, obligationId: row.obligationId, dueDate: row.dueDate,
+      expectedMinor: row.expectedMinor, paidMinor: row.paidMinor, status: row.status,
+    })),
   );
   const projected = new Map<string, number>();
   for (const r of occurrences.results.filter((x) => String(x.status) !== "paid")) {
@@ -548,22 +769,33 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     })),
     finance: {
       accounts: accountRows,
+      accountBufferSchemaReady, legacySafetyBufferMinor: Number(settings?.safety_buffer_minor || 0),
+      spaceAccounts: allSpaceAccountRows.map((row) => ({ id: String(row.id), name: String(row.name), type: String(row.type), bankName: String(row.bank_name || ""), bankId: row.bank_id ? String(row.bank_id) : null, archived: Number(row.archived) === 1, currency: String(row.currency || "DOP") })),
+      spaceObligations: allSpaceObligationRows.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      spaceGoals: allSpaceGoalRows.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      spaceBudgetAllocations: allSpaceBudgetRows.map((row) => ({ id: String(row.id), month: String(row.month), categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor), concept: String(row.concept || "Asignación base"), allocationDetail: String(row.allocation_detail || ""), allocationType: String(row.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: row.concept_id ? String(row.concept_id) : null, sourceTaskId: row.source_task_id ? String(row.source_task_id) : null, spaceId: row.space_id ? String(row.space_id) : null })),
+      banks: bankRows.results.map((row) => ({ id: String(row.id), displayName: String(row.display_name), active: Number(row.active) === 1, transferFees: transferOverrides(row) })),
+      spaces: spaceRows.results.map((row) => ({ id: String(row.id), name: String(row.name), active: Number(row.active) === 1, safetyBufferMinor: row.safety_buffer_minor == null ? null : Number(row.safety_buffer_minor), accountIds: accountIdsBySpace.get(String(row.id)) || [] })),
+      selectedSpaceId,
+      defaultSpaceId: defaultSpaceRow ? String(defaultSpaceRow.id) : null,
+      spaceSchemaReady,
+      unassignedSpaceCounts,
       categories: categories.results.map((r) => ({ id: String(r.id), name: String(r.name), kind: String(r.kind), color: String(r.color) })),
       concepts: concepts.results.map((r) => ({ id: String(r.id), concept: String(r.concept), active: Number(r.active ?? 1) === 1 })),
       conceptCategories: conceptCategories.results.map((r) => ({ id: String(r.id), conceptId: String(r.concept_id), categoryId: String(r.category_id), active: Number(r.active) === 1 })),
       transactions: tx,
       budgets: computedBudgets,
-      budgetAllocations: budgets.results.map((r) => ({ id: String(r.id), month: String(r.month), categoryId: String(r.category_id), assignedMinor: Number(r.assigned_minor), concept: String(r.concept || "Asignación base"), allocationType: String(r.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: r.concept_id ? String(r.concept_id) : null, sourceTaskId: r.source_task_id ? String(r.source_task_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      budgetAllocations: budgets.results.map((r) => ({ id: String(r.id), month: String(r.month), categoryId: String(r.category_id), assignedMinor: Number(r.assigned_minor), concept: String(r.concept || "Asignación base"), allocationDetail: String(r.allocation_detail || ""), allocationType: String(r.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: r.concept_id ? String(r.concept_id) : null, sourceTaskId: r.source_task_id ? String(r.source_task_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || ""), spaceId: r.space_id ? String(r.space_id) : null })),
       taskBudgetAllocations: taskAllocations.results.map((r) => {
-        const budget = budgets.results.find((candidate) => String(candidate.id) === String(r.budget_id));
-        return { id: String(r.id), taskId: String(r.task_id), budgetId: String(r.budget_id), amountMinor: Number(r.amount_minor), month: String(budget?.month || ""), categoryId: String(budget?.category_id || ""), conceptId: budget?.concept_id ? String(budget.concept_id) : null };
+        const budget = allSpaceBudgetRows.find((candidate) => String(candidate.id) === String(r.budget_id));
+        return { id: String(r.id), taskId: String(r.task_id), budgetId: String(r.budget_id), amountMinor: Number(r.amount_minor), month: String(budget?.month || ""), categoryId: String(budget?.category_id || ""), conceptId: budget?.concept_id ? String(budget.concept_id) : null, spaceId: budget?.space_id ? String(budget.space_id) : null };
       }),
       incomeBudgets: incomeBudgetRows,
-      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       occurrences: occurrences.results.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
-      goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       goalEntries: goalEntries.results.map((r) => ({ id: String(r.id), goalId: String(r.goal_id), amountMinor: Number(r.amount_minor), occurredOn: String(r.occurred_on), concept: String(r.concept || ""), note: String(r.note || ""), voidedAt: r.voided_at ? String(r.voided_at) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
-      settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, distributionSchemaReady, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings) },
+      settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, distributionSchemaReady, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings), bankTransferFees: Object.fromEntries(bankRows.results.map((row) => [String(row.id), transferOverrides(row)])) },
       summary: { liquidMinor: liquid, budgetRemainingMinor: commitment.budgetRemainingMinor, obligationReservedMinor: commitment.obligationReservedMinor, goalReservedMinor: commitment.goalReservedMinor, coveredByBudgetMinor: commitment.coveredByBudgetMinor, committedMinor: commitment.committedMinor, safetyBufferMinor: safety, uncommittedMinor: commitment.uncommittedMinor },
       taskSpend: Object.fromEntries(taskSpend),
       taskSpendByMonth: Object.fromEntries(taskSpendByMonth),
@@ -575,12 +807,12 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   };
 }
 
-export async function v2Action(ownerId: string, body: Record<string, unknown>) {
+export async function v2Action(ownerId: string, body: Record<string, unknown>, options: { seedPersonalDefaults?: boolean } = {}) {
   const database = db();
   const action = String(body.action || "");
   if (action.startsWith("shopping.")) return shoppingAction(ownerId, body);
   if(action==="finance.transaction.reclassify"&&!isProposalDomainExecution())throw new DomainValidationError("proposal_required","La reclasificación solo puede ejecutarse mediante una propuesta MCP autorizada.");
-  if(action!=="finance.transaction.reclassify"&&action!=="backup.restoreV2")await ensureDefaults(ownerId);
+  if(action!=="finance.transaction.reclassify"&&action!=="backup.restoreV2"&&action!=="backup.validateV2")await ensureDefaults(ownerId, options.seedPersonalDefaults !== false);
   const stamp = now();
   const schemaV18Ready = await financeSchemaV18Ready(database);
   const distributionSchemaReady = await transactionDistributionSchemaReady(database);
@@ -629,7 +861,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       await sharedTask(line.taskId);
       await shared("home_projects", line.projectId);
       if (line.taskId && line.projectId) {
-        const task = await database.prepare("SELECT project_id FROM home_tasks WHERE id=? AND user_id=?").bind(line.taskId, HOUSEHOLD_SCOPE).first<Row>();
+        const task = await database.prepare("SELECT project_id FROM home_tasks WHERE id=? AND user_id=?").bind(line.taskId, domainHomeScope()).first<Row>();
         if (task?.project_id && String(task.project_id) !== line.projectId) throw new DomainValidationError("distribution_task_project_mismatch", "El proyecto de una línea no coincide con el proyecto de su tarea.");
       }
     }
@@ -804,7 +1036,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
   }
 
   const taskBudgetSnapshot = async (taskId: string) => {
-    const task=await database.prepare("SELECT id,user_id,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending FROM home_tasks WHERE id=? AND user_id=?").bind(taskId,HOUSEHOLD_SCOPE).first<Row>();
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
+    const task=await database.prepare(`SELECT id,user_id,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending,${workspaceReady ? "finance_space_id" : "NULL AS finance_space_id"} FROM home_tasks WHERE id=? AND user_id=?`).bind(taskId,domainHomeScope()).first<Row>();
     if(!task) throw new DomainReferenceError("La tarea no existe o no está disponible");
     if(task.estimated_expense_minor==null) throw new Error("La tarea necesita un estimado total antes de incorporar presupuesto");
     const [spentRows,links,budgetRows]=await Promise.all([
@@ -832,13 +1065,17 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const budgetMap=new Map(budgetRows.results.map((row)=>[String(row.id),row]));
     const mappedLinks=links.results.map((row)=>({row,budget:budgetMap.get(String(row.budget_id))})).filter((item)=>item.budget);
     const categoryId=task.expense_category_id?String(task.expense_category_id):null,conceptId=task.expense_concept_id?String(task.expense_concept_id):null;
-    const eligible=Number(task.expense_adjustment_pending)===1?[]:mappedLinks.filter(({budget})=>(!categoryId||String(budget!.category_id)===categoryId)&&(!conceptId||String(budget!.concept_id||"")===conceptId));
+    const scheduledMonth=/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(String(task.scheduled_date||""))?String(task.scheduled_date).slice(0,7):null;
+    const financeSpaceId=task.finance_space_id?String(task.finance_space_id):null;
+    const allocationsForTask=mappedLinks.map(({row,budget})=>({id:String(row.id),taskId:String(row.task_id),budgetId:String(row.budget_id),amountMinor:Number(row.amount_minor||0),month:String(budget!.month),categoryId:String(budget!.category_id),conceptId:budget!.concept_id?String(budget!.concept_id):null,spaceId:workspaceReady&&budget!.space_id?String(budget!.space_id):null}));
+    const adjustmentPending=taskBudgetAdjustmentPending({id:taskId,scheduledDate:String(task.scheduled_date||""),estimatedExpenseMinor:Number(task.estimated_expense_minor),expenseCategoryId:categoryId,expenseConceptId:conceptId,financeSpaceId,expenseAdjustmentPending:Number(task.expense_adjustment_pending)===1},allocationsForTask,{spendByMonth,deriveFromLinks:false});
+    const eligible=mappedLinks.filter(({budget})=>(!scheduledMonth||String(budget!.month)===scheduledMonth)&&(!categoryId||String(budget!.category_id)===categoryId)&&(!conceptId||String(budget!.concept_id||"")===conceptId)&&(!workspaceReady||String(budget!.space_id||"")===String(financeSpaceId||"")));
     const byMonth=new Map<string,number>();
     for(const {row,budget} of eligible){const month=String(budget!.month),key=month;byMonth.set(key,(byMonth.get(key)||0)+Number(row.amount_minor||0));}
     let covered=0;for(const [month,amount] of byMonth)covered+=Math.max(0,amount-(spendByMonth.get(month)||0));
     const estimateMinor=Number(task.estimated_expense_minor),remainingMinor=Math.max(0,estimateMinor-spentMinor);
     const coveredMinor=Math.min(remainingMinor,covered);
-    return {task,spentMinor,spendByMonth,links:links.results,budgets:budgetMap,estimateMinor,remainingMinor,coveredMinor,unbudgetedMinor:Math.max(0,remainingMinor-coveredMinor)};
+    return {task,adjustmentPending,spentMinor,spendByMonth,links:links.results,budgets:budgetMap,estimateMinor,remainingMinor,coveredMinor,unbudgetedMinor:Math.max(0,remainingMinor-coveredMinor)};
   };
 
   if (action === "finance.task_budget.incorporate") {
@@ -846,13 +1083,19 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const taskId=text(body.taskId,"La tarea",true),month=text(body.month,"El mes",true),categoryId=text(body.categoryId,"La partida",true),conceptId=text(body.conceptId,"El concepto",true);
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error("Mes inválido");
     const portion=minor(body.amountMinor,"La porción presupuestada",false),snapshot=await taskBudgetSnapshot(taskId);
-    if(Number(snapshot.task.expense_adjustment_pending)===1)throw new Error("Revisa primero las asignaciones del mes anterior; no se incorporó presupuesto");
+    if(snapshot.adjustmentPending)throw new Error("Revisa primero las asignaciones del mes anterior; no se incorporó presupuesto");
     const requestedCategory=snapshot.task.expense_category_id?String(snapshot.task.expense_category_id):categoryId;
     const requestedConcept=snapshot.task.expense_concept_id?String(snapshot.task.expense_concept_id):conceptId;
     if(requestedCategory!==categoryId||requestedConcept!==conceptId)throw new Error("La partida o concepto no coincide con la planificación actual de la tarea; guarda y revisa primero ese cambio");
     await validateConceptForCategory(categoryId,conceptId);
-    const budgetId=body.budgetId?text(body.budgetId,"La asignación",true):await deterministicTaskBudgetId(ownerId,taskId,month,categoryId,conceptId);
+    const suppliedBudget=body.budgetId?await database.prepare("SELECT space_id FROM finance_budgets WHERE id=? AND owner_id=?").bind(String(body.budgetId),ownerId).first<Row>():null;
+    const targetSpaceId=(await financeWorkspaceSchemaReady(database))?await financeBudgetSpaceId(database,ownerId,body.spaceId,suppliedBudget?.space_id??undefined):null;
+    const legacyBudgetId=await deterministicTaskBudgetId(ownerId,taskId,month,categoryId,conceptId);
+    const legacyBudget=targetSpaceId?await database.prepare("SELECT space_id FROM finance_budgets WHERE id=? AND owner_id=?").bind(legacyBudgetId,ownerId).first<Row>():null;
+    const budgetId=body.budgetId?text(body.budgetId,"La asignación",true):legacyBudget && String(legacyBudget.space_id)===String(targetSpaceId)?legacyBudgetId:await deterministicTaskBudgetId(ownerId,taskId,month,categoryId,conceptId,targetSpaceId);
     const existingBudget=await database.prepare("SELECT * FROM finance_budgets WHERE id=? AND owner_id=?").bind(budgetId,ownerId).first<Row>();
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
+    if(existingBudget && workspaceReady && String(existingBudget.space_id||"")!==String(targetSpaceId||"")) throw new Error("La asignación pertenece a otro espacio financiero");
     const link=snapshot.links.find((row)=>String(row.budget_id)===budgetId);
     const priorPortion=Number(link?.amount_minor||0);
     if(portion<priorPortion)throw new Error("La incorporación no puede reducir una porción ya presupuestada; usa la revisión explícita de la tarea");
@@ -870,10 +1113,12 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       else statements.push(database.prepare("INSERT INTO finance_task_budget_allocations (id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,taskId,budgetId,portion,stamp,stamp));
     }else{
       const legacyConcept=String((await database.prepare("SELECT concept FROM finance_concepts WHERE id=? AND owner_id=?").bind(conceptId,ownerId).first<Row>())?.concept||"");
-      statements.push(database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(budgetId,ownerId,month,categoryId,portion,legacyConcept,conceptId,taskId,"additional",stamp,stamp));
+      statements.push(workspaceReady
+        ? database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(budgetId,ownerId,month,categoryId,portion,targetSpaceId,legacyConcept,conceptId,taskId,"additional",stamp,stamp)
+        : database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(budgetId,ownerId,month,categoryId,portion,legacyConcept,conceptId,taskId,"additional",stamp,stamp));
       statements.push(database.prepare("INSERT INTO finance_task_budget_allocations (id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,taskId,budgetId,portion,stamp,stamp));
     }
-    if(!snapshot.task.expense_category_id||!snapshot.task.expense_concept_id){statements.push(database.prepare("UPDATE home_tasks SET expense_category_id=?,expense_concept_id=?,updated_at=? WHERE id=? AND user_id=?").bind(categoryId,conceptId,stamp,taskId,HOUSEHOLD_SCOPE));}
+    if(!snapshot.task.expense_category_id||!snapshot.task.expense_concept_id){statements.push(database.prepare("UPDATE home_tasks SET expense_category_id=?,expense_concept_id=?,updated_at=? WHERE id=? AND user_id=?").bind(categoryId,conceptId,stamp,taskId,domainHomeScope()));}
     if(link&&portion===priorPortion&&snapshot.task.expense_category_id&&snapshot.task.expense_concept_id)return {id:budgetId};
     statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"task_budget_allocation",budgetId,"incorporated",JSON.stringify({taskId,budgetId,month,categoryId,conceptId,portionMinor:portion,estimateMinor:snapshot.estimateMinor,spentMinor:snapshot.spentMinor,priorPortionMinor:priorPortion,idBound:true}),stamp));
     await database.batch(statements);
@@ -883,28 +1128,27 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     await requireV18();
     const taskId=text(body.taskId,"La tarea",true),snapshot=await taskBudgetSnapshot(taskId),adjustments=Array.isArray(body.adjustments)?body.adjustments as Array<Record<string,unknown>>:[];
     const supplied=new Map(adjustments.map((item)=>[text(item.allocationId,"La relación de asignación",true),minor(item.amountMinor,"La porción presupuestada")]));
+    if(supplied.size!==adjustments.length)throw new Error("La revisión contiene una relación repetida; presenta cada asignación una sola vez");
     if(supplied.size!==snapshot.links.length||snapshot.links.some((row)=>!supplied.has(String(row.id))))throw new Error("La revisión debe incluir todas las porciones presupuestarias vinculadas a la tarea");
     const sumsByMonth=new Map<string,number>(),spentByMonth=snapshot.spendByMonth;
-    const budgetAmounts=new Map<string,{row:Row; desired:number; other:number; base:number}>();
-    let totalPortions=0;
+    const budgetAmounts=new Map<string,{row:Row; desired:number; other:number}>();
     for(const link of snapshot.links){
       const budget=snapshot.budgets.get(String(link.budget_id));if(!budget)throw new DomainReferenceError("Una asignación vinculada ya no existe");
       const desired=supplied.get(String(link.id))!,month=String(budget.month),budgetId=String(budget.id);
-      sumsByMonth.set(month,(sumsByMonth.get(month)||0)+desired);totalPortions+=desired;
-      const current=budgetAmounts.get(budgetId)||{row:budget,desired:0,other:0,base:0};current.desired+=desired;budgetAmounts.set(budgetId,current);
+      sumsByMonth.set(month,(sumsByMonth.get(month)||0)+desired);
+      const current=budgetAmounts.get(budgetId)||{row:budget,desired:0,other:0};current.desired+=desired;budgetAmounts.set(budgetId,current);
       const all=await database.prepare("SELECT task_id,amount_minor FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id=?").bind(ownerId,budgetId).all<Row>();
-      const oldTotal=all.results.reduce((sum,row)=>sum+Number(row.amount_minor||0),0),base=Number(budget.assigned_minor)-oldTotal;
-      if(base<0)throw new Error("La asignación compartida es inconsistente; no se modificó");
-      current.base=base;current.other=all.results.filter((row)=>String(row.task_id)!==taskId).reduce((sum,row)=>sum+Number(row.amount_minor||0),0);
+      current.other=all.results.filter((row)=>String(row.task_id)!==taskId).reduce((sum,row)=>sum+Number(row.amount_minor||0),0);
     }
-    for(const [month,spent] of spentByMonth)if((sumsByMonth.get(month)||0)<spent)throw new Error(`La asignación de ${month} no puede quedar por debajo del gasto confirmado vinculado (${spent} centavos)`);
-    if(totalPortions>snapshot.estimateMinor)throw new Error("Las porciones presupuestadas no pueden superar el estimado total de la tarea");
-    if(totalPortions<snapshot.spentMinor)throw new Error("Las porciones presupuestadas no pueden quedar por debajo del gasto confirmado total");
+    for(const [month,spent] of spentByMonth)if((sumsByMonth.get(month)||0)<spent)throw new Error(`La asignación de ${month} no puede quedar por debajo del gasto confirmado vinculado (${spent} centavos). Aumenta una porción existente o incorpora cobertura para ese mes.`);
+    for(const item of budgetAmounts.values()){
+      const budgetTotal=Number(item.row.assigned_minor||0);
+      if(item.other+item.desired>budgetTotal)throw new Error(`La porción propuesta supera el presupuesto ya asignado en ${String(item.row.month)}; amplía primero la partida o reduce la porción.`);
+    }
     const statements:D1PreparedStatement[]=[];
     for(const link of snapshot.links){const desired=supplied.get(String(link.id))!;statements.push(database.prepare("UPDATE finance_task_budget_allocations SET amount_minor=?,updated_at=? WHERE id=? AND owner_id=? AND task_id=?").bind(desired,stamp,link.id,ownerId,taskId));}
-    for(const [budgetId,item] of budgetAmounts)statements.push(database.prepare("UPDATE finance_budgets SET assigned_minor=?,updated_at=? WHERE id=? AND owner_id=?").bind(item.base+item.other+item.desired,stamp,budgetId,ownerId));
-    statements.push(database.prepare("UPDATE home_tasks SET expense_adjustment_pending=0,updated_at=? WHERE id=? AND user_id=?").bind(stamp,taskId,HOUSEHOLD_SCOPE));
-    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"task_budget_allocation",taskId,"adjusted",JSON.stringify({adjustments:adjustments.map((item)=>({allocationId:item.allocationId,amountMinor:item.amountMinor})),spentMinor:snapshot.spentMinor,estimateMinor:snapshot.estimateMinor,sharedAssignmentRowsPreserved:true}),stamp));
+    statements.push(database.prepare("UPDATE home_tasks SET expense_adjustment_pending=0,updated_at=? WHERE id=? AND user_id=?").bind(stamp,taskId,domainHomeScope()));
+    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"task_budget_allocation",taskId,"adjusted",JSON.stringify({adjustments:adjustments.map((item)=>({allocationId:item.allocationId,amountMinor:item.amountMinor})),spentMinor:snapshot.spentMinor,estimateMinor:snapshot.estimateMinor,budgetTotalsPreserved:true,sharedAssignmentRowsPreserved:true}),stamp));
     await database.batch(statements);
     return;
   }
@@ -912,16 +1156,16 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
   if (action === "area.create") {
     const id = uid();
     const name = text(body.name, "El nombre", true);
-    const count = await database.prepare("SELECT COUNT(*) total FROM home_areas WHERE scope_id=?").bind(HOUSEHOLD_SCOPE).first<{ total: number }>();
+    const count = await database.prepare("SELECT COUNT(*) total FROM home_areas WHERE scope_id=?").bind(domainHomeScope()).first<{ total: number }>();
     await database.prepare("INSERT INTO home_areas (id,scope_id,name,color,order_index,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(id, HOUSEHOLD_SCOPE, name, text(body.color, "El color") || "#2463eb", Number(count?.total || 0), stamp, stamp).run();
+      .bind(id, domainHomeScope(), name, text(body.color, "El color") || "#2463eb", Number(count?.total || 0), stamp, stamp).run();
     return { id };
   }
   if (action === "area.update") {
     const id = text(body.id, "El área", true);
     await shared("home_areas", id);
     await database.prepare("UPDATE home_areas SET name=?,color=?,updated_at=? WHERE id=? AND scope_id=?")
-      .bind(text(body.name, "El nombre", true), text(body.color, "El color") || "#2463eb", stamp, id, HOUSEHOLD_SCOPE).run();
+      .bind(text(body.name, "El nombre", true), text(body.color, "El color") || "#2463eb", stamp, id, domainHomeScope()).run();
     await audit(ownerId, "area", id, "updated", { name: body.name });
     return;
   }
@@ -933,20 +1177,21 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (startDate && targetDate && startDate > targetDate) throw new Error("La fecha objetivo debe ser posterior al inicio");
     await shared("home_areas",body.areaId);
     await database.prepare("INSERT INTO home_projects (id,scope_id,area_id,name,description,status,start_date,target_date,budget_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(id, HOUSEHOLD_SCOPE, body.areaId || null, name, text(body.description, "La descripción"), "active", startDate, targetDate, body.budgetMinor == null ? null : minor(body.budgetMinor, "El presupuesto"), stamp, stamp).run();
+      .bind(id, domainHomeScope(), body.areaId || null, name, text(body.description, "La descripción"), "active", startDate, targetDate, body.budgetMinor == null ? null : minor(body.budgetMinor, "El presupuesto"), stamp, stamp).run();
     return { id };
   }
   if (action === "project.update") {
     const id = text(body.id, "El proyecto", true);
-    const row = await database.prepare("SELECT id FROM home_projects WHERE id=? AND scope_id=?").bind(id, HOUSEHOLD_SCOPE).first();
+    const row = await database.prepare("SELECT id,budget_minor FROM home_projects WHERE id=? AND scope_id=?").bind(id, domainHomeScope()).first<Record<string, unknown>>();
     if (!row) throw new DomainReferenceError("Proyecto no encontrado");
     await shared("home_areas",body.areaId);
     const startDate = date(body.startDate, "El inicio");
     const targetDate = date(body.targetDate, "La fecha objetivo");
     const status = ["active", "paused", "completed"].includes(String(body.status)) ? String(body.status) : "active";
     if (startDate && targetDate && startDate > targetDate) throw new Error("La fecha objetivo debe ser posterior al inicio");
+    const budgetMinor = body.budgetMinor === undefined ? row.budget_minor : body.budgetMinor == null ? null : minor(body.budgetMinor, "El presupuesto");
     await database.prepare("UPDATE home_projects SET area_id=?,name=?,description=?,status=?,start_date=?,target_date=?,budget_minor=?,updated_at=? WHERE id=? AND scope_id=?")
-      .bind(body.areaId || null, text(body.name, "El nombre", true), text(body.description, "La descripción"), status, startDate, targetDate, body.budgetMinor == null ? null : minor(body.budgetMinor, "El presupuesto"), stamp, id, HOUSEHOLD_SCOPE).run();
+      .bind(body.areaId || null, text(body.name, "El nombre", true), text(body.description, "La descripción"), status, startDate, targetDate, budgetMinor, stamp, id, domainHomeScope()).run();
     await audit(ownerId, "project", id, "updated", { name: body.name, status });
     return;
   }
@@ -988,20 +1233,88 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const type = ["bank", "cash", "savings", "credit"].includes(String(body.type)) ? String(body.type) : "bank";
     const openingBalanceDate = date(body.openingBalanceDate, "La fecha de corte", true);
     if (openingBalanceDate > today()) throw new Error("La fecha de corte no puede estar en el futuro");
-    const bankName = text(body.bankName, "El banco");
-    await database.prepare("INSERT INTO finance_accounts (id,owner_id,name,type,bank_name,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    let bankName = text(body.bankName, "El banco");
+    const bankId = body.bankId ? text(body.bankId, "El banco", true) : null;
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
+    if (bankId && !workspaceReady) throw new DomainValidationError("finance_workspace_schema_required", "Instala el esquema aditivo de bancos antes de asociar una cuenta.");
+    if (bankId) {
+      const bank = await database.prepare("SELECT display_name FROM finance_banks WHERE id=? AND owner_id=? AND active=1").bind(bankId, ownerId).first<Row>();
+      if (!bank) throw new DomainReferenceError("El banco seleccionado no existe o está archivado.");
+      bankName = String(bank.display_name);
+    }
+    const bufferReady = await tableHasColumn(database, "finance_accounts", "safety_buffer_minor");
+    if (body.safetyBufferMinor != null && !bufferReady) throw new DomainValidationError("finance_buffer_schema_required", "Instala el esquema del colchón por cuenta.");
+    const accountBuffer = body.safetyBufferMinor == null ? null : minor(body.safetyBufferMinor, "El colchón de la cuenta");
+    const base = "INSERT INTO finance_accounts (id,owner_id,name,type,bank_name,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at";
+    if (workspaceReady) {
+      const spaceId = await accountCreationSpace(database, ownerId, body.spaceId);
+      await database.batch([
+        database.prepare(`${base},bank_id${bufferReady ? ",safety_buffer_minor" : ""}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?${bufferReady ? ",?" : ""})`).bind(id, ownerId, text(body.name, "El nombre", true), type, bankName, "DOP", minor(body.openingBalanceMinor, "El saldo inicial"), openingBalanceDate, 0, stamp, stamp, bankId, ...(bufferReady ? [accountBuffer] : [])),
+        database.prepare("INSERT INTO finance_space_accounts (id,owner_id,space_id,account_id,created_at) VALUES (?,?,?,?,?)").bind(uid(), ownerId, spaceId, id, stamp),
+      ]);
+    }
+    else await database.prepare(`${base}) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, ownerId, text(body.name, "El nombre", true), type, bankName, "DOP", minor(body.openingBalanceMinor, "El saldo inicial"), openingBalanceDate, 0, stamp, stamp).run();
     await audit(ownerId, "account", id, "created", { openingBalanceMinor: body.openingBalanceMinor });
     return { id: id };
   }
   if (action === "finance.account.update") {
     const id = text(body.id, "La cuenta", true);
-    const account = await database.prepare("SELECT id FROM finance_accounts WHERE id=? AND owner_id=?").bind(id, ownerId).first();
+    const account = await database.prepare("SELECT * FROM finance_accounts WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
     if (!account) throw new DomainReferenceError("Cuenta no encontrada");
     const type = ["bank", "cash", "savings", "credit"].includes(String(body.type)) ? String(body.type) : "bank";
-    await database.prepare("UPDATE finance_accounts SET name=?,type=?,bank_name=?,updated_at=? WHERE id=? AND owner_id=?")
-      .bind(text(body.name, "El nombre", true), type, text(body.bankName, "El banco"), stamp, id, ownerId).run();
-    await audit(ownerId, "account", id, "updated", { name: body.name, bankName: body.bankName });
+    let bankName = body.bankName === undefined ? String(account.bank_name || "") : text(body.bankName, "El banco");
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
+    if (body.bankId !== undefined && !workspaceReady) throw new DomainValidationError("finance_workspace_schema_required", "Instala el esquema aditivo de bancos antes de asociar una cuenta.");
+    const bankId = body.bankId === undefined ? null : body.bankId ? text(body.bankId, "El banco", true) : null;
+    if (bankId) {
+      const bank = await database.prepare("SELECT display_name FROM finance_banks WHERE id=? AND owner_id=? AND active=1").bind(bankId, ownerId).first<Row>();
+      if (!bank) throw new DomainReferenceError("El banco seleccionado no existe o está archivado.");
+      bankName = String(bank.display_name);
+    }
+    const accountUpdate = workspaceReady && body.bankId !== undefined
+      ? database.prepare("UPDATE finance_accounts SET name=?,type=?,bank_name=?,bank_id=?,updated_at=? WHERE id=? AND owner_id=?")
+        .bind(text(body.name, "El nombre", true), type, bankName, bankId, stamp, id, ownerId)
+      : database.prepare("UPDATE finance_accounts SET name=?,type=?,bank_name=?,updated_at=? WHERE id=? AND owner_id=?")
+        .bind(text(body.name, "El nombre", true), type, bankName, stamp, id, ownerId);
+    if (workspaceReady) {
+      // Freeze the account identity on legacy movements immediately before
+      // changing it. Existing snapshots always win, so later edits cannot
+      // rewrite the historical bank/account used by an earlier transaction.
+      const historicalBankId = await bankIdForAccount(database, ownerId, account);
+      await database.batch([
+        database.prepare("UPDATE finance_transactions SET source_account_name_snapshot=COALESCE(NULLIF(source_account_name_snapshot,''),?),source_bank_name_snapshot=COALESCE(NULLIF(source_bank_name_snapshot,''),?),source_bank_id_snapshot=COALESCE(source_bank_id_snapshot,?) WHERE owner_id=? AND account_id=?")
+          .bind(String(account.name || ""), String(account.bank_name || ""), historicalBankId, ownerId, id),
+        database.prepare("UPDATE finance_transactions SET destination_account_name_snapshot=COALESCE(NULLIF(destination_account_name_snapshot,''),?),destination_bank_name_snapshot=COALESCE(NULLIF(destination_bank_name_snapshot,''),?),destination_bank_id_snapshot=COALESCE(destination_bank_id_snapshot,?) WHERE owner_id=? AND destination_account_id=?")
+          .bind(String(account.name || ""), String(account.bank_name || ""), historicalBankId, ownerId, id),
+        accountUpdate,
+      ]);
+    } else await accountUpdate.run();
+    await audit(ownerId, "account", id, "updated", { name: body.name, bankName });
+    return;
+  }
+  if (action === "finance.account.details.update") {
+    const id = text(body.id, "La cuenta", true);
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de detalles de cuentas aún no está instalado.");
+    const account = await database.prepare("SELECT id,bank_id,bank_name,currency,holder_name,holder_identification,account_number,account_type FROM finance_accounts WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
+    if (!account) throw new DomainReferenceError("Cuenta no encontrada");
+    const bufferReady = await tableHasColumn(database, "finance_accounts", "safety_buffer_minor");
+    if (body.safetyBufferMinor !== undefined && !bufferReady) throw new DomainValidationError("finance_buffer_schema_required", "Instala el esquema del colchón por cuenta.");
+    const accountBuffer = body.safetyBufferMinor == null ? null : minor(body.safetyBufferMinor, "El colchón de la cuenta");
+    const bankId = body.bankId === undefined ? (account.bank_id ? String(account.bank_id) : null) : body.bankId ? text(body.bankId, "El banco", true) : null;
+    let bankName = body.bankName === undefined ? String(account.bank_name || "") : text(body.bankName, "El banco");
+    if (bankId) {
+      const bank = await database.prepare("SELECT display_name FROM finance_banks WHERE id=? AND owner_id=? AND active=1").bind(bankId, ownerId).first<Row>();
+      if (!bank) throw new DomainReferenceError("El banco seleccionado no existe o está archivado.");
+      bankName = String(bank.display_name);
+    }
+    const accountType = body.accountType === undefined ? "" : text(body.accountType, "El tipo de cuenta");
+    if (!['', 'savings', 'current', 'other'].includes(accountType)) throw new DomainValidationError("invalid_account_type", "El tipo de cuenta no es válido.");
+    const currency = body.currency === undefined ? String(account.currency || "DOP") : text(body.currency, "La moneda", true).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) throw new DomainValidationError("invalid_currency", "Usa un código de moneda ISO de tres letras.");
+    await database.prepare(`UPDATE finance_accounts SET bank_id=?,bank_name=?,holder_name=?,holder_identification=?,account_number=?,account_type=?,currency=?,updated_at=?${body.safetyBufferMinor !== undefined ? ",safety_buffer_minor=?" : ""} WHERE id=? AND owner_id=?`)
+      .bind(bankId, bankName, body.holderName === undefined ? String(account.holder_name || "") : text(body.holderName, "El titular"), body.holderIdentification === undefined ? String(account.holder_identification || "") : text(body.holderIdentification, "La identificación"), body.accountNumber === undefined ? String(account.account_number || "") : text(body.accountNumber, "El número de cuenta"), body.accountType === undefined ? String(account.account_type || "") : accountType, currency, stamp, ...(body.safetyBufferMinor !== undefined ? [accountBuffer] : []), id, ownerId).run();
+    await audit(ownerId, "account", id, "details_updated", { bankId });
     return;
   }
   if (action === "finance.account.archive") {
@@ -1016,6 +1329,154 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (balance !== 0) throw new Error("Traslada o ajusta el saldo a cero antes de archivar la cuenta");
     await database.prepare("UPDATE finance_accounts SET archived=1,updated_at=? WHERE id=? AND owner_id=?").bind(stamp, id, ownerId).run();
     await audit(ownerId, "account", id, "archived");
+    return;
+  }
+  if (action === "finance.bank.create" || action === "finance.bank.update" || action === "finance.bank.archive" || action === "finance.bank.restore" || action === "finance.bank.fees.update") {
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de bancos y comisiones aún no está instalado.");
+    const id = action === "finance.bank.create" ? uid() : text(body.id, "El banco", true);
+    const bank = action === "finance.bank.create" ? null : await database.prepare("SELECT * FROM finance_banks WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
+    if (action !== "finance.bank.create" && !bank) throw new DomainReferenceError("Banco no encontrado");
+    if (action === "finance.bank.create" || action === "finance.bank.update") {
+      const displayName = text(body.displayName, "El nombre del banco", true).slice(0, 120);
+      const normalized = normalizeBankName(displayName);
+      const duplicate = await database.prepare("SELECT id FROM finance_banks WHERE owner_id=? AND normalized=? AND id<>? LIMIT 1").bind(ownerId, normalized, id).first<Row>();
+      if (duplicate) throw new DomainValidationError("duplicate_bank", "Ya existe un banco con ese nombre. Reactívalo o edítalo desde el catálogo.");
+      if (action === "finance.bank.create") await database.prepare("INSERT INTO finance_banks (id,owner_id,display_name,normalized,active,transfer_fees_json,created_at,updated_at) VALUES (?,?,?,?,1,'{}',?,?)").bind(id, ownerId, displayName, normalized, stamp, stamp).run();
+      else {
+        await database.prepare("UPDATE finance_banks SET display_name=?,normalized=?,updated_at=? WHERE id=? AND owner_id=?").bind(displayName, normalized, stamp, id, ownerId).run();
+        await database.prepare("UPDATE finance_accounts SET bank_name=?,updated_at=? WHERE owner_id=? AND bank_id=?").bind(displayName, stamp, ownerId, id).run();
+      }
+      await audit(ownerId, "bank", id, action === "finance.bank.create" ? "created" : "updated", { displayName });
+      return { id };
+    }
+    if (action === "finance.bank.archive" || action === "finance.bank.restore") {
+      const activeAccounts = await database.prepare("SELECT COUNT(*) total FROM finance_accounts WHERE owner_id=? AND bank_id=? AND archived=0").bind(ownerId, id).first<Row>();
+      if (action === "finance.bank.archive" && Number(activeAccounts?.total || 0) > 0) throw new DomainValidationError("bank_in_use", "Reasigna o desvincula las cuentas activas antes de archivar este banco.");
+      const active = action === "finance.bank.restore" ? 1 : 0;
+      await database.prepare("UPDATE finance_banks SET active=?,updated_at=? WHERE id=? AND owner_id=?").bind(active, stamp, id, ownerId).run();
+      await audit(ownerId, "bank", id, active ? "restored" : "archived");
+      return;
+    }
+    const current = transferOverrides(bank!);
+    const sameBankRateBps = body.sameBankRateBps === undefined ? current.sameBankRateBps : body.sameBankRateBps === null ? undefined : rateBps(body.sameBankRateBps, "La comisión del mismo banco");
+    if (sameBankRateBps !== undefined && sameBankRateBps > 10_000) throw new DomainValidationError("invalid_transfer_fee", "La tasa no puede superar 100 %.");
+    let defaultFee = current.default;
+    if (body.defaultAchRateBps !== undefined || body.defaultLbtrSurchargeMinor !== undefined) {
+      if (body.defaultAchRateBps === null && body.defaultLbtrSurchargeMinor === null) defaultFee = undefined;
+      else {
+        if (body.defaultAchRateBps == null || body.defaultLbtrSurchargeMinor == null) throw new DomainValidationError("incomplete_transfer_fee", "Define tanto la tasa ACH como el cargo LBTR o deja ambos campos vacíos para heredar la tarifa general.");
+        const achRateBps = rateBps(body.defaultAchRateBps, "La tasa ACH");
+        if (achRateBps > 10_000) throw new DomainValidationError("invalid_transfer_fee", "La tasa ACH no puede superar 100 %.");
+        defaultFee = { achRateBps, lbtrSurchargeMinor: minor(body.defaultLbtrSurchargeMinor, "El cargo LBTR") };
+      }
+    }
+    const destinations: NonNullable<BankTransferProfile["destinations"]> = body.destinations === undefined ? { ...(current.destinations || {}) } : {};
+    if (Array.isArray(body.destinations)) {
+      for (const raw of body.destinations) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DomainValidationError("invalid_transfer_fee", "Una tarifa de destino no es válida.");
+        const item = raw as Record<string, unknown>, destinationId = text(item.bankId, "El banco destino", true);
+        if (destinationId === id) throw new DomainValidationError("invalid_transfer_fee", "La tarifa del mismo banco se define en su campo separado.");
+        const destination = await database.prepare("SELECT id FROM finance_banks WHERE id=? AND owner_id=? AND active=1").bind(destinationId, ownerId).first<Row>();
+        if (!destination) throw new DomainReferenceError("El banco destino no existe o está archivado.");
+        const achRateBps = rateBps(item.achRateBps, "La tasa ACH del destino"), lbtrSurchargeMinor = minor(item.lbtrSurchargeMinor, "El cargo LBTR del destino");
+        if (achRateBps > 10_000) throw new DomainValidationError("invalid_transfer_fee", "La tasa ACH no puede superar 100 %.");
+        destinations[destinationId] = { achRateBps, lbtrSurchargeMinor };
+      }
+    }
+    const profile: BankTransferProfile = { ...(sameBankRateBps === undefined ? {} : { sameBankRateBps }), ...(defaultFee ? { default: defaultFee } : {}), ...(Object.keys(destinations).length ? { destinations } : {}) };
+    await database.prepare("UPDATE finance_banks SET transfer_fees_json=?,updated_at=? WHERE id=? AND owner_id=?").bind(JSON.stringify(profile), stamp, id, ownerId).run();
+    await audit(ownerId, "bank", id, "fees_updated", { destinationCount: Object.keys(destinations).length });
+    return;
+  }
+  if (action === "finance.space.create" || action === "finance.space.update" || action === "finance.space.archive") {
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de espacios financieros aún no está instalado.");
+    const id = action === "finance.space.create" ? uid() : text(body.id, "El espacio", true);
+    const current = action === "finance.space.create" ? null : await database.prepare("SELECT * FROM finance_spaces WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
+    if (action !== "finance.space.create" && !current) throw new DomainReferenceError("Espacio financiero no encontrado");
+    if (action === "finance.space.archive") {
+      const [accountsInSpace, budgetsInSpace] = await Promise.all([
+        database.prepare("SELECT COUNT(*) total FROM finance_space_accounts WHERE owner_id=? AND space_id=?").bind(ownerId, id).first<Row>(),
+        database.prepare("SELECT COUNT(*) total FROM finance_budgets WHERE owner_id=? AND space_id=?").bind(ownerId, id).first<Row>(),
+      ]);
+      if (Number(accountsInSpace?.total || 0) || Number(budgetsInSpace?.total || 0)) throw new DomainValidationError("space_in_use", "Reasigna sus cuentas y presupuestos antes de archivar el espacio.");
+      await database.prepare("UPDATE finance_spaces SET active=0,updated_at=? WHERE id=? AND owner_id=?").bind(stamp, id, ownerId).run();
+      await database.prepare("UPDATE finance_space_preferences SET default_space_id=CASE WHEN default_space_id=? THEN NULL ELSE default_space_id END,selected_space_id=CASE WHEN selected_space_id=? THEN NULL ELSE selected_space_id END,updated_at=? WHERE owner_id=?").bind(id, id, stamp, ownerId).run();
+      await audit(ownerId, "finance_space", id, "archived");
+      return;
+    }
+    const name = text(body.name, "El nombre del espacio", true).slice(0, 100);
+    const duplicate = await database.prepare("SELECT id FROM finance_spaces WHERE owner_id=? AND lower(name)=lower(?) AND id<>? LIMIT 1").bind(ownerId, name, id).first<Row>();
+    if (duplicate) throw new DomainValidationError("duplicate_finance_space", "Ya existe un espacio con ese nombre.");
+    const safetyBufferMinor = body.safetyBufferMinor === undefined ? current?.safety_buffer_minor ?? null : body.safetyBufferMinor == null ? null : minor(body.safetyBufferMinor, "El colchón del espacio");
+    if (action === "finance.space.create") await database.prepare("INSERT INTO finance_spaces (id,owner_id,name,safety_buffer_minor,active,created_at,updated_at) VALUES (?,?,?,?,1,?,?)").bind(id, ownerId, name, safetyBufferMinor, stamp, stamp).run();
+    else await database.prepare("UPDATE finance_spaces SET name=?,safety_buffer_minor=?,updated_at=? WHERE id=? AND owner_id=?").bind(name, safetyBufferMinor, stamp, id, ownerId).run();
+    await audit(ownerId, "finance_space", id, action === "finance.space.create" ? "created" : "updated", { name });
+    return { id };
+  }
+  if (action === "finance.space.assign_account") {
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de espacios financieros aún no está instalado.");
+    const accountId = text(body.accountId, "La cuenta", true);
+    if (!(await database.prepare("SELECT id FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>())) throw new DomainReferenceError("Cuenta no encontrada");
+    if (body.spaceId == null || body.spaceId === "") throw new DomainValidationError("finance_space_required", "Asigna la cuenta a un espacio financiero.");
+    else {
+      const spaceId = text(body.spaceId, "El espacio", true);
+      if (!(await database.prepare("SELECT id FROM finance_spaces WHERE id=? AND owner_id=? AND active=1").bind(spaceId, ownerId).first<Row>())) throw new DomainReferenceError("El espacio no existe o está archivado");
+      await database.prepare("INSERT INTO finance_space_accounts (id,owner_id,space_id,account_id,created_at) VALUES (?,?,?,?,?) ON CONFLICT(owner_id,account_id) DO UPDATE SET space_id=excluded.space_id").bind(uid(), ownerId, spaceId, accountId, stamp).run();
+    }
+    await audit(ownerId, "finance_space_account", accountId, "assigned", { spaceId: body.spaceId || null });
+    return;
+  }
+  if (action === "finance.space.select" || action === "finance.space.set_default") {
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de espacios financieros aún no está instalado.");
+    const spaceId = body.spaceId == null || body.spaceId === "" ? null : text(body.spaceId, "El espacio", true);
+    if (spaceId && !(await database.prepare("SELECT id FROM finance_spaces WHERE id=? AND owner_id=? AND active=1").bind(spaceId, ownerId).first<Row>())) throw new DomainReferenceError("El espacio no existe o está archivado");
+    if (action === "finance.space.select") await database.prepare("INSERT INTO finance_space_preferences (owner_id,default_space_id,selected_space_id,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET selected_space_id=excluded.selected_space_id,updated_at=excluded.updated_at").bind(ownerId, null, spaceId, stamp).run();
+    else await database.prepare("INSERT INTO finance_space_preferences (owner_id,default_space_id,selected_space_id,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET default_space_id=excluded.default_space_id,selected_space_id=excluded.selected_space_id,updated_at=excluded.updated_at").bind(ownerId, spaceId, spaceId, stamp).run();
+    await audit(ownerId, "finance_space_preferences", ownerId, action === "finance.space.select" ? "selected" : "default_updated", { spaceId });
+    return;
+  }
+  if (action === "finance.budget.assign_space") {
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de espacios financieros aún no está instalado.");
+    const id = text(body.id, "La partida presupuestaria", true);
+    if (!(await database.prepare("SELECT id FROM finance_budgets WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>())) throw new DomainReferenceError("Partida presupuestaria no encontrada");
+    const spaceId = text(body.spaceId, "El espacio", true);
+    if (spaceId && !(await database.prepare("SELECT id FROM finance_spaces WHERE id=? AND owner_id=? AND active=1").bind(spaceId, ownerId).first<Row>())) throw new DomainReferenceError("El espacio no existe o está archivado");
+    await database.prepare("UPDATE finance_budgets SET space_id=?,updated_at=? WHERE id=? AND owner_id=?").bind(spaceId, stamp, id, ownerId).run();
+    await audit(ownerId, "budget", id, "space_assigned", { spaceId });
+    return;
+  }
+  if (action === "finance.space.assign_obligation" || action === "finance.space.assign_goal" || action === "finance.space.assign_task") {
+    if (!(await financeWorkspaceSchemaReady(database))) throw new DomainValidationError("finance_workspace_schema_required", "El esquema de espacios financieros aún no está instalado.");
+    const id = text(body.id, "El registro", true);
+    const spaceId = body.spaceId == null || body.spaceId === "" ? null : text(body.spaceId, "El espacio", true);
+    if (spaceId && !(await database.prepare("SELECT id FROM finance_spaces WHERE id=? AND owner_id=? AND active=1").bind(spaceId, ownerId).first<Row>())) throw new DomainReferenceError("El espacio no existe o está archivado");
+    if (action === "finance.space.assign_obligation") {
+      if (!(await database.prepare("SELECT id FROM finance_obligations WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>())) throw new DomainReferenceError("Obligación no encontrada");
+      await database.prepare("UPDATE finance_obligations SET space_id=?,updated_at=? WHERE id=? AND owner_id=?").bind(spaceId, stamp, id, ownerId).run();
+      await audit(ownerId, "obligation", id, "space_assigned", { spaceId });
+    } else if (action === "finance.space.assign_goal") {
+      if (!(await database.prepare("SELECT id FROM finance_goals WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>())) throw new DomainReferenceError("Meta no encontrada");
+      await database.prepare("UPDATE finance_goals SET space_id=?,updated_at=? WHERE id=? AND owner_id=?").bind(spaceId, stamp, id, ownerId).run();
+      await audit(ownerId, "goal", id, "space_assigned", { spaceId });
+    } else {
+      const task = await database.prepare("SELECT id,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending FROM home_tasks WHERE id=? AND user_id=?").bind(id, domainHomeScope()).first<Row>();
+      if (!task) throw new DomainReferenceError("Tarea no encontrada");
+      if (task.estimated_expense_minor == null) throw new DomainValidationError("task_forecast_required", "La tarea ya no tiene una previsión financiera que asignar.");
+      const allocations = await taskBudgetPlanLinks(database, ownerId, id);
+      const spendByMonth = await taskBudgetSpendByMonth(database, ownerId, id);
+      const adjustmentPending = taskBudgetAdjustmentPending({
+        id,
+        scheduledDate: String(task.scheduled_date || ""),
+        estimatedExpenseMinor: Number(task.estimated_expense_minor),
+        expenseCategoryId: task.expense_category_id ? String(task.expense_category_id) : null,
+        expenseConceptId: task.expense_concept_id ? String(task.expense_concept_id) : null,
+        financeSpaceId: spaceId,
+        expenseAdjustmentPending: Number(task.expense_adjustment_pending) === 1,
+      }, allocations, { spendByMonth, preserveStoredFlag: false });
+      await database.prepare("UPDATE home_tasks SET finance_space_id=?,expense_adjustment_pending=?,updated_at=? WHERE id=? AND user_id=?")
+        .bind(spaceId, adjustmentPending ? 1 : 0, stamp, id, domainHomeScope()).run();
+      await audit(ownerId, "task", id, "finance_space_assigned", { spaceId, expenseAdjustmentPending: adjustmentPending });
+    }
     return;
   }
   if (action === "finance.category.create") {
@@ -1082,15 +1543,19 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
   if (action === "finance.transaction.create") {
     const type = text(body.type, "El tipo", true);
     if (!["income", "expense", "transfer", "adjustment"].includes(type)) throw new Error("Tipo de movimiento inválido");
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
     const accountId = text(body.accountId, "La cuenta", true);
-    const account = await database.prepare("SELECT id,type,bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>();
+    await requireAccountSpace(database, ownerId, accountId);
+    const accountBankIdColumn = await tableHasColumn(database, "finance_accounts", "bank_id") ? "bank_id" : "NULL AS bank_id";
+    const account = await database.prepare(`SELECT id,name,type,${accountBankIdColumn},bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?`).bind(accountId, ownerId).first<Row>();
     if (!account || Number(account.archived) === 1) throw new DomainReferenceError("La cuenta no existe o está archivada");
     const occurredOn = date(body.occurredOn, "La fecha", true);
     if (occurredOn < String(account.opening_balance_date)) throw new Error("La fecha del movimiento no puede ser anterior al saldo inicial de la cuenta");
     const destination = type === "transfer" ? text(body.destinationAccountId, "La cuenta destino", true) : "";
     let destinationAccount: Row | null = null;
     if (destination) {
-      destinationAccount = await database.prepare("SELECT id,bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?").bind(destination, ownerId).first<Row>();
+      await requireAccountSpace(database, ownerId, destination);
+      destinationAccount = await database.prepare(`SELECT id,name,${accountBankIdColumn},bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?`).bind(destination, ownerId).first<Row>();
       if (!destinationAccount || Number(destinationAccount.archived) === 1) throw new DomainReferenceError("La cuenta destino no existe o está archivada");
       if (destination === accountId) throw new Error("La cuenta destino debe ser diferente");
       if (occurredOn < String(destinationAccount.opening_balance_date)) throw new Error("La transferencia no puede ser anterior al saldo inicial de la cuenta destino");
@@ -1124,6 +1589,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (paymentMethod === "recharge" && !["bank", "savings"].includes(String(account.type))) throw new Error("Las recargas deben debitarse de una cuenta bancaria o de ahorros");
     const counterpartyBank = type === "expense" && paymentMethod === "transfer" ? text(body.counterpartyBank, "El banco destino", true) : "";
     let transferMode: string | null = null;
+    let transferFeeTerms: { rateBps: number; surchargeMinor: number } | null = null;
     let feeMinor = 0;
     let rechargeTaxMinor = 0;
     let feeCategoryId: string | null = null;
@@ -1136,8 +1602,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       if (!sameBank && !["ach", "lbtr"].includes(requestedMode)) throw new Error("Selecciona ACH o LBTR para una transferencia interbancaria");
       transferMode = sameBank ? "same_bank" : requestedMode;
       const settings = await database.prepare("SELECT * FROM finance_settings WHERE owner_id=?").bind(ownerId).first<Row>();
-      const fees = settingsTransferFees(settings);
-      feeMinor = transferFeeFor(transferMode, sourceBank, targetBank, amountMinor, fees);
+      const fees = await transferSettingsFor(database, ownerId, settings);
+      const targetBankId = type === "transfer" ? await bankIdForAccount(database, ownerId, destinationAccount) : await bankIdForName(database, ownerId, targetBank);
+      transferFeeTerms = transferFeeTermsFor(transferMode, sourceBank, targetBank, fees, await bankIdForAccount(database, ownerId, account), targetBankId);
+      feeMinor = transferFeeFromTerms(amountMinor, transferFeeTerms);
       const feeCategory = await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name=? AND kind='expense' LIMIT 1").bind(ownerId, "Comisiones bancarias").first<Row>();
       feeCategoryId = feeMinor > 0 && feeCategory?.id ? String(feeCategory.id) : null;
       if (type === "transfer") categoryId = feeCategoryId;
@@ -1173,11 +1641,18 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       description = String(selectedConcept.concept);
     }
     const id = uid();
-    const transactionInsert = schemaV18Ready
-      ? database.prepare("INSERT INTO finance_transactions (id,owner_id,type,account_id,destination_account_id,amount_minor,transfer_mode,fee_minor,recharge_tax_minor,payment_method,counterparty_bank,fee_category_id,occurred_on,status,category_id,concept_id,detail,concept_review_status,task_id,project_id,description,obligation_occurrence_id,reservation_consumed_minor,reservation_month,goal_id,goal_reservation_consumed_minor,voided_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,rechargeTaxMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,conceptId,detail,type==="expense"&&!conceptId&&!distributionLines.length?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed,null,stamp,stamp)
-      : database.prepare("INSERT INTO finance_transactions (id,owner_id,type,account_id,destination_account_id,amount_minor,transfer_mode,fee_minor,payment_method,counterparty_bank,fee_category_id,occurred_on,status,category_id,task_id,project_id,description,obligation_occurrence_id,reservation_consumed_minor,reservation_month,goal_id,goal_reservation_consumed_minor,voided_at,created_at,updated_at,recharge_tax_minor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed,null,stamp,stamp,rechargeTaxMinor);
+    const transactionColumns = schemaV18Ready
+      ? ["id","owner_id","type","account_id","destination_account_id","amount_minor","transfer_mode","fee_minor","recharge_tax_minor","payment_method","counterparty_bank","fee_category_id","occurred_on","status","category_id","concept_id","detail","concept_review_status","task_id","project_id","description","obligation_occurrence_id","reservation_consumed_minor","reservation_month","goal_id","goal_reservation_consumed_minor"]
+      : ["id","owner_id","type","account_id","destination_account_id","amount_minor","transfer_mode","fee_minor","payment_method","counterparty_bank","fee_category_id","occurred_on","status","category_id","task_id","project_id","description","obligation_occurrence_id","reservation_consumed_minor","reservation_month","goal_id","goal_reservation_consumed_minor","recharge_tax_minor"];
+    const transactionValues: unknown[] = schemaV18Ready
+      ? [id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,rechargeTaxMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,conceptId,detail,type==="expense"&&!conceptId&&!distributionLines.length?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed]
+      : [id,ownerId,type,accountId,destination||null,amountMinor,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",categoryId,type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,null,0,"",goalId,goalConsumed,rechargeTaxMinor];
+    if (workspaceReady) {
+      transactionColumns.push("source_account_name_snapshot","source_bank_name_snapshot","source_bank_id_snapshot","destination_account_name_snapshot","destination_bank_name_snapshot","destination_bank_id_snapshot","transfer_fee_rate_bps_snapshot","transfer_fee_surcharge_minor_snapshot");
+      transactionValues.push(String(account.name||""),String(account.bank_name||""),await bankIdForAccount(database,ownerId,account),destinationAccount?.name?String(destinationAccount.name):null,type==="transfer"?String(destinationAccount?.bank_name||""):paymentMethod==="transfer"?counterpartyBank:null,type==="transfer"?await bankIdForAccount(database,ownerId,destinationAccount):paymentMethod==="transfer"?await bankIdForName(database,ownerId,counterpartyBank):null,transferFeeTerms?.rateBps??null,transferFeeTerms?.surchargeMinor??null);
+    }
+    transactionColumns.push("voided_at","created_at","updated_at");transactionValues.push(null,stamp,stamp);
+    const transactionInsert = database.prepare(`INSERT INTO finance_transactions (${transactionColumns.join(",")}) VALUES (${transactionColumns.map(()=>"?").join(",")})`).bind(...transactionValues);
     const statements: D1PreparedStatement[] = [transactionInsert];
     for (const [position, line] of distributionLines.entries()) {
       statements.push(database.prepare("INSERT INTO finance_transaction_distributions (id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -1195,13 +1670,14 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     return { id: id };
   }
   if (action === "finance.transaction.update_amount") {
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
     const id = text(body.id, "El movimiento", true);
     const transaction = await database.prepare("SELECT * FROM finance_transactions WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
     if (!transaction) throw new DomainReferenceError("Movimiento no encontrado");
     if (String(transaction.status) !== "confirmed") throw new Error("Solo se pueden editar movimientos confirmados");
     const amountMinor = minor(body.amountMinor, "El importe", false);
     const accountId = body.accountId ? text(body.accountId, "La cuenta de origen", true) : String(transaction.account_id);
-    const sourceAccount = await database.prepare("SELECT id,type,bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>();
+    const sourceAccount = await database.prepare("SELECT * FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>();
     if (!sourceAccount || Number(sourceAccount.archived) === 1) throw new DomainReferenceError("La cuenta de origen no existe o está archivada");
     if (String(transaction.occurred_on) < String(sourceAccount.opening_balance_date)) throw new Error("La fecha del movimiento no puede ser anterior al saldo inicial de la cuenta seleccionada");
     const type = String(transaction.type);
@@ -1249,11 +1725,22 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     let paymentMethod = String(transaction.payment_method || "standard");
     let counterpartyBank = String(transaction.counterparty_bank || "");
     let transferMode: string | null = transaction.transfer_mode ? String(transaction.transfer_mode) : null;
-    let feeMinor = 0;
+    let feeMinor = Number(transaction.fee_minor || 0);
     let rechargeTaxMinor = Number(transaction.recharge_tax_minor || 0);
     let feeCategoryId: string | null = transaction.fee_category_id ? String(transaction.fee_category_id) : null;
+    let sourceAccountNameSnapshot = transaction.source_account_name_snapshot ? String(transaction.source_account_name_snapshot) : null;
+    let sourceBankNameSnapshot = transaction.source_bank_name_snapshot ? String(transaction.source_bank_name_snapshot) : null;
+    let sourceBankIdSnapshot = transaction.source_bank_id_snapshot ? String(transaction.source_bank_id_snapshot) : null;
+    let destinationAccountNameSnapshot = transaction.destination_account_name_snapshot ? String(transaction.destination_account_name_snapshot) : null;
+    let destinationBankNameSnapshot = transaction.destination_bank_name_snapshot ? String(transaction.destination_bank_name_snapshot) : null;
+    let destinationBankIdSnapshot = transaction.destination_bank_id_snapshot ? String(transaction.destination_bank_id_snapshot) : null;
+    let transferFeeRateBpsSnapshot = transaction.transfer_fee_rate_bps_snapshot == null ? null : Number(transaction.transfer_fee_rate_bps_snapshot);
+    let transferFeeSurchargeMinorSnapshot = transaction.transfer_fee_surcharge_minor_snapshot == null ? null : Number(transaction.transfer_fee_surcharge_minor_snapshot);
+    if (workspaceReady && accountId !== String(transaction.account_id)) {
+      sourceAccountNameSnapshot = String(sourceAccount.name || ""); sourceBankNameSnapshot = String(sourceAccount.bank_name || ""); sourceBankIdSnapshot = await bankIdForAccount(database, ownerId, sourceAccount);
+    }
     const settings = await database.prepare("SELECT * FROM finance_settings WHERE owner_id=?").bind(ownerId).first<Row>();
-    const fees = settingsTransferFees(settings);
+    const fees = await transferSettingsFor(database, ownerId, settings);
     const hasRechargeTaxColumn = await tableHasColumn(database, "finance_transactions", "recharge_tax_minor");
     if (type === "expense") {
       const requestedMethod = String(body.paymentMethod || paymentMethod);
@@ -1261,14 +1748,37 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       paymentMethod = requestedMethod;
       if (paymentMethod === "transfer") {
         rechargeTaxMinor = 0;
-        const sourceBank = text(sourceAccount.bank_name, "El banco de origen", true);
         counterpartyBank = text(body.counterpartyBank !== undefined ? body.counterpartyBank : counterpartyBank, "El banco destino", true);
-        const sameBank = normalizeBankName(sourceBank) === normalizeBankName(counterpartyBank);
-        const requestedMode = String(body.transferMode || transferMode || (sameBank ? "same_bank" : "ach"));
-        if (sameBank && requestedMode !== "same_bank") throw new Error("El banco destino coincide con el de origen; usa transferencia al mismo banco");
-        if (!sameBank && !["ach", "lbtr"].includes(requestedMode)) throw new Error("Selecciona ACH o LBTR para una transferencia interbancaria");
-        transferMode = sameBank ? "same_bank" : requestedMode;
-        feeMinor = transferFeeFor(transferMode, sourceBank, counterpartyBank, amountMinor, fees);
+        const sameTransfer = String(transaction.payment_method || "standard") === "transfer";
+        const sourceChanged = accountId !== String(transaction.account_id);
+        const transferInputsChanged = !sameTransfer || sourceChanged || counterpartyBank !== String(transaction.counterparty_bank || "") || !!body.transferMode && body.transferMode !== transaction.transfer_mode;
+        const sourceBank = text(!sourceChanged && sameTransfer ? sourceBankNameSnapshot || sourceAccount.bank_name : sourceAccount.bank_name, "El banco de origen", true);
+        const targetBank = text(body.counterpartyBank !== undefined ? counterpartyBank : sameTransfer && destinationBankNameSnapshot ? destinationBankNameSnapshot : counterpartyBank, "El banco destino", true);
+        if (sameTransfer && !transferInputsChanged) {
+          transferMode = transaction.transfer_mode ? String(transaction.transfer_mode) : null;
+          feeMinor = transferFeeRateBpsSnapshot !== null
+            ? transferFeeFromTerms(amountMinor, { rateBps: transferFeeRateBpsSnapshot, surchargeMinor: transferFeeSurchargeMinorSnapshot || 0 })
+            : Number(transaction.fee_minor || 0);
+        } else {
+          const sameBank = normalizeBankName(sourceBank) === normalizeBankName(targetBank);
+          const requestedMode = String(body.transferMode || transferMode || (sameBank ? "same_bank" : "ach"));
+          if (sameBank && requestedMode !== "same_bank") throw new Error("El banco destino coincide con el de origen; usa transferencia al mismo banco");
+          if (!sameBank && !["ach", "lbtr"].includes(requestedMode)) throw new Error("Selecciona ACH o LBTR para una transferencia interbancaria");
+          transferMode = sameBank ? "same_bank" : requestedMode;
+          const sameDestinationIdentity = sameTransfer
+            && normalizeBankName(targetBank) === normalizeBankName(destinationBankNameSnapshot || String(transaction.counterparty_bank || ""));
+          const targetBankId = sameDestinationIdentity
+            ? await bankIdForHistoricalBank(database, ownerId, destinationBankIdSnapshot, destinationBankNameSnapshot || targetBank)
+            : await bankIdForName(database, ownerId, targetBank);
+          const sourceBankId = sourceChanged
+            ? await bankIdForAccount(database, ownerId, sourceAccount)
+            : await bankIdForHistoricalBank(database, ownerId, sourceBankIdSnapshot, sourceBankNameSnapshot || sourceBank);
+          const terms = transferFeeTermsFor(transferMode, sourceBank, targetBank, fees, sourceBankId, targetBankId);
+          feeMinor = transferFeeFromTerms(amountMinor, terms);
+          sourceAccountNameSnapshot = String(sourceAccount.name || ""); sourceBankNameSnapshot = String(sourceAccount.bank_name || ""); sourceBankIdSnapshot = sourceBankId;
+          destinationBankNameSnapshot = targetBank; destinationBankIdSnapshot = targetBankId;
+          transferFeeRateBpsSnapshot = terms.rateBps; transferFeeSurchargeMinorSnapshot = terms.surchargeMinor;
+        }
         const feeCategory = await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name=? AND kind='expense' LIMIT 1").bind(ownerId, "Comisiones bancarias").first<Row>();
         feeCategoryId = feeMinor > 0 && feeCategory?.id ? String(feeCategory.id) : null;
       } else if (paymentMethod === "recharge") {
@@ -1294,23 +1804,41 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
         }
       } else {
         rechargeTaxMinor = 0;
+        feeMinor = 0;
         counterpartyBank = "";
         transferMode = null;
         feeCategoryId = null;
       }
     } else if (type === "transfer") {
       paymentMethod = "transfer";
-      const destinationAccount = await database.prepare("SELECT id,bank_name FROM finance_accounts WHERE id=? AND owner_id=?").bind(transaction.destination_account_id, ownerId).first<Row>();
+      const destinationAccount = await database.prepare("SELECT * FROM finance_accounts WHERE id=? AND owner_id=?").bind(transaction.destination_account_id, ownerId).first<Row>();
       if (!destinationAccount) throw new DomainReferenceError("La cuenta destino no existe");
       if (accountId === String(transaction.destination_account_id)) throw new Error("La cuenta de origen debe ser diferente de la cuenta destino");
-      const sourceBank = text(sourceAccount.bank_name, "El banco de origen", true);
-      const targetBank = text(destinationAccount.bank_name, "El banco de destino", true);
-      const sameBank = normalizeBankName(sourceBank) === normalizeBankName(targetBank);
-      const requestedMode = String(body.transferMode || transferMode || (sameBank ? "same_bank" : "ach"));
-      if (sameBank && requestedMode !== "same_bank") throw new Error("Las cuentas pertenecen al mismo banco; usa transferencia al mismo banco");
-      if (!sameBank && !["ach", "lbtr"].includes(requestedMode)) throw new Error("Selecciona ACH o LBTR para una transferencia interbancaria");
-      transferMode = sameBank ? "same_bank" : requestedMode;
-      feeMinor = transferFeeFor(transferMode, sourceBank, targetBank, amountMinor, fees);
+      const sourceChanged = accountId !== String(transaction.account_id);
+      const transferInputsChanged = sourceChanged || !!body.transferMode && body.transferMode !== transaction.transfer_mode;
+      const sourceBank = text(!sourceChanged ? sourceBankNameSnapshot || sourceAccount.bank_name : sourceAccount.bank_name, "El banco de origen", true);
+      const targetBank = text(destinationBankNameSnapshot || destinationAccount.bank_name, "El banco de destino", true);
+      if (!transferInputsChanged) {
+        transferMode = transaction.transfer_mode ? String(transaction.transfer_mode) : null;
+        feeMinor = transferFeeRateBpsSnapshot !== null
+          ? transferFeeFromTerms(amountMinor, { rateBps: transferFeeRateBpsSnapshot, surchargeMinor: transferFeeSurchargeMinorSnapshot || 0 })
+          : Number(transaction.fee_minor || 0);
+      } else {
+        const sameBank = normalizeBankName(sourceBank) === normalizeBankName(targetBank);
+        const requestedMode = String(body.transferMode || transferMode || (sameBank ? "same_bank" : "ach"));
+        if (sameBank && requestedMode !== "same_bank") throw new Error("Las cuentas pertenecen al mismo banco; usa transferencia al mismo banco");
+        if (!sameBank && !["ach", "lbtr"].includes(requestedMode)) throw new Error("Selecciona ACH o LBTR para una transferencia interbancaria");
+        transferMode = sameBank ? "same_bank" : requestedMode;
+        const targetBankId = await bankIdForHistoricalBank(database, ownerId, destinationBankIdSnapshot || destinationAccount.bank_id, targetBank);
+        const sourceBankId = sourceChanged
+          ? await bankIdForAccount(database, ownerId, sourceAccount)
+          : await bankIdForHistoricalBank(database, ownerId, sourceBankIdSnapshot, sourceBankNameSnapshot || sourceBank);
+        const terms = transferFeeTermsFor(transferMode, sourceBank, targetBank, fees, sourceBankId, targetBankId);
+        feeMinor = transferFeeFromTerms(amountMinor, terms);
+        sourceAccountNameSnapshot = String(sourceAccount.name || ""); sourceBankNameSnapshot = String(sourceAccount.bank_name || ""); sourceBankIdSnapshot = sourceBankId;
+        destinationAccountNameSnapshot = destinationAccountNameSnapshot || String(destinationAccount.name || ""); destinationBankNameSnapshot = targetBank; destinationBankIdSnapshot = targetBankId;
+        transferFeeRateBpsSnapshot = terms.rateBps; transferFeeSurchargeMinorSnapshot = terms.surchargeMinor;
+      }
       const feeCategory = await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name=? AND kind='expense' LIMIT 1").bind(ownerId, "Comisiones bancarias").first<Row>();
       feeCategoryId = feeMinor > 0 && feeCategory?.id ? String(feeCategory.id) : null;
       categoryId = feeCategoryId;
@@ -1332,6 +1860,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       const transactionTaskId = nextDistributionRevision ? (transaction.task_id ? String(transaction.task_id) : null) : null;
       const transactionProjectId = nextDistributionRevision ? (transaction.project_id ? String(transaction.project_id) : null) : null;
       const values: unknown[] = [accountId, amountMinor, paymentMethod, counterpartyBank, transferMode, feeMinor, feeCategoryId];
+      const snapshotSet = workspaceReady ? "source_account_name_snapshot=?,source_bank_name_snapshot=?,source_bank_id_snapshot=?,destination_account_name_snapshot=?,destination_bank_name_snapshot=?,destination_bank_id_snapshot=?,transfer_fee_rate_bps_snapshot=?,transfer_fee_surcharge_minor_snapshot=?," : "";
+      if (workspaceReady) values.push(sourceAccountNameSnapshot,sourceBankNameSnapshot,sourceBankIdSnapshot,destinationAccountNameSnapshot,destinationBankNameSnapshot,destinationBankIdSnapshot,transferFeeRateBpsSnapshot,transferFeeSurchargeMinorSnapshot);
       if (hasRechargeTaxColumn) values.push(rechargeTaxMinor);
       values.push(categoryId);
       if (schemaV18Ready) {
@@ -1347,7 +1877,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       const conceptFieldsSet = schemaV18Ready ? "concept_id=?,detail=?,concept_review_status=?," : "";
       const distributionSet = nextDistributionRevision ? "distribution_revision=?," : "";
       const distributionWhere = nextDistributionRevision ? " AND updated_at=? AND distribution_revision=?" : "";
-      return database.prepare(`UPDATE finance_transactions SET account_id=?,amount_minor=?,payment_method=?,counterparty_bank=?,transfer_mode=?,fee_minor=?,fee_category_id=?,${taxSet}category_id=?,${conceptFieldsSet}description=?,${taskProjectSet}${reservationSet}${distributionSet}updated_at=? WHERE id=? AND owner_id=?${distributionWhere}`).bind(...values);
+      return database.prepare(`UPDATE finance_transactions SET account_id=?,amount_minor=?,payment_method=?,counterparty_bank=?,transfer_mode=?,fee_minor=?,fee_category_id=?,${snapshotSet}${taxSet}category_id=?,${conceptFieldsSet}description=?,${taskProjectSet}${reservationSet}${distributionSet}updated_at=? WHERE id=? AND owner_id=?${distributionWhere}`).bind(...values);
     };
     if (transaction.goal_id && Number(transaction.goal_reservation_consumed_minor || 0) > 0) {
       const goal = await database.prepare("SELECT * FROM finance_goals WHERE id=? AND owner_id=?").bind(transaction.goal_id, ownerId).first<Row>();
@@ -1473,13 +2003,19 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error("Mes inválido");
     const category=await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId,ownerId).first<Row>();
     if(!category||String(category.kind)!=="expense")throw new Error("El presupuesto sólo admite partidas de gasto");
-    const existing=await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND month=? AND category_id=? AND allocation_type='base' LIMIT 1").bind(ownerId,month,categoryId).first<Row>();
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
+    const targetSpaceId=workspaceReady?await financeBudgetSpaceId(database,ownerId,body.spaceId):null;
+    const existing=workspaceReady
+      ? await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND month=? AND category_id=? AND allocation_type='base' AND space_id IS ? LIMIT 1").bind(ownerId,month,categoryId,targetSpaceId).first<Row>()
+      : await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND month=? AND category_id=? AND allocation_type='base' LIMIT 1").bind(ownerId,month,categoryId).first<Row>();
     const id=existing?String(existing.id):uid(),assigned=minor(body.assignedMinor,"La asignación"),concept="Asignación base";
     const linked=existing?await database.prepare("SELECT COALESCE(SUM(amount_minor),0) AS total FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id=?").bind(ownerId,id).first<Row>():null;
     if(assigned<Number(linked?.total||0))throw new Error("El tope no puede quedar por debajo de las porciones vinculadas a tareas");
     const mutation=existing
       ? database.prepare("UPDATE finance_budgets SET assigned_minor=?,concept=?,concept_id=NULL,updated_at=? WHERE id=? AND owner_id=?").bind(assigned,concept,stamp,id,ownerId)
-      : database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,NULL,'base',?,?)").bind(id,ownerId,month,categoryId,assigned,concept,stamp,stamp);
+      : workspaceReady
+        ? database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,NULL,'base',?,?)").bind(id,ownerId,month,categoryId,assigned,targetSpaceId,concept,stamp,stamp)
+        : database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,NULL,'base',?,?)").bind(id,ownerId,month,categoryId,assigned,concept,stamp,stamp);
     await database.batch([mutation,database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"set",JSON.stringify({month,categoryId,assignedMinor:assigned}),stamp)]);
     return {id};
   }
@@ -1496,6 +2032,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       return;
     }
     await requireV18();
+    const detailReady = await budgetAllocationDetailReady(database);
+    if (body.allocationDetail !== undefined && !detailReady) throw new DomainValidationError("budget_detail_schema_required", "El detalle de asignaciones requiere actualizar el esquema.");
+    const allocationDetail = body.allocationDetail === undefined ? undefined : text(body.allocationDetail, "El detalle");
+    if (allocationDetail !== undefined && allocationDetail.length > 1000) throw new Error("El detalle no puede superar 1000 caracteres");
     const id=text(body.id,"El presupuesto",true),existing=await database.prepare("SELECT * FROM finance_budgets WHERE id=? AND owner_id=?").bind(id,ownerId).first<Row>();
     if(!existing)throw new DomainReferenceError("Asignación presupuestaria no encontrada");
     const month=text(body.month,"El mes",true),categoryId=text(body.categoryId,"La partida",true);
@@ -1503,6 +2043,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const category=await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId,ownerId).first<Row>();
     if(!category||String(category.kind)!=="expense")throw new Error("El presupuesto sólo admite partidas de gasto");
     const assigned=minor(body.assignedMinor,"La asignación"),allocationType=String(body.allocationType)==="additional"?"additional":"base";
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
+    const targetSpaceId=workspaceReady?await financeBudgetSpaceId(database,ownerId,body.spaceId,existing.space_id):null;
     const conceptId=body.conceptId===undefined?(existing.concept_id?String(existing.concept_id):null):(body.conceptId?text(body.conceptId,"El concepto",true):null);
     const priorConceptId=existing.concept_id?String(existing.concept_id):null;
     const classificationChanged=month!==String(existing.month)||categoryId!==String(existing.category_id)||conceptId!==priorConceptId;
@@ -1512,8 +2054,11 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if(Number(linked?.total||0)>0&&(month!==String(existing.month)||categoryId!==String(existing.category_id)||conceptId!==(existing.concept_id?String(existing.concept_id):null)))throw new Error("Esta asignación está vinculada a tareas; ajusta sus relaciones por el flujo explícito de tarea");
     const legacyConcept=concept?String(concept.concept):text(body.concept||existing.concept||"Asignación base","El concepto",true);
     await database.batch([
-      database.prepare("UPDATE finance_budgets SET month=?,category_id=?,assigned_minor=?,concept=?,concept_id=?,allocation_type=?,updated_at=? WHERE id=? AND owner_id=?").bind(month,categoryId,assigned,legacyConcept,conceptId,allocationType,stamp,id,ownerId),
-      database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"updated",JSON.stringify({month,categoryId,assignedMinor:assigned,conceptId}),stamp),
+      workspaceReady
+        ? database.prepare("UPDATE finance_budgets SET month=?,category_id=?,assigned_minor=?,concept=?,concept_id=?,allocation_type=?,space_id=?,updated_at=? WHERE id=? AND owner_id=?").bind(month,categoryId,assigned,legacyConcept,conceptId,allocationType,targetSpaceId,stamp,id,ownerId)
+        : database.prepare("UPDATE finance_budgets SET month=?,category_id=?,assigned_minor=?,concept=?,concept_id=?,allocation_type=?,updated_at=? WHERE id=? AND owner_id=?").bind(month,categoryId,assigned,legacyConcept,conceptId,allocationType,stamp,id,ownerId),
+      ...(allocationDetail !== undefined ? [database.prepare("UPDATE finance_budgets SET allocation_detail=? WHERE id=? AND owner_id=?").bind(allocationDetail,id,ownerId)] : []),
+      database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"updated",JSON.stringify({month,categoryId,assignedMinor:assigned,conceptId,allocationDetail}),stamp),
     ]);
     return;
   }
@@ -1528,21 +2073,32 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       return {id};
     }
     await requireV18();
+    const detailReady = await budgetAllocationDetailReady(database);
+    if (body.allocationDetail !== undefined && !detailReady) throw new DomainValidationError("budget_detail_schema_required", "El detalle de asignaciones requiere actualizar el esquema.");
+    const allocationDetail = body.allocationDetail === undefined ? "" : text(body.allocationDetail, "El detalle");
+    if (allocationDetail.length > 1000) throw new Error("El detalle no puede superar 1000 caracteres");
     const month=text(body.month,"El mes",true),categoryId=text(body.categoryId,"La partida",true),conceptId=text(body.conceptId,"El concepto",true);
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error("Mes inválido");
     await validateConceptForCategory(categoryId,conceptId);
     const concept=await database.prepare("SELECT concept FROM finance_concepts WHERE id=? AND owner_id=?").bind(conceptId,ownerId).first<Row>();
     const amount=minor(body.assignedMinor,"La asignación",false),id=uid();
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
+    const targetSpaceId=workspaceReady?await financeBudgetSpaceId(database,ownerId,body.spaceId):null;
     await database.batch([
-      database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,ownerId,month,categoryId,amount,String(concept?.concept||""),conceptId,null,"additional",stamp,stamp),
-      database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"addition_created",JSON.stringify({month,categoryId,conceptId,amountMinor:amount}),stamp),
+      workspaceReady
+        ? database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,ownerId,month,categoryId,amount,targetSpaceId,String(concept?.concept||""),conceptId,null,"additional",stamp,stamp)
+        : database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,ownerId,month,categoryId,amount,String(concept?.concept||""),conceptId,null,"additional",stamp,stamp),
+      ...(detailReady && allocationDetail ? [database.prepare("UPDATE finance_budgets SET allocation_detail=? WHERE id=? AND owner_id=?").bind(allocationDetail,id,ownerId)] : []),
+      database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"addition_created",JSON.stringify({month,categoryId,conceptId,amountMinor:amount,allocationDetail}),stamp),
     ]);
     return {id};
   }
   if (action === "finance.budget.reconcile") {
     await requireV18();
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
     const month=text(body.month,"El mes",true),categoryId=text(body.categoryId,"La partida",true);
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error("Mes inválido");
+    const targetSpaceId=workspaceReady?await financeBudgetSpaceId(database,ownerId,body.spaceId):null;
     const category=await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId,ownerId).first<Row>();
     if(!category||String(category.kind)!=="expense")throw new DomainReferenceError("La partida no existe o no es de gastos");
     const requested=Array.isArray(body.allocations)?body.allocations as Array<Record<string,unknown>>:[];
@@ -1554,7 +2110,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       else {if(requestedConcepts.has(conceptId))throw new Error("El concepto aparece más de una vez en esta partida y mes");requestedConcepts.add(conceptId);}
       await validateConceptForCategory(categoryId,conceptId);
     }
-    const current=await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND month=? AND category_id=? AND allocation_type='additional' AND concept_id IS NOT NULL").bind(ownerId,month,categoryId).all<Row>();
+    const current=workspaceReady
+      ? await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND month=? AND category_id=? AND allocation_type='additional' AND concept_id IS NOT NULL AND space_id IS ?").bind(ownerId,month,categoryId,targetSpaceId).all<Row>()
+      : await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND month=? AND category_id=? AND allocation_type='additional' AND concept_id IS NOT NULL").bind(ownerId,month,categoryId).all<Row>();
     const currentById=new Map(current.results.map((row)=>[String(row.id),row]));
     const statements:D1PreparedStatement[]=[];
     for(const item of requested){
@@ -1569,7 +2127,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       }else{
         const exists=current.results.some((row)=>String(row.concept_id)===conceptId);
         if(exists)throw new Error("Este concepto ya tiene una asignación en la partida y mes; edita la existente");
-        const id=uid();statements.push(database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,ownerId,month,categoryId,amount,String(concept?.concept||""),conceptId,null,"additional",stamp,stamp));
+        const id=uid();statements.push(workspaceReady
+          ? database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,ownerId,month,categoryId,amount,targetSpaceId,String(concept?.concept||""),conceptId,null,"additional",stamp,stamp)
+          : database.prepare("INSERT INTO finance_budgets (id,owner_id,month,category_id,assigned_minor,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,ownerId,month,categoryId,amount,String(concept?.concept||""),conceptId,null,"additional",stamp,stamp));
         statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"created",JSON.stringify({month,categoryId,conceptId,amountMinor:amount,origin:"budget_reconcile"}),stamp));
       }
     }
@@ -1664,6 +2224,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
   }
   if (action === "finance.obligation.create") {
     const id = uid();
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
+    const spaceId = workspaceReady ? await financeBudgetSpaceId(database, ownerId, body.spaceId) : null;
+    await requireAccountSpace(database, ownerId, body.accountId);
     const amount = minor(body.expectedAmountMinor, "El importe", false);
     const concept = text(body.concept || body.title, "El concepto", true);
     const due = date(body.nextDueDate, "El vencimiento", true);
@@ -1676,6 +2239,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const reserved = kind === "expense" ? minor(body.reservedMinor || 0, "La reserva") : 0;
     if (reserved > amount) throw new Error("La reserva no puede superar el importe esperado del próximo vencimiento");
     const occurrenceId = uid();
+    await requireAccountSpace(database, ownerId, body.accountId);
     if(body.accountId) await owned("finance_accounts",String(body.accountId),ownerId);
     let categoryId = body.categoryId ? String(body.categoryId) : "";
     if (kind === "expense" && !categoryId) {
@@ -1689,12 +2253,15 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     if (kind === "expense" && !categoryId) throw new Error("Toda obligación de gasto necesita una categoría presupuestaria");
     const coveredByBudget = kind === "expense";
     await database.batch([
-      database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp),
+      workspaceReady
+        ? database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,space_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, spaceId, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp)
+        : database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp),
       database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(occurrenceId, ownerId, id, due, amount, 0, "pending", null, stamp, stamp),
     ]);
-    await audit(ownerId, "obligation", id, "created", { incomePaymentMode: incomeMode, expensePaymentMode: expenseMode, incomeReliable });
+    await audit(ownerId, "obligation", id, "created", { incomePaymentMode: incomeMode, expensePaymentMode: expenseMode, incomeReliable, spaceId });
     return { id: id };
   }
   if (action === "finance.obligation.update") {
@@ -1714,7 +2281,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const obligation = await database.prepare("SELECT * FROM finance_obligations WHERE id=? AND owner_id=?").bind(occurrence.obligation_id, ownerId).first<Row>();
     if (!obligation) throw new DomainReferenceError("Obligación no encontrada");
     const accountId = text(body.accountId || obligation.account_id, "La cuenta", true);
-    const account = await database.prepare("SELECT id,bank_name,opening_balance_date,archived FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>();
+    const account = await database.prepare("SELECT * FROM finance_accounts WHERE id=? AND owner_id=?").bind(accountId, ownerId).first<Row>();
     if (!account || Number(account.archived) === 1) throw new DomainReferenceError("La cuenta no existe o está archivada");
     const occurredOn = date(body.occurredOn || today(), "La fecha", true);
     if (occurredOn > today()) throw new Error("Un pago o cobro de obligación no puede registrarse en el futuro");
@@ -1734,6 +2301,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const paymentMethod = type === "expense" && String(body.paymentMethod) === "transfer" ? "transfer" : "standard";
     const counterpartyBank = paymentMethod === "transfer" ? text(body.counterpartyBank, "El banco destino", true) : "";
     let transferMode: string | null = null;
+    let transferFeeTerms: { rateBps: number; surchargeMinor: number } | null = null;
     let feeMinor = 0;
     let feeCategoryId: string | null = null;
     if (paymentMethod === "transfer") {
@@ -1744,7 +2312,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       if (!sameBank && !["ach", "lbtr"].includes(requestedMode)) throw new Error("Selecciona ACH o LBTR para una transferencia interbancaria");
       transferMode = sameBank ? "same_bank" : requestedMode;
       const settings = await database.prepare("SELECT * FROM finance_settings WHERE owner_id=?").bind(ownerId).first<Row>();
-      feeMinor = transferFeeFor(transferMode, sourceBank, counterpartyBank, paid, settingsTransferFees(settings));
+      const targetBankId = await bankIdForName(database, ownerId, counterpartyBank);
+      transferFeeTerms = transferFeeTermsFor(transferMode, sourceBank, counterpartyBank, await transferSettingsFor(database, ownerId, settings), await bankIdForAccount(database, ownerId, account), targetBankId);
+      feeMinor = transferFeeFromTerms(paid, transferFeeTerms);
       const feeCategory = await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name=? AND kind='expense' LIMIT 1").bind(ownerId, "Comisiones bancarias").first<Row>();
       feeCategoryId = feeMinor > 0 && feeCategory?.id ? String(feeCategory.id) : null;
     }
@@ -1760,11 +2330,19 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const full = !shortfall || (variableMode && !keepShortfall);
     const reservation = String(obligation.kind) === "expense" ? consumeReservation(Number(obligation.reserved_minor), paid) : { consumedMinor: 0, remainingReservedMinor: Number(obligation.reserved_minor) };
     const reservationMonth = reservation.consumedMinor ? String(obligation.reserve_month || "") : "";
-    const paymentInsert = schemaV18Ready
-      ? database.prepare("INSERT INTO finance_transactions (id,owner_id,type,account_id,destination_account_id,amount_minor,transfer_mode,fee_minor,payment_method,counterparty_bank,fee_category_id,occurred_on,status,category_id,concept_id,detail,concept_review_status,task_id,project_id,description,obligation_occurrence_id,reservation_consumed_minor,reservation_month,goal_id,goal_reservation_consumed_minor,voided_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(transactionId,ownerId,type,accountId,null,paid,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",obligation.category_id||null,conceptId,detail,type==="expense"&&!conceptId?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,occurrenceId,reservation.consumedMinor,reservationMonth,null,0,null,stamp,stamp)
-      : database.prepare("INSERT INTO finance_transactions (id,owner_id,type,account_id,destination_account_id,amount_minor,transfer_mode,fee_minor,payment_method,counterparty_bank,fee_category_id,occurred_on,status,category_id,task_id,project_id,description,obligation_occurrence_id,reservation_consumed_minor,reservation_month,goal_id,goal_reservation_consumed_minor,voided_at,created_at,updated_at,recharge_tax_minor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(transactionId,ownerId,type,accountId,null,paid,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",obligation.category_id||null,type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,occurrenceId,reservation.consumedMinor,reservationMonth,null,0,null,stamp,stamp,0);
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
+    const paymentColumns = schemaV18Ready
+      ? ["id","owner_id","type","account_id","destination_account_id","amount_minor","transfer_mode","fee_minor","payment_method","counterparty_bank","fee_category_id","occurred_on","status","category_id","concept_id","detail","concept_review_status","task_id","project_id","description","obligation_occurrence_id","reservation_consumed_minor","reservation_month","goal_id","goal_reservation_consumed_minor"]
+      : ["id","owner_id","type","account_id","destination_account_id","amount_minor","transfer_mode","fee_minor","payment_method","counterparty_bank","fee_category_id","occurred_on","status","category_id","task_id","project_id","description","obligation_occurrence_id","reservation_consumed_minor","reservation_month","goal_id","goal_reservation_consumed_minor","recharge_tax_minor"];
+    const paymentValues: unknown[] = schemaV18Ready
+      ? [transactionId,ownerId,type,accountId,null,paid,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",obligation.category_id||null,conceptId,detail,type==="expense"&&!conceptId?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,occurrenceId,reservation.consumedMinor,reservationMonth,null,0]
+      : [transactionId,ownerId,type,accountId,null,paid,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",obligation.category_id||null,type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,occurrenceId,reservation.consumedMinor,reservationMonth,null,0,0];
+    if (workspaceReady) {
+      paymentColumns.push("source_account_name_snapshot","source_bank_name_snapshot","source_bank_id_snapshot","destination_account_name_snapshot","destination_bank_name_snapshot","destination_bank_id_snapshot","transfer_fee_rate_bps_snapshot","transfer_fee_surcharge_minor_snapshot");
+      paymentValues.push(String(account.name||""),String(account.bank_name||""),await bankIdForAccount(database,ownerId,account),null,paymentMethod==="transfer"?counterpartyBank:null,paymentMethod==="transfer"?await bankIdForName(database,ownerId,counterpartyBank):null,transferFeeTerms?.rateBps??null,transferFeeTerms?.surchargeMinor??null);
+    }
+    paymentColumns.push("voided_at","created_at","updated_at");paymentValues.push(null,stamp,stamp);
+    const paymentInsert = database.prepare(`INSERT INTO finance_transactions (${paymentColumns.join(",")}) VALUES (${paymentColumns.map(()=>"?").join(",")})`).bind(...paymentValues);
     const statements:D1PreparedStatement[] = [
       paymentInsert,
       database.prepare("UPDATE finance_obligation_occurrences SET paid_minor=?,status=?,transaction_id=?,updated_at=? WHERE id=? AND owner_id=?")
@@ -1788,15 +2366,24 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
   }
   if (action === "finance.goal.create") {
     const id = uid();
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
+    const spaceId = workspaceReady ? await financeBudgetSpaceId(database, ownerId, body.spaceId) : null;
+    await requireAccountSpace(database, ownerId, body.accountId);
     if(body.accountId) await owned("finance_accounts",String(body.accountId),ownerId);
     let categoryId = body.categoryId ? String(body.categoryId) : "";
     if (!categoryId) categoryId = String((await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name='Metas' AND kind='expense' LIMIT 1").bind(ownerId).first<Row>())?.id || "");
     const category = await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId, ownerId).first<Row>();
     if (!category || String(category.kind) !== "expense") throw new Error("La categoría de la meta debe ser de gasto");
     await sharedTask(body.linkedTaskId); await shared("home_projects",body.linkedProjectId);
-    await database.prepare("INSERT INTO finance_goals (id,owner_id,title,target_minor,reserved_minor,used_minor,target_date,priority,account_id,category_id,covered_by_budget,linked_task_id,linked_project_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(id, ownerId, text(body.title, "El nombre", true), minor(body.targetMinor, "La meta", false), 0, 0, date(body.targetDate, "La fecha objetivo"), text(body.priority, "La prioridad") || "media", body.accountId || null, categoryId, 1, body.linkedTaskId || null, body.linkedProjectId || null, "active", stamp, stamp).run();
-    await audit(ownerId, "goal", id, "created");
+    const values = [id, ownerId, text(body.title, "El nombre", true), minor(body.targetMinor, "La meta", false), 0, 0, date(body.targetDate, "La fecha objetivo"), text(body.priority, "La prioridad") || "media", body.accountId || null, categoryId];
+    if (workspaceReady) {
+      await database.prepare("INSERT INTO finance_goals (id,owner_id,title,target_minor,reserved_minor,used_minor,target_date,priority,account_id,category_id,space_id,covered_by_budget,linked_task_id,linked_project_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(...values, spaceId, 1, body.linkedTaskId || null, body.linkedProjectId || null, "active", stamp, stamp).run();
+    } else {
+      await database.prepare("INSERT INTO finance_goals (id,owner_id,title,target_minor,reserved_minor,used_minor,target_date,priority,account_id,category_id,covered_by_budget,linked_task_id,linked_project_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(...values, 1, body.linkedTaskId || null, body.linkedProjectId || null, "active", stamp, stamp).run();
+    }
+    await audit(ownerId, "goal", id, "created", { spaceId });
     return { id: id };
   }
   if (action === "finance.goal.update") {
@@ -1811,10 +2398,18 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const categoryId = body.categoryId ? String(body.categoryId) : String((await database.prepare("SELECT id FROM finance_categories WHERE owner_id=? AND name='Metas' AND kind='expense' LIMIT 1").bind(ownerId).first<Row>())?.id || "");
     const category = await database.prepare("SELECT id,kind FROM finance_categories WHERE id=? AND owner_id=?").bind(categoryId, ownerId).first<Row>();
     if (!category || String(category.kind) !== "expense") throw new Error("La categoría de la meta debe ser de gasto");
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
+    const requestedSpace = Object.prototype.hasOwnProperty.call(body, "spaceId") ? body.spaceId : goal.space_id || undefined;
+    const spaceId = workspaceReady ? await financeBudgetSpaceId(database, ownerId, requestedSpace) : null;
     const status = used >= target ? "completed" : reserved + used >= target ? "funded" : "active";
-    await database.prepare("UPDATE finance_goals SET title=?,target_minor=?,target_date=?,priority=?,account_id=?,category_id=?,covered_by_budget=1,linked_task_id=?,linked_project_id=?,status=?,updated_at=? WHERE id=? AND owner_id=?")
-      .bind(text(body.title, "El nombre", true), target, date(body.targetDate, "La fecha objetivo"), text(body.priority, "La prioridad") || "media", body.accountId || null, categoryId, body.linkedTaskId || null, body.linkedProjectId || null, status, stamp, id, ownerId).run();
-    await audit(ownerId, "goal", id, "updated", { target, categoryId });
+    if (workspaceReady) {
+      await database.prepare("UPDATE finance_goals SET title=?,target_minor=?,target_date=?,priority=?,account_id=?,category_id=?,space_id=?,covered_by_budget=1,linked_task_id=?,linked_project_id=?,status=?,updated_at=? WHERE id=? AND owner_id=?")
+        .bind(text(body.title, "El nombre", true), target, date(body.targetDate, "La fecha objetivo"), text(body.priority, "La prioridad") || "media", body.accountId || null, categoryId, spaceId, body.linkedTaskId || null, body.linkedProjectId || null, status, stamp, id, ownerId).run();
+    } else {
+      await database.prepare("UPDATE finance_goals SET title=?,target_minor=?,target_date=?,priority=?,account_id=?,category_id=?,covered_by_budget=1,linked_task_id=?,linked_project_id=?,status=?,updated_at=? WHERE id=? AND owner_id=?")
+        .bind(text(body.title, "El nombre", true), target, date(body.targetDate, "La fecha objetivo"), text(body.priority, "La prioridad") || "media", body.accountId || null, categoryId, body.linkedTaskId || null, body.linkedProjectId || null, status, stamp, id, ownerId).run();
+    }
+    await audit(ownerId, "goal", id, "updated", { target, categoryId, spaceId });
     return;
   }
   if (action === "finance.goal.contribute") {
@@ -1894,9 +2489,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     await audit(ownerId, "settings", ownerId, "updated", hasRechargeRateColumn ? { rechargeTaxRateBps } : {});
     return;
   }
-  if (action === "backup.restoreV2") {
+  if (action === "backup.restoreV2" || action === "backup.validateV2") {
     const source = body.data as Record<string, unknown>;
-    assertRestorableLogicalBackup(source);
+    assertRestorableLogicalBackupReferences(source);
     if (!source || Number(source.version) !== 2 || !Array.isArray(source.areas) || !Array.isArray(source.projects) || !Array.isArray(source.events)) {
       throw new Error("El respaldo integral no es válido o pertenece a una versión incompatible");
     }
@@ -1905,6 +2500,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       throw new Error("El respaldo no contiene una estructura financiera válida");
     }
     const rows = (value: unknown) => Array.isArray(value) ? value as Record<string, unknown>[] : [];
+    const workspaceReady = await financeWorkspaceSchemaReady(database);
     const shopping = source.shopping && typeof source.shopping === "object" && !Array.isArray(source.shopping)
       ? source.shopping as Record<string, unknown>
       : null;
@@ -1928,6 +2524,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
     const projectIds = ids(source.projects, "Los proyectos");
     const accountIds = ids(finance.accounts, "Las cuentas");
     const categoryIds = ids(finance.categories, "Las categorías");
+    const bankRows = rows(finance.banks);
+    const spaceRows = rows(finance.spaces);
+    const bankIds = ids(bankRows, "Los bancos");
+    const spaceIds = ids(spaceRows, "Los espacios financieros");
     const conceptIds = ids(finance.concepts, "Los conceptos");
     const obligationIds = ids(finance.obligations, "Las obligaciones");
     const goalIds = ids(finance.goals, "Las metas");
@@ -1946,14 +2546,63 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       }
       relationIds.add(id); relationPairs.add(pair);
     }
-    const useStoredBudgetRows = rows(finance.budgetAllocations).length > 0;
-    const restoredBudgets = useStoredBudgetRows ? rows(finance.budgetAllocations) : rows(finance.budgets);
+    const useStoredBudgetRows = rows(finance.spaceBudgetAllocations).length > 0 || rows(finance.budgetAllocations).length > 0;
+    const restoredBudgets = rows(finance.spaceBudgetAllocations).length > 0
+      ? rows(finance.spaceBudgetAllocations)
+      : useStoredBudgetRows ? rows(finance.budgetAllocations) : rows(finance.budgets);
     const restoredBudgetIds = ids(restoredBudgets, "Las asignaciones presupuestarias");
+    const allocationDetailsReady = await budgetAllocationDetailReady(database);
+    if (!allocationDetailsReady && restoredBudgets.some((budget) => budget.allocationDetail)) throw new DomainValidationError("budget_detail_schema_required", "El respaldo contiene detalles de asignación y requiere actualizar el esquema.");
+    const workspacePayloadPresent = finance.spaceSchemaReady === true || bankRows.length > 0 || spaceRows.length > 0
+      || finance.defaultSpaceId != null || finance.selectedSpaceId != null
+      || rows(finance.accounts).some((account) => account.bankId || account.holderName || account.holderIdentification || account.accountNumber || account.accountType)
+      || restoredBudgets.some((budget) => budget.spaceId != null)
+      || rows(finance.obligations).some((obligation) => obligation.spaceId != null)
+      || rows(finance.goals).some((goal) => goal.spaceId != null)
+      || rows(source.tasks).some((task) => task.financeSpaceId != null)
+      || rows(finance.transactions).some((transaction) => transaction.sourceAccountNameSnapshot != null || transaction.sourceBankNameSnapshot != null || transaction.transferFeeRateBpsSnapshot != null);
+    if (workspacePayloadPresent && !workspaceReady) throw new DomainValidationError("finance_workspace_schema_required", "Este respaldo incluye bancos, espacios financieros o instantáneas bancarias y requiere el esquema v30; no se aplicó ningún cambio.");
+    const normalizedBankNames = new Set<string>();
+    for (const bank of bankRows) {
+      const displayName = text(bank.displayName, "El banco", true);
+      const normalized = normalizeBankName(displayName);
+      if (!normalized || normalizedBankNames.has(normalized)) throw new DomainValidationError("invalid_backup", "Los bancos del respaldo tienen nombres vacíos o duplicados.");
+      normalizedBankNames.add(normalized);
+      restorableBankFees(bank.transferFees, bankIds, String(bank.id));
+    }
+    for (const account of rows(finance.accounts)) {
+      if (account.bankId && !bankIds.has(String(account.bankId))) throw new DomainReferenceError("Una cuenta referencia un banco que no pertenece a este respaldo.");
+      if (account.safetyBufferMinor != null) minor(account.safetyBufferMinor, "El colchón de la cuenta");
+    }
+    if (rows(finance.accounts).some(account => account.safetyBufferMinor != null) && !(await tableHasColumn(database, "finance_accounts", "safety_buffer_minor"))) {
+      throw new DomainValidationError("finance_buffer_schema_required", "Este respaldo incluye colchones por cuenta y requiere el esquema v29. No se aplicó ningún cambio.");
+    }
+    const assignedAccountIds = new Set<string>();
+    const spaceNames = new Set<string>();
+    for (const space of spaceRows) {
+      const name = text(space.name, "El espacio financiero", true);
+      if (spaceNames.has(name.toLocaleLowerCase())) throw new DomainValidationError("invalid_backup", "Los espacios financieros tienen nombres duplicados.");
+      spaceNames.add(name.toLocaleLowerCase());
+      const spaceAccountIds = space.accountIds === undefined ? [] : space.accountIds;
+      if (!Array.isArray(spaceAccountIds) || spaceAccountIds.some((accountId) => typeof accountId !== "string")) throw new DomainValidationError("invalid_backup", "Las cuentas asignadas a un espacio tienen una estructura inválida.");
+      for (const accountId of spaceAccountIds as string[]) {
+        if (!accountIds.has(accountId)) throw new DomainReferenceError("Un espacio financiero referencia una cuenta que no pertenece a este respaldo.");
+        if (assignedAccountIds.has(accountId)) throw new DomainValidationError("invalid_backup", "Una cuenta está asignada a más de un espacio financiero.");
+        assignedAccountIds.add(accountId);
+      }
+      if (space.safetyBufferMinor != null) minor(space.safetyBufferMinor, "El colchón del espacio");
+    }
+    if (finance.defaultSpaceId && !spaceIds.has(String(finance.defaultSpaceId))) throw new DomainReferenceError("El espacio predeterminado no pertenece a este respaldo.");
+    if (finance.selectedSpaceId && !spaceIds.has(String(finance.selectedSpaceId))) throw new DomainReferenceError("El espacio seleccionado no pertenece a este respaldo.");
     for (const budget of restoredBudgets) {
       if (!categoryIds.has(String(budget.categoryId || ""))) throw new DomainReferenceError("Una asignación presupuestaria apunta a una categoría inexistente");
       if (budget.conceptId && !conceptIds.has(String(budget.conceptId))) throw new DomainReferenceError("Una asignación presupuestaria apunta a un concepto inexistente");
       if (budget.sourceTaskId && !taskIds.has(String(budget.sourceTaskId))) throw new DomainReferenceError("Una asignación presupuestaria apunta a una tarea inexistente");
+      if (budget.spaceId && !spaceIds.has(String(budget.spaceId))) throw new DomainReferenceError("Una asignación presupuestaria apunta a un espacio financiero inexistente");
     }
+    for (const obligation of rows(finance.obligations)) if (obligation.spaceId && !spaceIds.has(String(obligation.spaceId))) throw new DomainReferenceError("Una obligación apunta a un espacio financiero inexistente");
+    for (const goal of rows(finance.goals)) if (goal.spaceId && !spaceIds.has(String(goal.spaceId))) throw new DomainReferenceError("Una meta apunta a un espacio financiero inexistente");
+    for (const task of rows(source.tasks)) if (task.financeSpaceId && !spaceIds.has(String(task.financeSpaceId))) throw new DomainReferenceError("Una previsión apunta a un espacio financiero inexistente");
     for (const allocation of taskBudgetAllocationRows) {
       if (!taskIds.has(String(allocation.taskId || "")) || !restoredBudgetIds.has(String(allocation.budgetId || ""))) throw new DomainReferenceError("Un reparto de presupuesto apunta a una tarea o asignación inexistente");
     }
@@ -1972,6 +2621,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       if (t.categoryId && !categoryIds.has(String(t.categoryId))) throw new DomainReferenceError("Un movimiento apunta a una categoría inexistente");
       if (t.feeCategoryId && !categoryIds.has(String(t.feeCategoryId))) throw new DomainReferenceError("Un cargo apunta a una categoría inexistente");
       if (t.conceptId && !conceptIds.has(String(t.conceptId))) throw new DomainReferenceError("Un movimiento apunta a un concepto inexistente");
+      if (t.sourceBankIdSnapshot && !bankIds.has(String(t.sourceBankIdSnapshot))) throw new DomainReferenceError("La instantánea del banco de origen no pertenece a este respaldo");
+      if (t.destinationBankIdSnapshot && !bankIds.has(String(t.destinationBankIdSnapshot))) throw new DomainReferenceError("La instantánea del banco destino no pertenece a este respaldo");
     }
     const restoredDistributionRows: Array<{id:string;transactionId:string;categoryId:string;conceptId:string;amountMinor:number;detail:string;position:number;taskId:string|null;projectId:string|null}> = [];
     const distributionLineIds = new Set<string>();
@@ -2009,19 +2660,49 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       database.prepare("DELETE FROM finance_budgets WHERE owner_id=?").bind(ownerId),
       database.prepare("DELETE FROM finance_goals WHERE owner_id=?").bind(ownerId),
       database.prepare("DELETE FROM finance_obligations WHERE owner_id=?").bind(ownerId),
+      ...(workspaceReady ? [
+        database.prepare("DELETE FROM finance_space_accounts WHERE owner_id=?").bind(ownerId),
+        database.prepare("DELETE FROM finance_space_preferences WHERE owner_id=?").bind(ownerId),
+        database.prepare("DELETE FROM finance_spaces WHERE owner_id=?").bind(ownerId),
+        database.prepare("DELETE FROM finance_banks WHERE owner_id=?").bind(ownerId),
+      ] : []),
       database.prepare("DELETE FROM finance_accounts WHERE owner_id=?").bind(ownerId),
       database.prepare("DELETE FROM finance_categories WHERE owner_id=?").bind(ownerId),
       ...(schemaV18Ready ? [database.prepare("DELETE FROM finance_concept_categories WHERE owner_id=?").bind(ownerId)] : []),
       database.prepare("DELETE FROM finance_concepts WHERE owner_id=?").bind(ownerId),
       database.prepare("DELETE FROM calendar_events WHERE owner_id=?").bind(ownerId),
       database.prepare("DELETE FROM finance_settings WHERE owner_id=?").bind(ownerId),
-      database.prepare("DELETE FROM home_projects WHERE scope_id=?").bind(HOUSEHOLD_SCOPE),
-      database.prepare("DELETE FROM home_areas WHERE scope_id=?").bind(HOUSEHOLD_SCOPE),
+      database.prepare("DELETE FROM home_projects WHERE scope_id=?").bind(domainHomeScope()),
+      database.prepare("DELETE FROM home_areas WHERE scope_id=?").bind(domainHomeScope()),
     ];
-    for (const a of rows(source.areas)) statements.push(database.prepare("INSERT INTO home_areas (id,scope_id,name,color,order_index,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(String(a.id), HOUSEHOLD_SCOPE, text(a.name, "El área", true), text(a.color, "El color") || "#2463eb", Number(a.order || 0), stamp, stamp));
-    for (const p of rows(source.projects)) statements.push(database.prepare("INSERT INTO home_projects (id,scope_id,area_id,name,description,status,start_date,target_date,budget_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(String(p.id), HOUSEHOLD_SCOPE, p.areaId || null, text(p.name, "El proyecto", true), text(p.description, "La descripción"), text(p.status, "El estado") || "active", date(p.startDate, "El inicio"), date(p.targetDate, "La fecha objetivo"), p.budgetMinor == null ? null : minor(p.budgetMinor, "El presupuesto"), stamp, stamp));
+    for (const a of rows(source.areas)) statements.push(database.prepare("INSERT INTO home_areas (id,scope_id,name,color,order_index,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(String(a.id), domainHomeScope(), text(a.name, "El área", true), text(a.color, "El color") || "#2463eb", Number(a.order || 0), stamp, stamp));
+    for (const p of rows(source.projects)) statements.push(database.prepare("INSERT INTO home_projects (id,scope_id,area_id,name,description,status,start_date,target_date,budget_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(String(p.id), domainHomeScope(), p.areaId || null, text(p.name, "El proyecto", true), text(p.description, "La descripción"), text(p.status, "El estado") || "active", date(p.startDate, "El inicio"), date(p.targetDate, "La fecha objetivo"), p.budgetMinor == null ? null : minor(p.budgetMinor, "El presupuesto"), stamp, stamp));
     for (const e of rows(source.events)) statements.push(database.prepare("INSERT INTO calendar_events (id,owner_id,title,description,location,start_date,end_date,start_time,end_time,all_day,timezone,status,recurrence,recurrence_until,area_id,project_id,linked_task_id,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(String(e.id), ownerId, text(e.title, "El evento", true), text(e.description, "La descripción"), text(e.location, "La ubicación"), date(e.startDate, "El inicio", true), date(e.endDate || e.startDate, "El final", true), time(e.startTime, "La hora"), time(e.endTime, "La hora"), boolean(e.allDay) ? 1 : 0, text(e.timezone, "La zona") || "America/Santo_Domingo", text(e.status, "El estado") || "scheduled", text(e.recurrence, "La recurrencia") || "none", date(e.recurrenceUntil, "El fin de recurrencia"), e.areaId || null, e.projectId || null, e.linkedTaskId || null, text(e.notes, "Las notas"), stamp, stamp));
-    for (const a of rows(finance.accounts)) statements.push(database.prepare("INSERT INTO finance_accounts (id,owner_id,name,type,bank_name,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(String(a.id), ownerId, text(a.name, "La cuenta", true), text(a.type, "El tipo") || "bank", text(a.bankName, "El banco"), "DOP", minor(a.openingBalanceMinor, "El saldo inicial"), date(a.openingBalanceDate, "La fecha de corte", true), boolean(a.archived) ? 1 : 0, stamp, stamp));
+    if (workspaceReady) for (const bank of bankRows) {
+      const displayName = text(bank.displayName, "El banco", true), fees = restorableBankFees(bank.transferFees, bankIds, String(bank.id));
+      statements.push(database.prepare("INSERT INTO finance_banks (id,owner_id,display_name,normalized,active,transfer_fees_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(String(bank.id), ownerId, displayName, normalizeBankName(displayName), boolean(bank.active) ? 1 : 0, JSON.stringify(fees), stamp, stamp));
+    }
+    for (const a of rows(finance.accounts)) {
+      const columns = ["id","owner_id","name","type","bank_name","currency","opening_balance_minor","opening_balance_date","archived","created_at","updated_at"];
+      const values: unknown[] = [String(a.id), ownerId, text(a.name, "La cuenta", true), text(a.type, "El tipo") || "bank", text(a.bankName, "El banco"), text(a.currency, "La moneda") || "DOP", minor(a.openingBalanceMinor, "El saldo inicial"), date(a.openingBalanceDate, "La fecha de corte", true), boolean(a.archived) ? 1 : 0, stamp, stamp];
+      if (workspaceReady) {
+        columns.push("bank_id","holder_name","holder_identification","account_number","account_type");
+        values.push(a.bankId || null, text(a.holderName, "El titular"), text(a.holderIdentification, "La identificación"), text(a.accountNumber, "El número de cuenta"), text(a.accountType, "El tipo de cuenta"));
+        if (await tableHasColumn(database, "finance_accounts", "safety_buffer_minor")) {
+          columns.push("safety_buffer_minor"); values.push(a.safetyBufferMinor == null ? null : minor(a.safetyBufferMinor, "El colchón de la cuenta"));
+        }
+      }
+      statements.push(database.prepare(`INSERT INTO finance_accounts (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).bind(...values));
+    }
+    if (workspaceReady) {
+      for (const space of spaceRows) statements.push(database.prepare("INSERT INTO finance_spaces (id,owner_id,name,safety_buffer_minor,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(String(space.id), ownerId, text(space.name, "El espacio financiero", true), space.safetyBufferMinor == null ? null : minor(space.safetyBufferMinor, "El colchón del espacio"), boolean(space.active) ? 1 : 0, stamp, stamp));
+      for (const space of spaceRows) for (const accountId of (space.accountIds as string[] | undefined) || []) statements.push(database.prepare("INSERT INTO finance_space_accounts (id,owner_id,space_id,account_id,created_at) VALUES (?,?,?,?,?)")
+        .bind(uid(), ownerId, String(space.id), accountId, stamp));
+      statements.push(database.prepare("INSERT INTO finance_space_preferences (owner_id,default_space_id,selected_space_id,updated_at) VALUES (?,?,?,?)")
+        .bind(ownerId, finance.defaultSpaceId || null, finance.selectedSpaceId || null, stamp));
+    }
     for (const c of rows(finance.categories)) statements.push(database.prepare("INSERT INTO finance_categories (id,owner_id,name,kind,color,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(String(c.id), ownerId, text(c.name, "La categoría", true), text(c.kind, "El tipo") || "expense", text(c.color, "El color") || "#2463eb", stamp, stamp));
     for (const c of rows(finance.concepts)) { const concept = text(c.concept, "El concepto", true).replace(/\s+/g, " ").trim(); const normalized = normalizeConcept(concept); if (normalized) statements.push(schemaV18Ready
       ? database.prepare("INSERT OR IGNORE INTO finance_concepts (id,owner_id,concept,normalized,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(String(c.id), ownerId, concept, normalized, c.active === undefined ? 1 : (boolean(c.active) ? 1 : 0), stamp, stamp)
@@ -2038,6 +2719,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       values.push(t.taskId || null, t.projectId || null, text(t.description, "La descripción"), t.obligationOccurrenceId || null, minor(t.reservationConsumedMinor || 0, "La reserva consumida"), text(t.reservationMonth, "El mes de reserva"), t.goalId || null, minor(t.goalReservationConsumedMinor || 0, "La reserva de meta consumida"), t.voidedAt || null, text(t.createdAt, "La creación") || stamp, stamp);
       if (hasRechargeTaxColumn) { columns.push("recharge_tax_minor"); values.push(minor(t.rechargeTaxMinor || 0, "El impuesto de recarga")); }
       if (distributionSchemaReady) { columns.push("distribution_revision"); values.push(text(t.distributionRevision, "La revisión de distribución")); }
+      if (workspaceReady) {
+        columns.push("source_account_name_snapshot","source_bank_name_snapshot","source_bank_id_snapshot","destination_account_name_snapshot","destination_bank_name_snapshot","destination_bank_id_snapshot","transfer_fee_rate_bps_snapshot","transfer_fee_surcharge_minor_snapshot");
+        values.push(text(t.sourceAccountNameSnapshot,"La instantánea de cuenta de origen"),text(t.sourceBankNameSnapshot,"La instantánea de banco de origen"),t.sourceBankIdSnapshot||null,text(t.destinationAccountNameSnapshot,"La instantánea de cuenta destino"),text(t.destinationBankNameSnapshot,"La instantánea de banco destino"),t.destinationBankIdSnapshot||null,t.transferFeeRateBpsSnapshot==null?null:rateBps(t.transferFeeRateBpsSnapshot,"El porcentaje histórico de transferencia"),t.transferFeeSurchargeMinorSnapshot==null?null:minor(t.transferFeeSurchargeMinorSnapshot,"El cargo histórico de transferencia"));
+      }
       statements.push(database.prepare(`INSERT INTO finance_transactions (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).bind(...values));
     }
     for (const line of restoredDistributionRows) statements.push(database.prepare("INSERT INTO finance_transaction_distributions (id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(line.id,ownerId,line.transactionId,line.categoryId,line.conceptId,line.amountMinor,line.detail,line.position,line.taskId,line.projectId,stamp,stamp));
@@ -2047,6 +2732,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
         const columns = ["id","owner_id","month","category_id","assigned_minor","concept","allocation_type"];
         const values: unknown[] = [String(b.id), ownerId, text(b.month, "El mes", true), String(b.categoryId), minor(manual, "La asignación"), text(b.concept, "El concepto") || "Asignación base", text(b.allocationType, "El tipo") === "additional" ? "additional" : "base"];
         if (schemaV18Ready) { columns.push("concept_id","source_task_id"); values.push(b.conceptId || null, b.sourceTaskId || null); }
+        if (workspaceReady) { columns.push("space_id"); values.push(b.spaceId || null); }
+        if (allocationDetailsReady) { const detail = text(b.allocationDetail, "El detalle"); if (detail.length > 1000) throw new DomainValidationError("invalid_backup", "El detalle de asignación supera 1000 caracteres."); columns.push("allocation_detail"); values.push(detail); }
         columns.push("created_at","updated_at"); values.push(stamp, stamp);
         statements.push(database.prepare(`INSERT INTO finance_budgets (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).bind(...values));
       }
@@ -2061,35 +2748,44 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>) {
       if (hasIncomeReliableColumn) { columns.push("income_reliable"); values.push(o.incomeReliable == null ? null : (boolean(o.incomeReliable) ? 1 : 0)); }
       columns.push("next_due_date","active"); values.push(date(o.nextDueDate, "El vencimiento", true), boolean(o.active) ? 1 : 0);
       if (hasStoppedFromMonthColumn) { columns.push("stopped_from_month"); values.push(text(o.stoppedFromMonth, "El mes de detención")); }
+      if (workspaceReady) { columns.push("space_id"); values.push(o.spaceId || null); }
       columns.push("created_at","updated_at"); values.push(stamp, stamp);
       statements.push(database.prepare(`INSERT INTO finance_obligations (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).bind(...values));
     }
     for (const o of rows(finance.occurrences)) { if (!obligationIds.has(String(o.obligationId))) throw new DomainReferenceError("Un vencimiento apunta a una obligación inexistente"); statements.push(database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(String(o.id), ownerId, String(o.obligationId), date(o.dueDate, "El vencimiento", true), minor(o.expectedMinor, "El importe"), minor(o.paidMinor, "El pago"), text(o.status, "El estado") || "pending", o.transactionId || null, stamp, stamp)); }
-    for (const g of rows(finance.goals)) statements.push(database.prepare("INSERT INTO finance_goals (id,owner_id,title,target_minor,reserved_minor,used_minor,target_date,priority,account_id,category_id,covered_by_budget,linked_task_id,linked_project_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(String(g.id), ownerId, text(g.title, "La meta", true), minor(g.targetMinor, "El objetivo"), minor(g.reservedMinor, "La reserva"), minor(g.usedMinor || 0, "Lo utilizado"), date(g.targetDate, "La fecha objetivo"), text(g.priority, "La prioridad") || "media", g.accountId || null, g.categoryId || null, g.coveredByBudget === undefined ? 1 : (boolean(g.coveredByBudget) ? 1 : 0), g.linkedTaskId || null, g.linkedProjectId || null, text(g.status, "El estado") || "active", stamp, stamp));
+    for (const g of rows(finance.goals)) {
+      const columns=["id","owner_id","title","target_minor","reserved_minor","used_minor","target_date","priority","account_id","category_id","covered_by_budget","linked_task_id","linked_project_id","status","created_at","updated_at"];
+      const values:unknown[]=[String(g.id),ownerId,text(g.title,"La meta",true),minor(g.targetMinor,"El objetivo"),minor(g.reservedMinor,"La reserva"),minor(g.usedMinor||0,"Lo utilizado"),date(g.targetDate,"La fecha objetivo"),text(g.priority,"La prioridad")||"media",g.accountId||null,g.categoryId||null,g.coveredByBudget===undefined?1:(boolean(g.coveredByBudget)?1:0),g.linkedTaskId||null,g.linkedProjectId||null,text(g.status,"El estado")||"active",stamp,stamp];
+      if(workspaceReady){columns.push("space_id");values.push(g.spaceId||null);}
+      statements.push(database.prepare(`INSERT INTO finance_goals (${columns.join(",")}) VALUES (${columns.map(()=>"?").join(",")})`).bind(...values));
+    }
     for (const g of rows(finance.goalEntries)) { if (!goalIds.has(String(g.goalId))) throw new DomainReferenceError("Un aporte apunta a una meta inexistente"); statements.push(database.prepare("INSERT INTO finance_goal_entries (id,owner_id,goal_id,amount_minor,occurred_on,concept,note,voided_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(String(g.id), ownerId, String(g.goalId), minor(g.amountMinor, "El aporte"), date(g.occurredOn, "La fecha", true), text(g.concept, "El concepto"), text(g.note, "La nota"), g.voidedAt || null, stamp, stamp)); }
     const settings = finance.settings as Record<string, unknown> | undefined;
     const restoredProfiles = transferProfiles(settings?.transferBankFees);
-    const restoredSettings = [ownerId, "DOP", text(settings?.timezone, "La zona") || "America/Santo_Domingo", minor(settings?.safetyBufferMinor || 0, "El colchón"), rateBps(settings?.transferSameBankRateBps || 0, "El porcentaje del mismo banco"), rateBps(settings?.transferAchRateBps || 0, "El porcentaje ACH"), minor(settings?.transferLbtrSurchargeMinor || 0, "El cargo adicional LBTR"), JSON.stringify(restoredProfiles)];
+    const restoredSettings = [ownerId, "DOP", text(settings?.timezone, "La zona") || "America/Santo_Domingo", minor(finance.legacySafetyBufferMinor ?? settings?.safetyBufferMinor ?? 0, "El colchón"), rateBps(settings?.transferSameBankRateBps || 0, "El porcentaje del mismo banco"), rateBps(settings?.transferAchRateBps || 0, "El porcentaje ACH"), minor(settings?.transferLbtrSurchargeMinor || 0, "El cargo adicional LBTR"), JSON.stringify(restoredProfiles)];
     if (hasRechargeRateColumn) {
       const restoredRate = rateBps(settings?.rechargeTaxRateBps ?? 20, "La tasa de recarga");
       if (restoredRate > 10_000) throw new Error("La tasa de recarga del respaldo no puede superar 100 %");
       statements.push(database.prepare("INSERT INTO finance_settings (owner_id,currency,timezone,safety_buffer_minor,transfer_same_bank_rate_bps,transfer_ach_rate_bps,transfer_lbtr_surcharge_minor,transfer_bank_fees_json,recharge_tax_rate_bps,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(...restoredSettings, restoredRate, stamp));
     } else statements.push(database.prepare("INSERT INTO finance_settings (owner_id,currency,timezone,safety_buffer_minor,transfer_same_bank_rate_bps,transfer_ach_rate_bps,transfer_lbtr_surcharge_minor,transfer_bank_fees_json,updated_at) VALUES (?,?,?,?,?,?,?,?,?)").bind(...restoredSettings, stamp));
-    for (const t of rows(source.tasks)) statements.push(database.prepare("UPDATE home_tasks SET area_id=?,project_id=?,scheduled_start_time=?,scheduled_end_time=? WHERE id=? AND user_id=?").bind(t.areaId || null, t.projectId || null, time(t.scheduledStartTime, "La hora"), time(t.scheduledEndTime, "La hora"), String(t.id), HOUSEHOLD_SCOPE));
+    for (const t of rows(source.tasks)) statements.push(workspaceReady
+      ? database.prepare("UPDATE home_tasks SET area_id=?,project_id=?,scheduled_start_time=?,scheduled_end_time=?,finance_space_id=? WHERE id=? AND user_id=?").bind(t.areaId||null,t.projectId||null,time(t.scheduledStartTime,"La hora"),time(t.scheduledEndTime,"La hora"),t.financeSpaceId||null,String(t.id),domainHomeScope())
+      : database.prepare("UPDATE home_tasks SET area_id=?,project_id=?,scheduled_start_time=?,scheduled_end_time=? WHERE id=? AND user_id=?").bind(t.areaId||null,t.projectId||null,time(t.scheduledStartTime,"La hora"),time(t.scheduledEndTime,"La hora"),String(t.id),domainHomeScope()));
     statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(), ownerId, "backup", ownerId, "restored", JSON.stringify({ version: 2, historicalAuditRowsImported: false }), stamp));
+    if (action === "backup.validateV2") return;
     await database.batch(statements);
     return;
   }
   if (action === "task.context") {
     const id = text(body.id, "La tarea", true);
-    const task = await database.prepare("SELECT id FROM home_tasks WHERE id=? AND user_id=?").bind(id, HOUSEHOLD_SCOPE).first();
+    const task = await database.prepare("SELECT id FROM home_tasks WHERE id=? AND user_id=?").bind(id, domainHomeScope()).first();
     if (!task) throw new DomainReferenceError("Tarea no encontrada");
     const startTime = time(body.scheduledStartTime, "La hora de inicio");
     const endTime = time(body.scheduledEndTime, "La hora final");
     if (startTime && endTime && endTime <= startTime) throw new Error("La hora final debe ser posterior a la hora de inicio");
     await shared("home_areas",body.areaId); await shared("home_projects",body.projectId);
     await database.prepare("UPDATE home_tasks SET area_id=?,project_id=?,scheduled_start_time=?,scheduled_end_time=?,updated_at=? WHERE id=? AND user_id=?")
-      .bind(body.areaId || null, body.projectId || null, startTime, endTime, stamp, id, HOUSEHOLD_SCOPE).run();
+      .bind(body.areaId || null, body.projectId || null, startTime, endTime, stamp, id, domainHomeScope()).run();
     return;
   }
   throw new Error("Acción V2 no reconocida");

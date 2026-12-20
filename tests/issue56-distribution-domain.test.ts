@@ -15,6 +15,8 @@ function fixture(){
   const f=testDatabase();const {sqlite}=f;
   sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,bank_name,currency,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
     .run("account-1",owner,"Synthetic checking","bank","Banreservas","DOP",1000000,"2026-01-01",stamp,stamp);
+  sqlite.prepare("INSERT INTO finance_spaces(id,owner_id,name,active,created_at,updated_at) VALUES(?,?,?,1,?,?)").run("space-1",owner,"Synthetic space",stamp,stamp);
+  sqlite.prepare("INSERT INTO finance_space_accounts(id,owner_id,space_id,account_id,created_at) VALUES(?,?,?,?,?)").run("space-account-1",owner,"space-1","account-1",stamp);
   for(const [id,name] of [["food","Alimentación"],["home","Hogar"],["personal","Gastos personales"],["fees","Comisiones bancarias"]])sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,color,created_at,updated_at) VALUES(?,?,?,'expense','#2463eb',?,?)").run(id,owner,name,stamp,stamp);
   for(const [id,name] of [["groceries","Compra de alimentos"],["cleaning","Productos de limpieza"],["hygiene","Aseo personal"],["restaurants","Restaurantes"]])sqlite.prepare("INSERT INTO finance_concepts(id,owner_id,concept,normalized,active,created_at,updated_at) VALUES(?,?,?,?,1,?,?)").run(id,owner,name,name.toLowerCase(),stamp,stamp);
   for(const [id,concept,category] of [["r1","groceries","food"],["r2","cleaning","home"],["r3","hygiene","personal"],["r4","restaurants","food"]])sqlite.prepare("INSERT INTO finance_concept_categories(id,owner_id,concept_id,category_id,active,created_at,updated_at) VALUES(?,?,?,?,1,?,?)").run(id,owner,concept,category,stamp,stamp);

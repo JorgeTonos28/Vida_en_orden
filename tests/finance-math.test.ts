@@ -44,9 +44,46 @@ test("presupuesto y obligación no se suman dos veces", () => {
 });
 
 test("un pago consume la provisión sin volver a comprometerlo", () => {
-  const result = calculateCommitments({ ...base, expenseSpendByCategory: new Map([["luz", 5000]]), obligations: [{ id: "o", kind: "expense", active: true, reservedMinor: 0, categoryId: "luz", coveredByBudget: true, reserveMonth: "" }], obligationOccurrences: [{ id: "v", obligationId: "o", dueDate: "2026-11-10", expectedMinor: 5000, paidMinor: 5000, status: "paid" }], obligationPayments: [{ occurrenceId: "v", amountMinor: 5000, occurredOn: "2026-11-10", status: "confirmed" }] });
+  const result = calculateCommitments({ ...base, expenseSpendByCategory: new Map([["luz", 5000]]), obligations: [{ id: "o", kind: "expense", active: false, reservedMinor: 0, categoryId: "luz", coveredByBudget: true, reserveMonth: "" }], obligationOccurrences: [{ id: "v", obligationId: "o", dueDate: "2026-11-10", expectedMinor: 5000, paidMinor: 5000, status: "paid" }], obligationPayments: [{ occurrenceId: "v", amountMinor: 5000, occurredOn: "2026-11-10", status: "confirmed" }] });
   assert.equal(result.budgetRows[0].effectiveAssignedMinor, 5000);
   assert.equal(result.budgetRows[0].remainingMinor, 0);
+  assert.equal(result.committedMinor, 0);
+});
+
+test("una obligación única pagada conserva su cobertura histórica sin reactivar reserva", () => {
+  const result = calculateCommitments({
+    ...base,
+    expenseSpendByCategory: new Map([["luz", 100_000]]),
+    obligations: [{ id: "once", kind: "expense", active: false, reservedMinor: 100_000, categoryId: "luz", coveredByBudget: true, reserveMonth: "2026-11" }],
+    obligationOccurrences: [{ id: "once-occurrence", obligationId: "once", dueDate: "2026-11-10", expectedMinor: 100_000, paidMinor: 100_000, status: "paid" }],
+    obligationPayments: [{ occurrenceId: "once-occurrence", amountMinor: 100_000, occurredOn: "2026-11-10", status: "confirmed" }],
+  });
+  assert.equal(result.budgetRows[0]?.effectiveAssignedMinor, 100_000);
+  assert.equal(result.budgetRows[0]?.spentMinor, 100_000);
+  assert.equal(result.budgetRows[0]?.remainingMinor, 0);
+  assert.equal(result.obligationReservedMinor, 0);
+  assert.equal(result.committedMinor, 0);
+});
+
+test("una cuota recurrente parcial conserva su restante sin crear una segunda reserva", () => {
+  const result = calculateCommitments({
+    ...base,
+    obligations: [{ id: "monthly", kind: "expense", active: true, reservedMinor: 100_000, categoryId: "luz", coveredByBudget: true, reserveMonth: "2026-11" }],
+    obligationOccurrences: [{ id: "monthly-occurrence", obligationId: "monthly", dueDate: "2026-11-10", expectedMinor: 100_000, paidMinor: 40_000, status: "partial" }],
+    obligationPayments: [{ occurrenceId: "monthly-occurrence", amountMinor: 40_000, occurredOn: "2026-11-10", status: "confirmed" }],
+  });
+  assert.equal(result.budgetRows[0]?.effectiveAssignedMinor, 100_000);
+  assert.equal(result.obligationReservedMinor, 0);
+  assert.equal(result.committedMinor, 100_000);
+});
+
+test("una obligación cancelada sin pago no conserva provisión histórica", () => {
+  const result = calculateCommitments({
+    ...base,
+    obligations: [{ id: "cancelled", kind: "expense", active: false, reservedMinor: 0, categoryId: "luz", coveredByBudget: true, reserveMonth: "" }],
+    obligationOccurrences: [{ id: "cancelled-occurrence", obligationId: "cancelled", dueDate: "2026-11-10", expectedMinor: 5000, paidMinor: 0, status: "cancelled" }],
+  });
+  assert.equal(result.budgetRows.length, 0);
   assert.equal(result.committedMinor, 0);
 });
 
@@ -110,6 +147,37 @@ test("las transferencias calculan porcentajes y LBTR suma un cargo fijo", () => 
   assert.equal(transferFeeFor("ach", "Banco A", "Banreservas", 100_000, settings), 1250);
   // LBTR usa ese mismo 1.25% y suma RD$3.00.
   assert.equal(transferFeeFor("lbtr", "Banco A", "Banreservas", 100_000, settings), 1550);
+});
+
+test("las comisiones bancarias usan el banco de origen y una excepción por destino", () => {
+  const settings = {
+    transferSameBankRateBps: 25,
+    transferAchRateBps: 100,
+    transferLbtrSurchargeMinor: 200,
+    transferBankFees: {},
+    bankTransferFees: {
+      sourceA: { sameBankRateBps: 40, default: { achRateBps: 150, lbtrSurchargeMinor: 300 }, destinations: { targetB: { achRateBps: 225, lbtrSurchargeMinor: 500 } } },
+      sourceB: { sameBankRateBps: 10, default: { achRateBps: 50, lbtrSurchargeMinor: 100 } },
+    },
+  };
+  assert.equal(transferFeeFor("same_bank", "A", "A", 100_000, settings, "sourceA", "sourceA"), 400);
+  assert.equal(transferFeeFor("ach", "A", "B", 100_000, settings, "sourceA", "targetB"), 2250);
+  assert.equal(transferFeeFor("lbtr", "A", "C", 100_000, settings, "sourceA", null), 1800);
+  assert.equal(transferFeeFor("ach", "B", "C", 100_000, settings, "sourceB", null), 500);
+  assert.equal(transferFeeFor("ach", "unknown", "C", 100_000, settings, null, null), 1000);
+});
+
+test("una excepción de tarifa explícita en cero prevalece sobre el valor predeterminado", () => {
+  const settings = {
+    transferSameBankRateBps: 25, transferAchRateBps: 100, transferLbtrSurchargeMinor: 500,
+    transferBankFees: {},
+    bankTransferFees: {
+      sourceA: { sameBankRateBps: 25, default: { achRateBps: 40, lbtrSurchargeMinor: 900 }, destinations: { targetB: { achRateBps: 0, lbtrSurchargeMinor: 0 } } },
+    },
+  };
+  assert.equal(transferFeeFor("ach", "Banco A", "Banco B", 100_000, settings, "sourceA", "targetB"), 0);
+  assert.equal(transferFeeFor("lbtr", "Banco A", "Banco B", 100_000, settings, "sourceA", "targetB"), 0);
+  assert.equal(transferFeeFor("ach", "Banco A", "Banco C", 100_000, settings, "sourceA", "targetC"), 400);
 });
 
 test("una obligación de ingreso recurrente aparece automáticamente en el presupuesto del mes", () => {

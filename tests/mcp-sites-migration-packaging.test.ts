@@ -43,13 +43,18 @@ test("una instalación nueva conserva byte a byte la cadena nativa completa", as
     assert.equal(await treeDigest(output), sourceHash);
 
     const journal = JSON.parse(await readFile(join(output, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
-    assert.equal(journal.entries.length, 22);
+    assert.equal(journal.entries.length, 32);
     assert.ok(journal.entries.some(entry => entry.tag === "0008_mcp_proposal_engine"));
     assert.ok(journal.entries.some(entry => entry.tag === "0015_married_butterfly"));
     assert.ok(journal.entries.some(entry => entry.tag.startsWith("0016_")));
     assert.ok(journal.entries.some(entry => entry.tag === "0017_issue41_recharge_accounting"));
     assert.ok(journal.entries.some(entry => entry.tag === "0020_warm_praxagora"));
     assert.ok(journal.entries.some(entry => entry.tag === "0021_brave_iron_patriot"));
+    assert.ok(journal.entries.some(entry => entry.tag === "0026_issue59_internal_notifications"));
+    assert.ok(journal.entries.some(entry => entry.tag === "0027_issue43_invited_memberships"));
+    assert.ok(journal.entries.some(entry => entry.tag === "0028_daffy_carmella_unuscione"));
+    assert.ok(journal.entries.some(entry => entry.tag === "0029_superb_pride"));
+    assert.ok(journal.entries.some(entry => entry.tag === "0031_budget_allocation_detail"));
   });
 });
 

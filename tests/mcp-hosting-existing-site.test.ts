@@ -5,8 +5,9 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { verifyExistingSiteCodeOnly, assertFixedAuthenticatedInstallerContract } from "../scripts/verify-existing-site-code-only.mjs";
+import { verifyExistingSiteCodeOnly, assertFixedAuthenticatedInstallerContract, validatePrivateSiteAudience } from "../scripts/verify-existing-site-code-only.mjs";
 import { inspectHostingMigrations } from "../scripts/hosting-migration-audit.mjs";
 import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
@@ -19,15 +20,16 @@ type ExistingEvidence = {
   observedAt: string;
   site: {
     projectId: string; status: string; currentUserRole: string; currentVersion: number; latestVersion: number;
+    unpublishedVersions: Array<{ version: number; sourceSha: string; deploymentId: string | null; deploymentStatus: "not_attempted" | "failed" | "pending" | "building" | "publishing" | "succeeded" }>;
     currentSourceSha: string; deploymentStatus: string; releasePin: string;
-    access: { mode: string; policyMode: string; users: Array<{ role: string; pending: boolean; external: boolean }>; groups: number; workspaceGroups: number; tenantGroups: number; externalVisitors: number };
+    access: { mode: string; policyMode: string; users: Array<{ role: string; pending?: boolean | null; external?: boolean | null }>; groups: number; workspaceGroups: number; tenantGroups: number; externalVisitors: number; applicationMembers: number };
   };
   database: {
-    binding: string; tables: string[]; columns: { finance_transactions: string[]; mcp_stage_finance_transactions: string[] };
+    binding: string; tables: string[]; columns: { finance_transactions: string[]; mcp_stage_finance_transactions: string[]; [table: string]: string[] };
     installationMarker: { rowCount: number; id: number; manifestVersion: number; manifestDigest: string };
   };
   compatibility: { checkedAgainstVersion: number; manifestVersion: number; compatible: boolean; ready: boolean; conflicts: Array<{ name: string }>; objectsToAdd: Array<{ name: string }> };
-  runtimeConfiguration: { siteProjectIdMatchesSite: boolean };
+  runtimeConfiguration: { siteProjectIdMatchesSite: boolean; identityProof: Record<string, unknown> };
   candidateManifest: { version: number; digest: string };
   release: { sourceSha: string; workerSha: string; artifactSha256: string };
 };
@@ -47,6 +49,11 @@ const runGate = verifyExistingSiteCodeOnly as unknown as (input: {
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), "veo-existing-site-gate-"));
   const archivePath = root + ".tar.gz";
+  const installedSchema = syntheticDatabase(21);
+  const installedTables = (installedSchema.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map(row => row.name);
+  const installedColumnsBase = Object.fromEntries(["shopping_lists", "mcp_stage_shopping_lists", "finance_accounts", "finance_budgets", "mcp_stage_finance_accounts", "mcp_stage_finance_budgets", "finance_goals", "finance_obligations", "finance_transactions", "home_tasks", "mcp_stage_finance_goals", "mcp_stage_finance_obligations", "mcp_stage_finance_transactions", "mcp_stage_home_tasks"].map(table => [table, (installedSchema.sqlite.prepare(`PRAGMA table_info(\"${table}\")`).all() as Array<{ name: string }>).map(row => row.name)]));
+  const installedColumns = { ...installedColumnsBase, finance_transactions: installedColumnsBase.finance_transactions || [], mcp_stage_finance_transactions: installedColumnsBase.mcp_stage_finance_transactions || [] };
+  installedSchema.close();
   const write = async (relative: string, content: string) => {
     const file = path.join(root, relative);
     await mkdir(path.dirname(file), { recursive: true });
@@ -56,19 +63,32 @@ async function fixture() {
   const hosting = { project_id: "synthetic-site", d1: "DB", r2: null, capabilities: ["mcp"] };
   await write(".openai/hosting.json", JSON.stringify(hosting, null, 2) + "\n");
   await write(".openai/site-build.json", JSON.stringify({ d1Migrations: "existing-site-code-only" }) + "\n");
+  // Frozen synthetic schema baseline v21 from the public main tree (blob c40685fb13dcb42d7bbfd4e53dc8681400fc0780).
+  // It avoids relying on unreachable private Sites commit history in GitHub CI.
+  const baselineManifest = gunzipSync(await readFile(new URL("./fixtures/site-mcp-manifest-v21.ts.gz", import.meta.url))).toString("utf8");
+  await write("lib/mcp/schema/manifest.generated.ts", baselineManifest);
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
+  execFileSync("git", ["-C", root, "config", "user.name", "Synthetic Test"]);
+  execFileSync("git", ["-C", root, "config", "user.email", "synthetic@example.test"]);
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "synthetic published v21 Site source"]);
+  const currentSourceSha = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   await mkdir(path.join(root, "drizzle"), { recursive: true });
-  for (const name of ["0020_warm_praxagora.sql", "0021_brave_iron_patriot.sql"]) {
+  const candidateMigrations = MCP_SCHEMA_MANIFEST.sourceMigrations.filter(file => Number(file.slice(0, 4)) > 21);
+  for (const name of candidateMigrations) {
     await cp(path.join(sourceRoot, "drizzle", name), path.join(root, "drizzle", name));
   }
   for (const name of ["app/api/admin/mcp-schema/route.ts", "lib/mcp/schema/installer-http.ts", "lib/mcp/schema/installer.ts", "lib/mcp/plans/build-release.ts", "vite.config.ts"]) {
     await mkdir(path.dirname(path.join(root, name)), { recursive: true });
     await cp(path.join(sourceRoot, name), path.join(root, name));
   }
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
-  execFileSync("git", ["-C", root, "config", "user.name", "Synthetic Test"]);
-  execFileSync("git", ["-C", root, "config", "user.email", "synthetic@example.test"]);
+  await cp(path.join(sourceRoot, "lib/mcp/schema/manifest.generated.ts"), path.join(root, "lib/mcp/schema/manifest.generated.ts"));
   execFileSync("git", ["-C", root, "add", "."]);
-  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "synthetic Site source"]);
+  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "synthetic saved v88 schema candidate"]);
+  const savedSourceSha = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  await write("candidate-marker.txt", "synthetic later code-only candidate\n");
+  execFileSync("git", ["-C", root, "add", "candidate-marker.txt"]);
+  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "synthetic code-only candidate"]);
   const sourceSha = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const hostingPath = path.join(root, "dist/.openai/hosting.json");
   await mkdir(path.dirname(hostingPath), { recursive: true });
@@ -89,21 +109,37 @@ async function fixture() {
       projectId: hosting.project_id,
       status: "active",
       currentUserRole: "owner",
-      currentVersion: 84,
-      latestVersion: 84,
-      currentSourceSha: "a".repeat(40),
+      currentVersion: 87,
+      latestVersion: 88,
+      unpublishedVersions: [{ version: 88, sourceSha: savedSourceSha, deploymentId: null, deploymentStatus: "not_attempted" }],
+      currentSourceSha,
       deploymentStatus: "succeeded",
-      releasePin: "a".repeat(40),
-      access: { mode: "custom", policyMode: "custom", users: [{ role: "owner", pending: false, external: false }], groups: 0, workspaceGroups: 0, tenantGroups: 0, externalVisitors: 0 },
+      releasePin: currentSourceSha,
+      access: { mode: "custom", policyMode: "custom", users: [{ role: "owner", pending: false, external: false }], groups: 0, workspaceGroups: 0, tenantGroups: 0, externalVisitors: 0, applicationMembers: 0 },
     },
     database: {
       binding: "DB",
-      tables: ["mcp_schema_installation", "finance_transactions", "mcp_stage_finance_transactions", "mcp_installation"],
-      columns: { finance_transactions: ["id"], mcp_stage_finance_transactions: ["id"] },
-      installationMarker: { rowCount: 1, id: 1, manifestVersion: 19, manifestDigest: "0764be33a00a52dfd3d8c130639d11d54c8a34986c24c798a7fb847ea805ab94" },
+      tables: [...new Set([...installedTables, "mcp_schema_installation", "finance_transactions", "mcp_stage_finance_transactions", "mcp_installation"])],
+      columns: installedColumns,
+      installationMarker: { rowCount: 1, id: 1, manifestVersion: 21, manifestDigest: "98dab0a324a2ffbcc027b7b9f04fca8333b5c4a90b8816c6bbb2cbbba7b5277f" },
     },
-    compatibility: { checkedAgainstVersion: 84, manifestVersion: 19, compatible: true, ready: true, conflicts: [], objectsToAdd: [] },
-    runtimeConfiguration: { siteProjectIdMatchesSite: true },
+    compatibility: { checkedAgainstVersion: 87, manifestVersion: 21, compatible: true, ready: true, conflicts: [], objectsToAdd: [] },
+    runtimeConfiguration: {
+      siteProjectIdMatchesSite: true,
+      identityProof: {
+        method: "official-sites-environment-write-readback",
+        variable: "MCP_SITE_PROJECT_ID",
+        target: "canonical-site-project-id",
+        writeSucceeded: true,
+        writeRevision: 35,
+        readbackSucceeded: true,
+        readbackRevision: 35,
+        currentRevision: 35,
+        present: true,
+        markedSensitive: true,
+        redacted: true,
+      },
+    },
     candidateManifest: { version: MCP_SCHEMA_MANIFEST.version, digest: MCP_SCHEMA_MANIFEST.digest },
     release: { sourceSha, workerSha: sourceSha, artifactSha256: archiveSha },
   };
@@ -123,7 +159,7 @@ async function run(f: Fixture, changes: { evidence?: ExistingEvidence; now?: num
 }
 
 async function recommitAndRestamp(f: Fixture) {
-  execFileSync("git", ["-C", f.root, "add", "drizzle/0020_warm_praxagora.sql"]);
+  execFileSync("git", ["-C", f.root, "add", "drizzle/0022_cold_spirit.sql"]);
   execFileSync("git", ["-C", f.root, "commit", "--quiet", "-m", "mutated migration"]);
   f.sourceSha = execFileSync("git", ["-C", f.root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   await writeFile(path.join(f.root, "dist/server/index.js"), "export default { fetch(){ return new Response('" + f.sourceSha + "') } };\n");
@@ -138,18 +174,59 @@ async function recommitAndRestamp(f: Fixture) {
 
 test("existing-site-code-only aprueba únicamente fuente, esquema base y TAR exactos", async () => {
   const f = await fixture();
+  const candidateMigrations = MCP_SCHEMA_MANIFEST.sourceMigrations.filter(file => Number(file.slice(0, 4)) > 21);
   try {
     const result = await run(f);
     assert.equal(result.status, "approved_for_existing_site_code_only_prepublication");
-    assert.equal(result.installedManifestVersion, 19);
-    assert.equal(result.candidateManifestVersion, 21);
-    assert.deepEqual(result.pendingMigrations, ["0020_warm_praxagora.sql", "0021_brave_iron_patriot.sql"]);
-    assert.equal(result.additiveStatements, 12);
+    assert.equal(result.installedManifestVersion, 21);
+    assert.equal(result.candidateManifestVersion, MCP_SCHEMA_MANIFEST.version);
+    assert.deepEqual(result.pendingMigrations, candidateMigrations);
+    const expectedAdditiveStatements = MCP_SCHEMA_MANIFEST.steps
+      .filter(step => Number(step.file.slice(0, 4)) > 21)
+      .length;
+    assert.equal(result.additiveStatements, expectedAdditiveStatements);
     assert.equal(result.databaseChangesApplied, false);
     const optionalAccess = structuredClone(f.evidence);
     delete (optionalAccess.site.access.users[0] as { pending?: boolean }).pending;
     delete (optionalAccess.site.access.users[0] as { external?: boolean }).external;
     assert.equal((await run(f, { evidence: optionalAccess })).status, result.status);
+  } finally { await f.cleanup(); }
+});
+
+test("el gate admite visitantes Viewer solo cuando cada uno tiene una membresía personal registrada", async () => {
+  const invitedViewer = { mode: "custom", policyMode: "custom", users: [{ role: "owner", pending: false, external: false }], groups: 0, workspaceGroups: 0, tenantGroups: 0, externalVisitors: 1, applicationMembers: 1 };
+  assert.equal(validatePrivateSiteAudience(invitedViewer, ["app_users"]), true);
+  assert.equal(validatePrivateSiteAudience({ ...invitedViewer, users: [{ role: "owner", pending: null, external: null }] }, ["app_users"]), true);
+  assert.equal(validatePrivateSiteAudience({ ...invitedViewer, users: [{ role: "owner" }] }, ["app_users"]), true);
+  assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, applicationMembers: 0 }, ["app_users"]), /visitantes externos de solo lectura no coinciden/);
+  assert.throws(() => validatePrivateSiteAudience(invitedViewer, []), /tabla de membresías personales instalada/);
+  assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, users: [{ role: "owner", pending: false, external: true }] }, ["app_users"]), /únicamente al propietario/);
+  assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, users: [{ role: "owner", pending: true, external: false }] }, ["app_users"]), /únicamente al propietario/);
+  assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, users: [...invitedViewer.users, { role: "editor", pending: false, external: false }] }, ["app_users"]), /únicamente al propietario/);
+  assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, groups: 1 }, ["app_users"]), /grupos de espacio de trabajo/);
+});
+
+test("el gate reconcilia intentos fallidos terminales y rechaza deployments aún activos", async () => {
+  const f = await fixture();
+  try {
+    const original = f.evidence.site.unpublishedVersions[0];
+    const savedSha = original.sourceSha;
+    f.evidence.site.currentVersion = 86;
+    f.evidence.site.latestVersion = 88;
+    f.evidence.compatibility.checkedAgainstVersion = 86;
+    f.evidence.site.unpublishedVersions = [
+      { version: 87, sourceSha: savedSha, deploymentId: "terminal-failed-attempt", deploymentStatus: "failed" },
+      { version: 88, sourceSha: f.sourceSha, deploymentId: null, deploymentStatus: "not_attempted" },
+    ];
+    assert.equal((await run(f)).status, "approved_for_existing_site_code_only_prepublication");
+
+    const pending = structuredClone(f.evidence);
+    pending.site.unpublishedVersions[0].deploymentStatus = "building";
+    await assert.rejects(() => run(f, { evidence: pending }), /versiones posteriores sin reconciliar o con deployments no terminales/);
+
+    const ambiguous = structuredClone(f.evidence);
+    ambiguous.site.unpublishedVersions[0].deploymentId = null;
+    await assert.rejects(() => run(f, { evidence: ambiguous }), /versiones posteriores sin reconciliar o con deployments no terminales/);
   } finally { await f.cleanup(); }
 });
 
@@ -197,7 +274,7 @@ test("la lectura de conciliación de Compras sigue compatible con el esquema pub
   } finally { db.close(); }
 });
 
-test("la misma candidata solo se acepta con audiencia estrictamente owner-only", async () => {
+test("la misma candidata rechaza usuarios internos extra y visitantes externos sin membresía", async () => {
   const f = await fixture();
   try {
     const mutators: Array<(evidence: ExistingEvidence) => void> = [
@@ -227,6 +304,41 @@ test("el gate falla cerrado si la identidad privada de runtime no coincide con e
   } finally { await f.cleanup(); }
 });
 
+test("la identidad del Site acepta solo comparación oficial o escritura y readback en la misma revisión", async () => {
+  const f = await fixture();
+  try {
+    const comparator = structuredClone(f.evidence);
+    comparator.runtimeConfiguration.identityProof = {
+      method: "official-same-site-comparator",
+      scope: "same-site",
+      source: "MCP_SITE_PROJECT_ID",
+      target: "canonical-site-project-id",
+      result: "match",
+    };
+    assert.equal((await run(f, { evidence: comparator })).status, "approved_for_existing_site_code_only_prepublication");
+
+    const failures = [
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.readbackRevision = 34; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.currentRevision = 34; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.target = "unverified-value"; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.present = false; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.markedSensitive = false; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.redacted = false; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.writeSucceeded = false; },
+      (evidence: ExistingEvidence) => { evidence.runtimeConfiguration.identityProof.readbackSucceeded = false; },
+    ];
+    for (const mutate of failures) {
+      const evidence = structuredClone(f.evidence);
+      mutate(evidence);
+      await assert.rejects(() => run(f, { evidence }), /MCP_SITE_PROJECT_ID no está verificada/);
+    }
+
+    const bareBoolean = structuredClone(f.evidence);
+    delete (bareBoolean.runtimeConfiguration as { identityProof?: Record<string, unknown> }).identityProof;
+    await assert.rejects(() => run(f, { evidence: bareBoolean }), /MCP_SITE_PROJECT_ID no está verificada/);
+  } finally { await f.cleanup(); }
+});
+
 test("la evidencia caducada, un binding distinto o un esquema incompatible bloquean la publicación", async () => {
   const f = await fixture();
   try {
@@ -237,7 +349,7 @@ test("la evidencia caducada, un binding distinto o un esquema incompatible bloqu
     const conflict = structuredClone(f.evidence); conflict.compatibility.conflicts = [{ name: "synthetic" }];
     await assert.rejects(() => run(f, { evidence: conflict }), /conflictos/);
     const wrongVersion = structuredClone(f.evidence); wrongVersion.database.installationMarker.manifestVersion = 20; wrongVersion.compatibility.manifestVersion = 20;
-    await assert.rejects(() => run(f, { evidence: wrongVersion }), /baselines revisados/);
+    await assert.rejects(() => run(f, { evidence: wrongVersion }), /manifiesto publicado no acredita la versión/);
     const wrongInstalledDigest = structuredClone(f.evidence); wrongInstalledDigest.database.installationMarker.manifestDigest = "b".repeat(64);
     await assert.rejects(() => run(f, { evidence: wrongInstalledDigest }), /digest del manifiesto instalado/);
     const wrongDigest = structuredClone(f.evidence); wrongDigest.candidateManifest.digest = "0".repeat(64);
@@ -248,9 +360,9 @@ test("la evidencia caducada, un binding distinto o un esquema incompatible bloqu
 test("una migración destructiva, alterada o fuera del manifiesto no puede aprobarse", async () => {
   const f = await fixture();
   try {
-    await writeFile(path.join(f.root, "drizzle/0020_warm_praxagora.sql"), "DROP TABLE finance_transactions;\n");
+    await writeFile(path.join(f.root, "drizzle/0022_cold_spirit.sql"), "DROP TABLE finance_transactions;\n");
     await recommitAndRestamp(f);
-    await assert.rejects(() => run(f), /difiere del SQL revisado/);
+    await assert.rejects(() => run(f), /no estructural|no coincide exactamente/);
   } finally { await f.cleanup(); }
 });
 

@@ -1,3 +1,4 @@
+import { seedFinanceSpace } from "./helpers/finance-space.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
@@ -137,7 +138,8 @@ test("factura abreviada conserva texto literal, deja ambigüedades pendientes, r
     await f.run([a("resolve-one","shopping.receipt.line.resolve",{id:lineIds[0].id,productId:product,variantId:variant,presentationId:presentation}),a("resolve-two","shopping.receipt.line.resolve",{id:lineIds[1].id,productId:second,variantId:secondVariant,presentationId:secondPresentation})]);
     await f.run([a("reconcile","shopping.receipt.reconcile",{receiptId})]);const audit=f.sqlite.prepare("SELECT metadata FROM audit_log WHERE entity_type='shopping_receipt' AND entity_id=? AND action='reconciled'").get(receiptId) as {metadata:string};assert.equal(JSON.parse(audit.metadata).reconciliationBasis,"header_aggregate_tax");assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_sessions WHERE status='completed'").get()?.n,1);assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_session_items WHERE observed_text IN ('LECH ENT 1L','LECHE 1L')").get()?.n,2);
     const repeat=await f.run([a("duplicate-receipt","shopping.receipt.prepare",{fingerprint:"synthetic-receipt-fingerprint",fingerprintStrength:"strong",totalMinor:3440,lines:[]})]);assert.equal(repeat.receipt.results[0].entityId,receiptId);assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_receipts").get()?.n,1);
-    const finance=await f.run([a("account","finance.account.create",{name:"Synthetic checking",type:"bank",bankName:"Synthetic bank",openingBalanceMinor:100000,openingBalanceDate:syntheticDate}),a("category","finance.category.create",{name:"Synthetic groceries",kind:"expense"})]);const account=finance.receipt.results[0].entityId!,category=finance.receipt.results[1].entityId!;
+    const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner");
+    const finance=await f.run([a("account","finance.account.create",{spaceId,name:"Synthetic checking",type:"bank",bankName:"Synthetic bank",openingBalanceMinor:100000,openingBalanceDate:syntheticDate}),a("category","finance.category.create",{name:"Synthetic groceries",kind:"expense"})]);const account=finance.receipt.results[0].entityId!,category=finance.receipt.results[1].entityId!;
     const paid=await f.run([a("pay-one","finance.transaction.create",{type:"expense",accountId:account,amountMinor:2000,occurredOn:syntheticDate,categoryId:category,description:"Synthetic first card payment"}),a("pay-two","finance.transaction.create",{type:"expense",accountId:account,amountMinor:1440,occurredOn:syntheticDate,categoryId:category,description:"Synthetic second card payment"})]);const txOne=paid.receipt.results[0].entityId!,txTwo=paid.receipt.results[1].entityId!;
     await f.run([a("link-one","shopping.receipt.link_transaction",{receiptId,transactionId:txOne,amountMinor:2000}),a("link-two","shopping.receipt.link_transaction",{receiptId,transactionId:txTwo,amountMinor:1440})]);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE owner_id='synthetic-owner' AND type='expense'").get()?.n,2);assert.equal(f.sqlite.prepare("SELECT SUM(amount_minor) total FROM shopping_finance_links WHERE receipt_id=?").get(receiptId)?.total,3440);
@@ -160,7 +162,8 @@ test("factura abreviada conserva texto literal, deja ambigüedades pendientes, r
 
 test("la conciliación financiera puede hacerse por separado y exige la fecha exacta de la factura",async()=>{
   const f=domainFixture();try{
-    const created=await f.run([a("account","finance.account.create",{name:"Synthetic receipt account",type:"bank",bankName:"Synthetic bank",openingBalanceMinor:100000,openingBalanceDate:"2026-10-01"}),a("category","finance.category.create",{name:"Synthetic groceries",kind:"expense"})]);
+    const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner");
+    const created=await f.run([a("account","finance.account.create",{spaceId,name:"Synthetic receipt account",type:"bank",bankName:"Synthetic bank",openingBalanceMinor:100000,openingBalanceDate:"2026-10-01"}),a("category","finance.category.create",{name:"Synthetic groceries",kind:"expense"})]);
     const account=created.receipt.results[0].entityId!,category=created.receipt.results[1].entityId!;
     const receiptResult=await f.run([a("receipt","shopping.receipt.prepare",{fingerprint:"synthetic-pending-receipt",fingerprintStrength:"strong",establishmentCode:"national",occurredOn:syntheticDate,currency:"DOP",subtotalMinor:2000,discountMinor:0,taxMinor:360,totalMinor:2360,paidTotalMinor:2360,sourceName:"synthetic pending receipt",lines:[{sourceText:"Línea con cantidad desconocida",quantity:null,subtotalMinor:2000,taxMinor:360,totalMinor:2360}]})]);
     const receiptId=receiptResult.receipt.results[0].entityId!;

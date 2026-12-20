@@ -27,6 +27,7 @@ export const homeTasks = sqliteTable("home_tasks", {
   estimatedExpenseMinor: integer("estimated_expense_minor"),
   expenseCategoryId: text("expense_category_id"),
   expenseConceptId: text("expense_concept_id"),
+  financeSpaceId: text("finance_space_id"),
   expenseAdjustmentPending: integer("expense_adjustment_pending").notNull().default(0),
   dueDate: text("due_date").notNull().default(""),
   createdAt: text("created_at"),
@@ -112,6 +113,9 @@ export const calendarEvents = sqliteTable("calendar_events", {
 export const financeAccounts = sqliteTable("finance_accounts", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), name: text("name").notNull(),
   type: text("type").notNull(), bankName: text("bank_name").notNull().default(""), currency: text("currency").notNull().default("DOP"),
+  bankId: text("bank_id"), holderName: text("holder_name").notNull().default(""), holderIdentification: text("holder_identification").notNull().default(""),
+  accountNumber: text("account_number").notNull().default(""), accountType: text("account_type").notNull().default(""),
+  safetyBufferMinor: integer("safety_buffer_minor"),
   openingBalanceMinor: integer("opening_balance_minor").notNull().default(0),
   openingBalanceDate: text("opening_balance_date").notNull(), archived: integer("archived").notNull().default(0),
   createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
@@ -121,6 +125,42 @@ export const financeCategories = sqliteTable("finance_categories", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), name: text("name").notNull(),
   kind: text("kind").notNull().default("expense"), color: text("color").notNull().default("#2463eb"),
   createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+});
+
+export const financeBanks = sqliteTable("finance_banks", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), displayName: text("display_name").notNull(),
+  normalized: text("normalized").notNull(), active: integer("active").notNull().default(1),
+  transferFeesJson: text("transfer_fees_json").notNull().default("{}"), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_banks_owner_normalized_unique").on(table.ownerId, table.normalized),
+  uniqueIndex("finance_banks_owner_id_unique").on(table.ownerId, table.id),
+  index("finance_banks_owner_active_idx").on(table.ownerId, table.active, table.displayName),
+  check("finance_banks_active_check", sql`${table.active} IN (0,1)`),
+]);
+
+export const financeSpaces = sqliteTable("finance_spaces", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), name: text("name").notNull(),
+  safetyBufferMinor: integer("safety_buffer_minor"), active: integer("active").notNull().default(1),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_spaces_owner_name_unique").on(table.ownerId, table.name),
+  uniqueIndex("finance_spaces_owner_id_unique").on(table.ownerId, table.id),
+  index("finance_spaces_owner_active_idx").on(table.ownerId, table.active, table.name),
+  check("finance_spaces_active_check", sql`${table.active} IN (0,1)`),
+  check("finance_spaces_buffer_check", sql`${table.safetyBufferMinor} IS NULL OR ${table.safetyBufferMinor} >= 0`),
+]);
+
+export const financeSpaceAccounts = sqliteTable("finance_space_accounts", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), spaceId: text("space_id").notNull(),
+  accountId: text("account_id").notNull(), createdAt: text("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_space_accounts_owner_account_unique").on(table.ownerId, table.accountId),
+  uniqueIndex("finance_space_accounts_owner_space_account_unique").on(table.ownerId, table.spaceId, table.accountId),
+  index("finance_space_accounts_owner_space_idx").on(table.ownerId, table.spaceId),
+]);
+
+export const financeSpacePreferences = sqliteTable("finance_space_preferences", {
+  ownerId: text("owner_id").primaryKey(), defaultSpaceId: text("default_space_id"), selectedSpaceId: text("selected_space_id"), updatedAt: text("updated_at").notNull(),
 });
 
 export const financeConcepts = sqliteTable("finance_concepts", {
@@ -145,6 +185,9 @@ export const financeTransactions = sqliteTable("finance_transactions", {
   accountId: text("account_id").notNull(), destinationAccountId: text("destination_account_id"),
   amountMinor: integer("amount_minor").notNull(), occurredOn: text("occurred_on").notNull(),
   transferMode: text("transfer_mode"), feeMinor: integer("fee_minor").notNull().default(0),
+  sourceAccountNameSnapshot: text("source_account_name_snapshot"), sourceBankNameSnapshot: text("source_bank_name_snapshot"), sourceBankIdSnapshot: text("source_bank_id_snapshot"),
+  destinationAccountNameSnapshot: text("destination_account_name_snapshot"), destinationBankNameSnapshot: text("destination_bank_name_snapshot"), destinationBankIdSnapshot: text("destination_bank_id_snapshot"),
+  transferFeeRateBpsSnapshot: integer("transfer_fee_rate_bps_snapshot"), transferFeeSurchargeMinorSnapshot: integer("transfer_fee_surcharge_minor_snapshot"),
   rechargeTaxMinor: integer("recharge_tax_minor").notNull().default(0),
   paymentMethod: text("payment_method").notNull().default("standard"), counterpartyBank: text("counterparty_bank").notNull().default(""),
   feeCategoryId: text("fee_category_id"), goalId: text("goal_id"),
@@ -174,7 +217,8 @@ export const financeTransactionDistributions = sqliteTable("finance_transaction_
 export const financeBudgets = sqliteTable("finance_budgets", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), month: text("month").notNull(),
   categoryId: text("category_id").notNull(), assignedMinor: integer("assigned_minor").notNull().default(0),
-  concept: text("concept").notNull().default("Asignación base"), conceptId: text("concept_id"), sourceTaskId: text("source_task_id"),
+  spaceId: text("space_id"),
+  concept: text("concept").notNull().default("Asignación base"), allocationDetail: text("allocation_detail").notNull().default(""), conceptId: text("concept_id"), sourceTaskId: text("source_task_id"),
   allocationType: text("allocation_type").notNull().default("base"),
   createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });
@@ -194,7 +238,7 @@ export const financeObligations = sqliteTable("finance_obligations", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), title: text("title").notNull(), concept: text("concept").notNull().default(""),
   kind: text("kind").notNull(), expectedAmountMinor: integer("expected_amount_minor").notNull(),
   reservedMinor: integer("reserved_minor").notNull().default(0), accountId: text("account_id"),
-  categoryId: text("category_id"), frequency: text("frequency").notNull().default("monthly"),
+  categoryId: text("category_id"), spaceId: text("space_id"), frequency: text("frequency").notNull().default("monthly"),
   coveredByBudget: integer("covered_by_budget").notNull().default(1),
   reserveMonth: text("reserve_month").notNull().default(""),
   incomePaymentMode: text("income_payment_mode").notNull().default("fixed"),
@@ -217,7 +261,7 @@ export const financeGoals = sqliteTable("finance_goals", {
   targetMinor: integer("target_minor").notNull(), reservedMinor: integer("reserved_minor").notNull().default(0),
   usedMinor: integer("used_minor").notNull().default(0),
   targetDate: text("target_date").notNull().default(""), priority: text("priority").notNull().default("media"),
-  accountId: text("account_id"), categoryId: text("category_id"), coveredByBudget: integer("covered_by_budget").notNull().default(1),
+  accountId: text("account_id"), categoryId: text("category_id"), spaceId: text("space_id"), coveredByBudget: integer("covered_by_budget").notNull().default(1),
   linkedTaskId: text("linked_task_id"), linkedProjectId: text("linked_project_id"),
   status: text("status").notNull().default("active"), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });
@@ -269,6 +313,106 @@ export const shoppingPresentations = sqliteTable("shopping_presentations", {
   name:text("name"), contentQuantity:real("content_quantity"), contentUnit:text("content_unit"), unitsPerPackage:real("units_per_package"), barcode:text("barcode"),
   normalized:text("normalized").notNull(), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
 },table=>[uniqueIndex("shopping_presentations_owner_variant_normalized_unique").on(table.ownerId,table.variantId,table.normalized),uniqueIndex("shopping_presentations_owner_id_unique").on(table.ownerId,table.id),index("shopping_presentations_owner_variant_idx").on(table.ownerId,table.variantId)]);
+
+// App and Finance privacy locks are deliberately separate from MCP write approvals.
+// Sessions contain only hashed opaque tokens; registered public keys are never write grants.
+export const privacySettings = sqliteTable("privacy_settings", {
+  ownerId: text("owner_id").primaryKey(),
+  appLockEnabled: integer("app_lock_enabled").notNull().default(0),
+  financeLockEnabled: integer("finance_lock_enabled").notNull().default(0),
+  appIdleMinutes: integer("app_idle_minutes").notNull().default(5),
+  financeIdleMinutes: integer("finance_idle_minutes").notNull().default(5),
+  appLockOnBackground: integer("app_lock_on_background").notNull().default(0),
+  financeLockOnBackground: integer("finance_lock_on_background").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+}, table => [
+  check("privacy_settings_app_enabled_check", sql`${table.appLockEnabled} IN (0,1)`),
+  check("privacy_settings_finance_enabled_check", sql`${table.financeLockEnabled} IN (0,1)`),
+  check("privacy_settings_app_timeout_check", sql`${table.appIdleMinutes} BETWEEN 1 AND 60`),
+  check("privacy_settings_finance_timeout_check", sql`${table.financeIdleMinutes} BETWEEN 1 AND 60`),
+  check("privacy_settings_app_background_check", sql`${table.appLockOnBackground} IN (0,1)`),
+  check("privacy_settings_finance_background_check", sql`${table.financeLockOnBackground} IN (0,1)`),
+]);
+
+export const privacyDevices = sqliteTable("privacy_devices", {
+  deviceHash: text("device_hash").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  appLocked: integer("app_locked").notNull().default(1),
+  financeLocked: integer("finance_locked").notNull().default(1),
+  createdAt: integer("created_at").notNull(),
+  lastSeenAt: integer("last_seen_at").notNull(),
+}, table => [
+  index("privacy_devices_owner_idx").on(table.ownerId, table.lastSeenAt),
+  check("privacy_devices_app_locked_check", sql`${table.appLocked} IN (0,1)`),
+  check("privacy_devices_finance_locked_check", sql`${table.financeLocked} IN (0,1)`),
+]);
+
+export const privacyChallenges = sqliteTable("privacy_challenges", {
+  challenge: text("challenge").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  deviceHash: text("device_hash").notNull(),
+  purpose: text("purpose").notNull(),
+  origin: text("origin").notNull(),
+  createdAt: integer("created_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  used: integer("used").notNull().default(0),
+}, table => [
+  index("privacy_challenges_owner_expiry_idx").on(table.ownerId, table.expiresAt),
+  check("privacy_challenges_purpose_check", sql`${table.purpose} IN ('unlock_app','unlock_finance','settings','authenticator_add','authenticator_revoke')`),
+  check("privacy_challenges_used_check", sql`${table.used} IN (0,1)`),
+  check("privacy_challenges_expiry_check", sql`${table.expiresAt} = ${table.createdAt} + 120000`),
+]);
+
+export const privacySessions = sqliteTable("privacy_sessions", {
+  sessionHash: text("session_hash").primaryKey(),
+  challenge: text("challenge").notNull().unique(),
+  ownerId: text("owner_id").notNull(),
+  deviceHash: text("device_hash").notNull(),
+  level: text("level").notNull(),
+  parentSessionHash: text("parent_session_hash"),
+  createdAt: integer("created_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  lastActivityAt: integer("last_activity_at").notNull(),
+  revokedAt: integer("revoked_at"),
+}, table => [
+  index("privacy_sessions_owner_device_level_idx").on(table.ownerId, table.deviceHash, table.level, table.expiresAt),
+  check("privacy_sessions_level_check", sql`${table.level} IN ('app','finance')`),
+  check("privacy_sessions_expiry_check", sql`${table.expiresAt} = ${table.createdAt} + 28800000`),
+]);
+
+export const privacyAuthenticators = sqliteTable("privacy_authenticators", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  credentialId: text("credential_id").notNull(),
+  publicKey: text("public_key").notNull(),
+  signCount: integer("sign_count").notNull().default(0),
+  nickname: text("nickname").notNull(),
+  createdAt: integer("created_at").notNull(),
+  lastUsedAt: integer("last_used_at"),
+  revokedAt: integer("revoked_at"),
+}, table => [
+  uniqueIndex("privacy_authenticators_owner_credential_unique").on(table.ownerId, table.credentialId),
+  index("privacy_authenticators_owner_active_idx").on(table.ownerId, table.revokedAt),
+]);
+export const privacyRecoveryCodes = sqliteTable("privacy_recovery_codes", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  codeHash: text("code_hash").notNull(),
+  createdAt: integer("created_at").notNull(),
+  usedAt: integer("used_at"),
+}, table => [
+  uniqueIndex("privacy_recovery_codes_owner_hash_unique").on(table.ownerId, table.codeHash),
+  index("privacy_recovery_codes_owner_used_idx").on(table.ownerId, table.usedAt),
+]);
+export const privacyRecoveryGenerations = sqliteTable("privacy_recovery_generations", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  challenge: text("challenge").notNull(),
+  generatedAt: integer("generated_at").notNull(),
+}, table => [
+  uniqueIndex("privacy_recovery_generations_challenge_unique").on(table.challenge),
+  index("privacy_recovery_generations_owner_idx").on(table.ownerId, table.generatedAt),
+]);
 export const shoppingTerms = sqliteTable("shopping_terms", {
   id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), kind:text("kind").notNull(), term:text("term").notNull(), normalized:text("normalized").notNull(),
   createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
@@ -294,7 +438,7 @@ export const shoppingPriceObservations = sqliteTable("shopping_price_observation
   observedAt:text("observed_at").notNull(), shelfPriceMinor:integer("shelf_price_minor"), currency:text("currency").notNull().default("DOP"), taxTreatment:text("tax_treatment"), taxRateBps:integer("tax_rate_bps"), taxMinor:integer("tax_minor"), discountMinor:integer("discount_minor"), totalMinor:integer("total_minor"), promotion:text("promotion"), conditions:text("conditions"), source:text("source").notNull().default("user_observation"), status:text("status").notNull().default("observed"), validUntil:text("valid_until"), createdAt:text("created_at").notNull(),
 },table=>[uniqueIndex("shopping_price_observations_owner_id_unique").on(table.ownerId,table.id),index("shopping_prices_presentation_store_history_idx").on(table.ownerId,table.presentationId,table.establishmentCode,table.branchId,table.observedAt)]);
 export const shoppingLists = sqliteTable("shopping_lists", {
-  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), status:text("status").notNull().default("draft"), isTemplate:integer("is_template").notNull().default(0), lastUsedAt:text("last_used_at"), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), name:text("name").notNull(), status:text("status").notNull().default("draft"), isTemplate:integer("is_template").notNull().default(0), plannedFor:text("planned_for"), lastUsedAt:text("last_used_at"), createdAt:text("created_at").notNull(), updatedAt:text("updated_at").notNull(),
 },table=>[uniqueIndex("shopping_lists_owner_id_unique").on(table.ownerId,table.id),index("shopping_lists_owner_status_idx").on(table.ownerId,table.status,table.updatedAt)]);
 export const shoppingListItems = sqliteTable("shopping_list_items", {
   id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), listId:text("list_id").notNull().references(()=>shoppingLists.id), productId:text("product_id").references(()=>shoppingProducts.id), variantId:text("variant_id").references(()=>shoppingVariants.id), presentationId:text("presentation_id").references(()=>shoppingPresentations.id),
@@ -327,6 +471,43 @@ export const shoppingImportBatches = sqliteTable("shopping_import_batches", {
   id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), sourceKey:text("source_key").notNull(), inputHash:text("input_hash").notNull(), addedCount:integer("added_count").notNull(), matchedCount:integer("matched_count").notNull(), duplicateCount:integer("duplicate_count").notNull(), createdAt:text("created_at").notNull(),
 },table=>[uniqueIndex("shopping_import_batches_owner_source_unique").on(table.ownerId,table.sourceKey),uniqueIndex("shopping_import_batches_owner_id_unique").on(table.ownerId,table.id)]);
 
+// Internal notification preferences are private application metadata; they never grant MCP write access.
+export const notificationSettings = sqliteTable("notification_settings", {
+  ownerId:text("owner_id").primaryKey(), internalEnabled:integer("internal_enabled").notNull().default(1),
+  timezone:text("timezone").notNull().default("America/Santo_Domingo"), allDayAlertTime:text("all_day_alert_time").notNull().default("09:00"),
+  quietStart:text("quiet_start"), quietEnd:text("quiet_end"), dailySummaryEnabled:integer("daily_summary_enabled").notNull().default(0), dailySummaryTime:text("daily_summary_time").notNull().default("08:00"),
+  weeklySummaryEnabled:integer("weekly_summary_enabled").notNull().default(0), weeklySummaryWeekday:integer("weekly_summary_weekday").notNull().default(1), weeklySummaryTime:text("weekly_summary_time").notNull().default("08:00"),
+  activatedAt:integer("activated_at").notNull(), updatedAt:integer("updated_at").notNull(),
+},table=>[
+  check("notification_settings_internal_check",sql`${table.internalEnabled} IN (0,1)`),
+  check("notification_settings_summary_check",sql`${table.dailySummaryEnabled} IN (0,1) AND ${table.weeklySummaryEnabled} IN (0,1)`),
+  check("notification_settings_weekday_check",sql`${table.weeklySummaryWeekday} BETWEEN 1 AND 7`),
+]);
+export const notificationRules = sqliteTable("notification_rules", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), ruleKey:text("rule_key").notNull(), scopeType:text("scope_type").notNull(), scopeKey:text("scope_key").notNull(),
+  module:text("module").notNull(), noticeType:text("notice_type").notNull(), entityType:text("entity_type"), entityId:text("entity_id"), occurrenceKey:text("occurrence_key"), periodKey:text("period_key"),
+  anchor:text("anchor").notNull(), offsetMinutes:integer("offset_minutes").notNull().default(0), alertTime:text("alert_time"), internalMode:text("internal_mode").notNull().default("inherit"),
+  enabled:integer("enabled").notNull().default(1), conditionJson:text("condition_json").notNull().default("{}"), createdAt:integer("created_at").notNull(), updatedAt:integer("updated_at").notNull(),
+},table=>[
+  uniqueIndex("notification_rules_owner_rule_unique").on(table.ownerId,table.ruleKey),index("notification_rules_owner_scope_idx").on(table.ownerId,table.scopeType,table.scopeKey),
+  index("notification_rules_owner_entity_idx").on(table.ownerId,table.entityType,table.entityId),check("notification_rules_scope_check",sql`${table.scopeType} IN ('default','module','record','occurrence','period')`),
+  check("notification_rules_internal_check",sql`${table.internalMode} IN ('inherit','on','off')`),check("notification_rules_enabled_check",sql`${table.enabled} IN (0,1)`),
+]);
+export const notifications = sqliteTable("notifications", {
+  id:text("id").primaryKey(), ownerId:text("owner_id").notNull(), eventKey:text("event_key").notNull(), module:text("module").notNull(), noticeType:text("notice_type").notNull(),
+  entityType:text("entity_type").notNull(), entityId:text("entity_id").notNull(), occurrenceKey:text("occurrence_key").notNull().default(""), ruleKey:text("rule_key").notNull(),
+  title:text("title").notNull(), body:text("body").notNull().default(""), scheduledAt:integer("scheduled_at").notNull(), generatedAt:integer("generated_at").notNull(), readAt:integer("read_at"), cancelledAt:integer("cancelled_at"),
+},table=>[
+  uniqueIndex("notifications_owner_event_unique").on(table.ownerId,table.eventKey),index("notifications_owner_history_idx").on(table.ownerId,table.cancelledAt,table.readAt,table.scheduledAt),
+  index("notifications_owner_entity_idx").on(table.ownerId,table.entityType,table.entityId),
+]);
+export const notificationBudgetThresholdStates = sqliteTable("notification_budget_threshold_states", {
+  ownerId:text("owner_id").notNull(), periodKey:text("period_key").notNull(), categoryId:text("category_id").notNull(), conceptId:text("concept_id").notNull().default(""), thresholdPct:integer("threshold_pct").notNull(),
+  lastPercent:integer("last_percent").notNull(), triggeredAt:integer("triggered_at"), updatedAt:integer("updated_at").notNull(),
+},table=>[
+  uniqueIndex("notification_budget_threshold_state_unique").on(table.ownerId,table.periodKey,table.categoryId,table.conceptId,table.thresholdPct),index("notification_budget_threshold_state_owner_idx").on(table.ownerId,table.periodKey),
+  check("notification_budget_threshold_percent_check",sql`${table.thresholdPct} BETWEEN 1 AND 300 AND ${table.lastPercent} BETWEEN 0 AND 10000`),
+]);
 export const auditLog = sqliteTable("audit_log", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), entityType: text("entity_type").notNull(),
   entityId: text("entity_id").notNull(), action: text("action").notNull(), metadata: text("metadata").notNull().default("{}"),

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runWithDomainDatabase } from "./domain/context";
 import * as service from "./domain/v2-service";
-export const v2StateFor = (...args: Parameters<typeof service.v2StateFor>) => runWithDomainDatabase(env.DB, () => service.v2StateFor(...args));
-export const v2Action = (...args: Parameters<typeof service.v2Action>) => runWithDomainDatabase(env.DB, () => service.v2Action(...args));
+import { HOUSEHOLD_SCOPE } from "./data-scopes";
+export const v2StateFor = (ownerId: string, options: Parameters<typeof service.v2StateFor>[1] = {}, homeScopeId = HOUSEHOLD_SCOPE) => runWithDomainDatabase(env.DB, () => service.v2StateFor(ownerId, options), undefined, homeScopeId);
+export const v2Action = (ownerId: string, body: Record<string, unknown>, options: Parameters<typeof service.v2Action>[2] = {}, homeScopeId = HOUSEHOLD_SCOPE) => runWithDomainDatabase(env.DB, () => service.v2Action(ownerId, body, options), undefined, homeScopeId);

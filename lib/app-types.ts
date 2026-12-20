@@ -22,6 +22,7 @@ export type Task = {
   estimatedExpenseMinor: number | null;
   expenseCategoryId: string | null;
   expenseConceptId: string | null;
+  financeSpaceId?: string | null;
   expenseAdjustmentPending: boolean;
   actual: number | null;
   dependencies?: string[];
@@ -45,15 +46,23 @@ export type CalendarEvent = {
 export type FinanceAccount = {
   id: string; name: string; type: string; bankName: string; currency: string; openingBalanceMinor: number;
   openingBalanceDate: string; archived: boolean; balanceMinor: number; createdAt: string; updatedAt?: string;
+  bankId?: string | null; holderName?: string; holderIdentification?: string; accountNumber?: string; accountType?: string;
+  safetyBufferMinor?: number | null;
 };
+export type FinanceBank = { id: string; displayName: string; active: boolean; transferFees: { sameBankRateBps?: number; default?: { achRateBps: number; lbtrSurchargeMinor: number }; destinations?: Record<string,{achRateBps:number;lbtrSurchargeMinor:number}> } };
+export type FinanceSpace = { id: string; name: string; active: boolean; safetyBufferMinor: number | null; accountIds: string[] };
+export type FinanceSpaceAccount = { id: string; name: string; type: string; bankName: string; bankId: string | null; archived: boolean; currency: string };
 export type FinanceCategory = { id: string; name: string; kind: string; color: string };
 export type FinanceConcept = { id: string; concept: string; active: boolean };
 export type FinanceConceptCategory = { id: string; conceptId: string; categoryId: string; active: boolean };
 export type FinanceDistributionLine = { id: string; categoryId: string; conceptId: string; amountMinor: number; detail: string; taskId: string | null; projectId: string | null; position?: number };
-export type FinanceTaskBudgetAllocation = { id: string; taskId: string; budgetId: string; amountMinor: number; month: string; categoryId: string; conceptId: string | null };
+export type FinanceTaskBudgetAllocation = { id: string; taskId: string; budgetId: string; amountMinor: number; month: string; categoryId: string; conceptId: string | null; spaceId?: string | null };
 export type FinanceTransaction = {
   id: string; type: string; accountId: string; destinationAccountId: string | null; amountMinor: number;
   transferMode: string | null; feeMinor: number; rechargeTaxMinor?: number; paymentMethod: string; counterpartyBank: string; feeCategoryId: string | null;
+  sourceAccountNameSnapshot?: string | null; sourceBankNameSnapshot?: string | null; sourceBankIdSnapshot?: string | null;
+  destinationAccountNameSnapshot?: string | null; destinationBankNameSnapshot?: string | null; destinationBankIdSnapshot?: string | null;
+  transferFeeRateBpsSnapshot?: number | null; transferFeeSurchargeMinorSnapshot?: number | null;
   occurredOn: string; status: string; categoryId: string | null; taskId: string | null; projectId: string | null;
   description: string; voidedAt: string | null; createdAt: string; updatedAt?: string;
   obligationOccurrenceId: string | null; reservationConsumedMinor: number; reservationMonth: string;
@@ -63,11 +72,11 @@ export type FinanceTransaction = {
 };
 export type FinanceBudget = {
   id: string; month: string; categoryId: string; manualAssignedMinor: number; manualBaseMinor: number; manualAdditionalMinor: number; obligationPlannedMinor: number;
-  effectiveAssignedMinor: number; spentMinor: number; goalAllocatedMinor: number; remainingMinor: number;
+  effectiveAssignedMinor: number; spentMinor: number; goalAllocatedMinor: number; remainingMinor: number; spaceId?: string | null;
 };
 export type FinanceBudgetAllocation = {
   id: string; month: string; categoryId: string; assignedMinor: number; concept: string; conceptId: string | null; sourceTaskId: string | null; allocationType: "base" | "additional";
-  createdAt?: string; updatedAt?: string;
+  createdAt?: string; updatedAt?: string; spaceId?: string | null; allocationDetail?: string;
 };
 export type FinanceIncomeBudget = {
   id: string; month: string; obligationId: string; title: string; categoryId: string | null;
@@ -75,7 +84,7 @@ export type FinanceIncomeBudget = {
 };
 export type FinanceObligation = {
   id: string; title: string; concept: string; kind: string; expectedAmountMinor: number; reservedMinor: number;
-  accountId: string | null; categoryId: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; incomeReliable: boolean | null; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
+  accountId: string | null; categoryId: string | null; spaceId?: string | null; effectiveSpaceId?: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; incomeReliable: boolean | null; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
   createdAt?: string; updatedAt?: string;
 };
 export type FinanceOccurrence = {
@@ -85,7 +94,7 @@ export type FinanceOccurrence = {
 };
 export type FinanceGoal = {
   id: string; title: string; targetMinor: number; reservedMinor: number; usedMinor: number; targetDate: string; priority: string;
-  accountId: string | null; categoryId: string | null; coveredByBudget: boolean; linkedTaskId: string | null; linkedProjectId: string | null; status: string;
+  accountId: string | null; categoryId: string | null; spaceId?: string | null; effectiveSpaceId?: string | null; coveredByBudget: boolean; linkedTaskId: string | null; linkedProjectId: string | null; status: string;
   createdAt?: string; updatedAt?: string;
 };
 export type FinanceGoalEntry = { id: string; goalId: string; amountMinor: number; occurredOn: string; concept: string; note: string; voidedAt: string | null; createdAt?: string; updatedAt?: string };
@@ -93,6 +102,18 @@ export type AuditItem = { id: string; entityType: string; entityId: string; acti
 export type CashflowPoint = { date: string; changeMinor: number; balanceMinor: number };
 export type FinanceState = {
   accounts: FinanceAccount[];
+  spaceAccounts: FinanceSpaceAccount[];
+  spaceBudgetAllocations: FinanceBudgetAllocation[];
+  banks: FinanceBank[];
+  spaces: FinanceSpace[];
+  selectedSpaceId: string | null;
+  defaultSpaceId: string | null;
+  spaceSchemaReady: boolean;
+  accountBufferSchemaReady?: boolean;
+  legacySafetyBufferMinor?: number;
+  unassignedSpaceCounts: { accounts: number; budgets: number; obligations: number; goals: number; taskForecasts: number };
+  spaceObligations?: FinanceObligation[];
+  spaceGoals?: FinanceGoal[];
   categories: FinanceCategory[];
   concepts: FinanceConcept[];
   transactions: FinanceTransaction[];
@@ -113,6 +134,7 @@ export type FinanceState = {
     schemaV18Ready?: boolean;
     updatedAt?: string;
     transferBankFees: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }>;
+    bankTransferFees?: Record<string, { sameBankRateBps?: number; default?: { achRateBps: number; lbtrSurchargeMinor: number }; destinations?: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }> }>;
   };
   summary: {
     liquidMinor: number; budgetRemainingMinor: number; obligationReservedMinor: number;
@@ -135,6 +157,7 @@ export type AppData = {
   events: CalendarEvent[];
   finance: FinanceState;
   shopping: ShoppingState;
+  financeLocked?: boolean;
 };
 
 export type ShoppingRecord = Record<string, unknown>;
@@ -156,8 +179,8 @@ export const emptyShopping: ShoppingState = {
 };
 
 export const emptyFinance: FinanceState = {
-  accounts: [], categories: [], concepts: [], transactions: [], budgets: [], budgetAllocations: [], conceptCategories: [], taskBudgetAllocations: [], obligations: [], occurrences: [], incomeBudgets: [], goals: [], goalEntries: [],
-  settings: { currency: "DOP", timezone: "America/Santo_Domingo", safetyBufferMinor: 0, transferSameBankRateBps: 0, transferAchRateBps: 0, transferLbtrSurchargeMinor: 0, rechargeTaxRateBps: 20, rechargeSchemaReady: false, transferBankFees: {} },
+  accounts: [], spaceAccounts: [], spaceBudgetAllocations: [], banks: [], spaces: [], selectedSpaceId: null, defaultSpaceId: null, spaceSchemaReady: false, unassignedSpaceCounts: { accounts: 0, budgets: 0, obligations: 0, goals: 0, taskForecasts: 0 }, categories: [], concepts: [], transactions: [], budgets: [], budgetAllocations: [], conceptCategories: [], taskBudgetAllocations: [], obligations: [], occurrences: [], incomeBudgets: [], goals: [], goalEntries: [],
+  settings: { currency: "DOP", timezone: "America/Santo_Domingo", safetyBufferMinor: 0, transferSameBankRateBps: 0, transferAchRateBps: 0, transferLbtrSurchargeMinor: 0, rechargeTaxRateBps: 20, rechargeSchemaReady: false, transferBankFees: {}, bankTransferFees: {} },
   summary: { liquidMinor: 0, budgetRemainingMinor: 0, obligationReservedMinor: 0, goalReservedMinor: 0, coveredByBudgetMinor: 0, committedMinor: 0, safetyBufferMinor: 0, uncommittedMinor: 0 },
   taskSpend: {}, taskSpendByMonth: {}, projectSpend: {}, cashflow: [], audits: [],
 };
