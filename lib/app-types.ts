@@ -190,5 +190,5 @@ export const emptyData: AppData = {
 };
 
 export type ActionOptions = { errorDisplay?: "global" | "inline" };
-export type ShoppingActionResult = { id?: string; variantId?: string | null; presentationId?: string | null; warning?: string };
+export type ShoppingActionResult = { id?: string; variantId?: string | null; presentationId?: string | null; warning?: string; duplicate?: boolean; deletedCount?: number };
 export type ActionFn = (action: string, payload?: Record<string, unknown>, options?: ActionOptions) => Promise<ShoppingActionResult | null>;

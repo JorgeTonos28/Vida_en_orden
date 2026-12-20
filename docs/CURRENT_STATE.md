@@ -1,4 +1,10 @@
-# Estado actual del código compartible
+### Issue #66 — listas rápidas y saneamiento de duplicados, v108
+
+- v108 está publicada; la D1 continúa en esquema v31. El flujo rápido guarda lista y primer artículo de forma idempotente, el catálogo identifica producto/variante/presentación y MCP protege la eliminación de listas no elegibles mediante R3. La sincronización conserva además el ajuste de semver ya integrado por el PR #72.
+- Tras revalidar las relaciones y obtener aprobación WebAuthn para el lote, se retiraron 21 listas vacías sin artículos, plantilla ni sesión. La lectura posterior encontró cuatro listas históricas con artículos, 108 renglones en total y cuatro sesiones completadas; permanecen intactas.
+- No se ejecutaron migraciones ni se modificaron datos financieros. La única aceptación pendiente es la comprobación funcional cotidiana del propietario en móvil y escritorio.
+
+ Estado actual del código compartible
 
 ## Correcciones financieras incluidas en el código v107 — 18 de diciembre de 2026
 

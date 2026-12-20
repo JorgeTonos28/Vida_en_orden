@@ -26,7 +26,7 @@ test("MCP task scheduling validates unfinished dependency dates during proposal 
 });
 
 test("catálogo no financiero cerrado y sin restauraciones, SQL ni privilegios", () => {
-  assert.equal([...actionRegistry.values()].filter((entry)=>entry.phase===4).length,46);
+  assert.equal([...actionRegistry.values()].filter((entry)=>entry.phase===4).length,49);
   assert.equal([...actionRegistry.keys()].some((kind)=>kind.startsWith("notification.")),false,"notifications remain outside the MCP write catalog");
   assert.ok([...actionRegistry.keys()].some((kind)=>kind.startsWith("shopping.")));
   for (const definition of actionRegistry.values()) {

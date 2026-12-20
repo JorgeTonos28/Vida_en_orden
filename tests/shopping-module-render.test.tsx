@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compareAcquiredTotals, compareListAtStore, ShoppingModule } from "../components/shopping-module.tsx";
@@ -32,6 +33,50 @@ test("Compras abre en el catálogo agrupado y mantiene las demás secciones ocul
   assert.match(html,/Producto ambiguo/);
   assert.match(html,/Agregar<\/button>/);
   assert.match(html,/class="shoppingWorkspace"[^>]*hidden=""/);
+});
+
+test("la lista activa distingue producto, variante y presentación; comprado no equivale a selección",()=>{
+  const base:AppData={
+    ...emptyData,
+    shopping:{...emptyShopping,available:true,
+      products:[{id:"product",name:"Producto de prueba",categoryId:"dairy_eggs",active:1}],
+      brands:[{id:"brand",name:"Marca de prueba"}],
+      variants:[{id:"variant-a",productId:"product",brandId:"brand",name:"Variante A"},{id:"variant-b",productId:"product",brandId:"brand",name:"Variante B"}],
+      presentations:[{id:"presentation-a",variantId:"variant-a",name:"500 ml",contentQuantity:500,contentUnit:"ml",unitsPerPackage:1},{id:"presentation-b",variantId:"variant-a",name:"1 L",contentQuantity:1,contentUnit:"l",unitsPerPackage:1},{id:"presentation-c",variantId:"variant-b",name:"500 ml",contentQuantity:500,contentUnit:"ml",unitsPerPackage:1}],
+      lists:[{id:"list-a",name:"Lista A",status:"open"}],
+      sessions:[{id:"session-a",listId:"list-a",status:"active",establishmentCode:"national"}],
+      listItems:[{id:"line-a",listId:"list-a",productId:"product",variantId:"variant-a",presentationId:"presentation-a",requestedName:"Producto de prueba",plannedQuantity:1,status:"purchased"}],
+    },
+  };
+  const bought=renderToStaticMarkup(createElement(ShoppingModule,{data:base,act:async()=>null}));
+  assert.match(bought,/En esta lista · comprado/);
+  assert.match(bought,/Planificar de nuevo/);
+  assert.match(bought,/Agregar opción/);
+  assert.equal([...bought.matchAll(/class="shoppingMembershipStatus"/g)].length,1,"solo la variante y presentación exactas de la lista activa muestran pertenencia");
+  assert.match(bought,/class="shoppingCatalogProductMain"/);
+
+  const switched:AppData={...base,shopping:{...base.shopping,
+    lists:[{id:"list-b",name:"Lista B",status:"open"}],
+    sessions:[{id:"session-b",listId:"list-b",status:"active",establishmentCode:"national"}],
+    listItems:[{id:"line-b",listId:"list-b",productId:"product",variantId:"variant-a",presentationId:"presentation-b",requestedName:"Producto de prueba",plannedQuantity:1,status:"pending"}],
+  }};
+  const afterSwitchOrReload=renderToStaticMarkup(createElement(ShoppingModule,{data:switched,act:async()=>null}));
+  assert.match(afterSwitchOrReload,/En esta lista/);
+  assert.doesNotMatch(afterSwitchOrReload,/En esta lista · comprado/);
+  assert.match(afterSwitchOrReload,/Agregar otra unidad/);
+
+  const afterRemoval:AppData={...base,shopping:{...base.shopping,listItems:[]}};
+  const catalogAfterRemoval=renderToStaticMarkup(createElement(ShoppingModule,{data:afterRemoval,act:async()=>null}));
+  assert.doesNotMatch(catalogAfterRemoval,/class="shoppingMembershipStatus"/,"al recargar tras quitar el artículo se elimina la marca de pertenencia");
+});
+
+test("el catálogo conserva controles de escritorio y reorganiza tarjetas y opciones en móvil",()=>{
+  const css=readFileSync(new URL("../app/globals.css",import.meta.url),"utf8");
+  assert.match(css,/\.shoppingCatalogControls\{display:grid;grid-template-columns:repeat\(2,minmax\(150px,1fr\)\)/,"en escritorio los selectores mantienen su rejilla de dos columnas");
+  assert.match(css,/\.shoppingCatalogProduct button\{[^}]*min-height:44px/,"los botones conservan un área táctil adecuada");
+  assert.ok(css.includes(".shoppingCatalogControls{grid-template-columns:1fr;min-width:0;width:100%}"),"en móvil los controles pasan a una sola columna");
+  assert.ok(css.includes(".shoppingCatalogOptions>div>div{align-items:flex-start;flex-direction:column}"),"las opciones comerciales se apilan en móvil");
+  assert.ok(css.includes(".shoppingCatalogProductMain{align-items:stretch;flex-direction:column}"),"en pantallas estrechas el botón de producto queda debajo del texto");
 });
 
 test("estimaciones usan presentación, establecimiento y sucursal exactos y mantienen incompletos los desconocidos",()=>{

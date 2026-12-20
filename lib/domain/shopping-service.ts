@@ -7,6 +7,11 @@ type Row = Record<string, unknown>;
 const db = domainDatabase;
 const uid = () => crypto.randomUUID();
 const stamp = domainNow;
+async function stableShoppingId(namespace: string, ...parts: string[]) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([namespace, ...parts])));
+  const hex = [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${namespace}_${hex}`;
+}
 const str = (value: unknown, label: string, max = 300, required = false) => {
   const result = String(value ?? "").trim();
   if (required && !result) throw new DomainValidationError("required", `${label} es obligatorio.`);
@@ -240,6 +245,78 @@ export async function shoppingAction(ownerId: string, body: Record<string, unkno
     const statements = [insert("shopping_lists", { id, owner_id: ownerId, name, status: "open", is_template: body.isTemplate === true ? 1 : 0, last_used_at: null, created_at: at, updated_at: at })];
     for (const row of rows.results ?? []) statements.push(insert("shopping_list_items", { id: uid(), owner_id: ownerId, list_id: id, product_id: row.product_id, variant_id: row.variant_id, presentation_id: row.presentation_id, requested_name: row.requested_name, planned_quantity: row.planned_quantity, unit: row.unit, establishment_code: row.establishment_code, branch_id: row.branch_id, status: "pending", note: row.note, order_index: row.order_index, created_at: at, updated_at: at }));
     statements.push(await audit(ownerId, "shopping_list", id, "copied", { sourceId, itemCount: rows.results?.length ?? 0 }, at)); await database.batch(statements); return { id, copiedItems: rows.results?.length ?? 0 };
+  }
+
+  if (action === "shopping.list.quick_add") {
+    const requestedListId = nullableText(body.listId, "Lista", 160);
+    const draftKey = requestedListId ? null : str(body.draftKey, "Borrador rápido", 120, true);
+    const requestKey = str(body.requestKey, "Identificador de operación", 120, true);
+    const productId = nullableText(body.productId, "Producto", 160), variantId = nullableText(body.variantId, "Variante", 160), presentationId = nullableText(body.presentationId, "Presentación", 160);
+    if (productId) await product(productId);
+    const resolvedProductId = await validateSelection(database, ownerId, productId, variantId, presentationId);
+    const establishmentCode = nullableText(body.establishmentCode, "Establecimiento", 80), branchId = nullableText(body.branchId, "Sucursal", 160);
+    await validateBranch(database, ownerId, establishmentCode, branchId);
+    const requestedName = str(body.requestedName || body.productName, "Artículo", 160, !resolvedProductId);
+    const quantity = nullableNumber(body.quantity, "Cantidad"), unit = nullableText(body.unit, "Unidad", 30), note = str(body.note, "Nota", 1000);
+    const listName = str(body.listName || `Lista de compras ${at.slice(0, 10)}`, "Nombre de lista", 120, true);
+    const plannedFor = shoppingDate(body.plannedFor, "Fecha prevista de compra");
+    const listId = requestedListId ?? await stableShoppingId("shopping-quick-list-v1", ownerId, draftKey!);
+    const itemId = await stableShoppingId("shopping-quick-item-v1", ownerId, listId, requestKey);
+    const prior = await database.prepare("SELECT list_id,product_id,variant_id,presentation_id,requested_name,planned_quantity,unit,establishment_code,branch_id,note FROM shopping_list_items WHERE id=? AND owner_id=?").bind(itemId, ownerId).first<Row>();
+    if (prior) {
+      const same = String(prior.list_id)===listId&&String(prior.product_id??"")===(resolvedProductId??"")&&String(prior.variant_id??"")===(variantId??"")&&String(prior.presentation_id??"")===(presentationId??"")&&String(prior.requested_name)===requestedName&&(prior.planned_quantity==null?null:Number(prior.planned_quantity))===quantity&&String(prior.unit??"")===(unit??"")&&String(prior.establishment_code??"")===(establishmentCode??"")&&String(prior.branch_id??"")===(branchId??"")&&String(prior.note??"")===note;
+      if (!same) throw new DomainValidationError("quick_add_idempotency_conflict", "El identificador de operación ya existe con datos diferentes.");
+      return { id: listId, duplicate: true };
+    }
+    if (requestedListId) await list(listId);
+    else {
+      const occupied = await database.prepare("SELECT owner_id FROM shopping_lists WHERE id=?").bind(listId).first<Row>();
+      if (occupied && String(occupied.owner_id) !== ownerId) throw new DomainReferenceError("Una referencia no existe en el catálogo privado.");
+    }
+    const statements = [
+      ...(requestedListId ? [] : [database.prepare("INSERT OR IGNORE INTO shopping_lists(id,owner_id,name,status,is_template,planned_for,last_used_at,created_at,updated_at) VALUES(?,?,?,'open',0,?,NULL,?,?)")
+        .bind(listId, ownerId, listName, plannedFor, at, at)]),
+    ];
+    statements.push(database.prepare("INSERT OR IGNORE INTO shopping_list_items(id,owner_id,list_id,product_id,variant_id,presentation_id,requested_name,planned_quantity,unit,establishment_code,branch_id,status,note,order_index,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?,0,?,?)")
+      .bind(itemId, ownerId, listId, resolvedProductId, variantId, presentationId, requestedName, quantity, unit, establishmentCode, branchId, note, at, at));
+    const auditId = await stableShoppingId("shopping-quick-audit-v1", ownerId, listId, requestKey);
+    statements.push(database.prepare("INSERT OR IGNORE INTO audit_log(id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES(?,?, 'shopping_list_item',?,'quick_added',?,?)")
+      .bind(auditId, ownerId, itemId, JSON.stringify({ listId, requestKey }), at));
+    const batchResults = await database.batch(statements);
+    const itemInsertIndex = requestedListId ? 0 : 1;
+    const savedItem = await database.prepare("SELECT list_id,product_id,variant_id,presentation_id,requested_name,planned_quantity,unit,establishment_code,branch_id,note FROM shopping_list_items WHERE id=? AND owner_id=?").bind(itemId, ownerId).first<Row>();
+    const same = !!savedItem&&String(savedItem.list_id)===listId&&String(savedItem.product_id??"")===(resolvedProductId??"")&&String(savedItem.variant_id??"")===(variantId??"")&&String(savedItem.presentation_id??"")===(presentationId??"")&&String(savedItem.requested_name)===requestedName&&(savedItem.planned_quantity==null?null:Number(savedItem.planned_quantity))===quantity&&String(savedItem.unit??"")===(unit??"")&&String(savedItem.establishment_code??"")===(establishmentCode??"")&&String(savedItem.branch_id??"")===(branchId??"")&&String(savedItem.note??"")===note;
+    if (!same) throw new DomainValidationError("quick_add_idempotency_conflict", "El identificador de operación ya existe con datos diferentes.");
+    return { id: listId, duplicate: Number(batchResults[itemInsertIndex]?.meta?.changes ?? 0) === 0 };
+  }
+
+  if (action === "shopping.list.delete_empty" || action === "shopping.list.delete_empty_batch") {
+    const rawIds = action === "shopping.list.delete_empty" ? [body.id] : Array.isArray(body.ids) ? body.ids : [];
+    if (!rawIds.length || rawIds.length > 40) throw new DomainValidationError("invalid_list_deletion", "Indica entre 1 y 40 listas para eliminar.");
+    const ids = rawIds.map((raw) => str(raw, "Lista", 160, true));
+    if (new Set(ids).size !== ids.length) throw new DomainValidationError("duplicate_list_reference", "La propuesta contiene una lista repetida.");
+    const placeholders = ids.map(() => "?").join(",");
+    const selected = await database.prepare(`SELECT id,name,is_template,status FROM shopping_lists WHERE owner_id=? AND id IN (${placeholders})`).bind(ownerId, ...ids).all<Row>();
+    if ((selected.results ?? []).length !== ids.length) throw new DomainReferenceError("Una o más listas no existen en el catálogo privado.");
+    if ((selected.results ?? []).some((row) => Number(row.is_template) === 1)) throw new DomainValidationError("template_deletion_blocked", "Las plantillas se conservan; solo se pueden eliminar listas vacías que no sean plantillas.");
+    const items = await database.prepare(`SELECT id FROM shopping_list_items WHERE list_id IN (${placeholders}) LIMIT 1`).bind(...ids).first<Row>();
+    if (items) throw new DomainValidationError("list_has_items", "La eliminación se bloqueó porque al menos una lista conserva artículos o historial de artículos.");
+    const sessions = await database.prepare(`SELECT id FROM shopping_sessions WHERE list_id IN (${placeholders}) LIMIT 1`).bind(...ids).first<Row>();
+    if (sessions) throw new DomainValidationError("list_has_sessions", "La eliminación se bloqueó porque al menos una lista tiene una sesión de compra asociada.");
+    const safe = `(SELECT COUNT(*) FROM shopping_lists WHERE owner_id=? AND id IN (${placeholders}) AND is_template=0)=? AND NOT EXISTS (SELECT 1 FROM shopping_list_items WHERE list_id IN (${placeholders})) AND NOT EXISTS (SELECT 1 FROM shopping_sessions WHERE list_id IN (${placeholders}))`;
+    const safeBindings = [ownerId, ...ids, ids.length, ...ids, ...ids];
+    const statements = [];
+    for (const row of selected.results ?? []) {
+      const id = String(row.id);
+      statements.push(database.prepare(`INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT ?,?, 'shopping_list',?,'deleted_empty',?,? WHERE EXISTS (SELECT 1 FROM shopping_lists WHERE id=? AND owner_id=? AND is_template=0) AND ${safe}`)
+        .bind(uid(), ownerId, id, JSON.stringify({ name: String(row.name), isTemplate: false }), at, id, ownerId, ...safeBindings));
+    }
+    statements.push(database.prepare(`DELETE FROM shopping_lists WHERE owner_id=? AND id IN (${placeholders}) AND is_template=0 AND ${safe}`)
+      .bind(ownerId, ...ids, ...safeBindings));
+    const results = await database.batch(statements);
+    const deletedCount = Number(results[results.length - 1]?.meta?.changes ?? 0);
+    if (deletedCount !== ids.length) throw new DomainValidationError("list_changed_before_deletion", "Una lista cambió o recibió relaciones antes de eliminarse; no se aplicó la propuesta.");
+    return { id: ids[0], deletedCount: ids.length };
   }
 
   if (action === "shopping.list.item.add") {

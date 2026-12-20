@@ -1,12 +1,12 @@
 # Compras — guía de configuración y uso
 
-Al entrar a Compras se abre **Armar lista**. La sección muestra el catálogo completo, agrupado por categorías y ordenado alfabéticamente, para agregar productos sin buscarlos por texto. La navegación permite alternar entre **Armar lista**, **Mi lista**, **En compra**, **Historial / Comparar** y **Configuración**. Se muestra una sección a la vez; la lista y el carrito conservan su estado mientras la pantalla permanece abierta.
+Al entrar a Compras se abre **Armar lista**. La sección muestra el catálogo completo, agrupado por categorías y ordenado alfabéticamente, para agregar productos sin buscarlos por texto. La navegación permite alternar entre **Armar lista**, **Mi lista**, **En compra**, **Historial / Comparar** y **Configuración**. Se muestra una sección a la vez; la lista se conserva en el servidor y la interfaz restaura la selección de navegación al volver a abrir la pantalla.
 
 ## En la interfaz
 
 | Necesidad | Dónde está y qué permite |
 |---|---|
-| Armar una lista | En **Armar lista**, recorre las categorías y pulsa **Agregar** junto al producto. Puedes desplegar variantes y presentaciones para elegir una opción comercial concreta. La búsqueda de texto sigue disponible como complemento. La lista borrador se crea al agregar el primer artículo o al iniciar explícitamente una lista, no al entrar a la pantalla. |
+| Armar una lista | En **Armar lista**, recorre las categorías y pulsa **Agregar** junto al producto. Puedes desplegar variantes y presentaciones para elegir una opción comercial concreta. La búsqueda de texto sigue disponible como complemento. Si no elegiste una lista, el primer artículo y la lista se guardan juntos; los siguientes artículos usan esa misma lista. La operación resiste reintentos y no confirma el éxito en pantalla hasta recibir confirmación del servidor. No se crea una lista vacía al abrir la pantalla. |
 | Empezar una compra o seguir una lista | **Mi lista** mantiene listas y plantillas. **En compra** ofrece el carrito y la compra espontánea, sin exigir una lista previa. Cada línea permite ajustar cantidades previstas o reales, estado, marca, variante, presentación, precio, descuento, impuesto y ubicación. |
 | Producto, marca, variante y presentación | El formulario de producto y el editor progresivo permiten crear o editar productos y completar, cuando se conoce, la marca, variante o destinatario, contenido, unidad y unidades por empaque. Guardar un cambio en el catálogo reutilizable se distingue de editar solo la línea actual. No hay una pantalla separada para administrar marcas, variantes o presentaciones en lote. |
 | Alias, etiquetas y preferencias | Los detalles de producto y línea permiten editarlos con las sugerencias existentes. Pueden asociarse al producto, marca, variante o presentación. La preferencia personal se mantiene separada de la marca y del nombre comercial. |
@@ -21,6 +21,8 @@ Al entrar a Compras se abre **Armar lista**. La sección muestra el catálogo co
 Las lecturas disponibles incluyen catálogo y categorías, historial de precios, comparación, listas y carritos, vista previa de importación, candidatos de líneas de factura y conciliación. El acceso depende de la identidad, la publicación y la autorización configurada para el Site.
 
 Las escrituras siguen el motor oficial de propuestas; no son herramientas CRUD directas. El catálogo contempla productos y términos, categorías y clasificación explícita, listas, carritos, precios y reglas tributarias, establecimientos y sucursales, pasillos y ubicaciones, facturas, conciliación e importación. `shopping.category.save` administra categorías y `shopping.product.categorize` prepara la asignación explícita de una categoría a un producto. `shopping.tax_rule.save` y `shopping.price.observe` siguen disponibles por propuestas. No uses escrituras para completar precios, categorías o tratamientos fiscales que no estén verificados.
+
+La etiqueta **En esta lista** se calcula por producto, variante y presentación exactos. Puede mostrar **comprado**, **parcial**, **omitido** o **agotado** según el estado del renglón; estar en una lista no significa que el producto se haya comprado. Para eliminar por MCP solo se permiten listas vacías que no sean plantillas ni tengan artículos o sesiones. La operación requiere autorización R3 y genera auditoría. La eliminación en lote es toda o nada. Sesiones, facturas, precios históricos y vínculos financieros se conservan; una lista relacionada se rechaza para revisión.
 
 ## Límites y criterios de revisión
 
