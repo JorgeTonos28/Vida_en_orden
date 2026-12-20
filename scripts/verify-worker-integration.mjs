@@ -58,7 +58,7 @@ try{
  let successful=0,notFound=0;for(const definition of MCP_TOOL_DEFINITIONS){assert.equal(definition.annotations.readOnlyHint,true);if(sitesMode&&definition.name.includes("shopping_"))continue;const result=await tool(definition.name,missingArgs[definition.name]||{});if(result.error){assert.equal(result.error,"not_found",definition.name);notFound++;}else successful++;}assert.equal(successful+notFound,sitesMode?32:39);
  const references=await tool("validate_references");assert.equal(references.valid,true);if(!sitesMode)assert.ok(Object.values(references.checked).every(value=>value===0));
  const siteBaseline=sitesMode?{references,account:await tool("get_account",{account_id:"synthetic-worker-account",as_of:"2026-11-24"}),budget:await tool("get_budget",{month:"2026-11",limit:20})}:null;
- const home=await tool("get_configuration",{section:"home"});assert.equal(home.home,null);
+ const home=await tool("get_configuration",{section:"home"});assert.equal(home.home?.taskOrganization?.available,!sitesMode);assert.ok(Array.isArray(home.home?.taskOrganization?.profiles?.strict));
  const preSetupHealth=await tool("get_change_plan_health");if(sitesMode)assert.equal(preSetupHealth.error,"migration_required");else assert.equal(preSetupHealth.metadataReady,false);
  console.log(`PASS · ${sitesMode?32:39} read tools through the built Worker (${successful} valid, ${notFound} expected not_found); ${sitesMode ? "synthetic Site data seeded for preservation checks" : "no business rows"}.`);
  if(sitesMode){
@@ -123,7 +123,9 @@ try{
  assert.equal((await tool("get_approval_status",{proposal_id:plan.proposalId})).state,"CANCELLED");
  assert.equal((await tool("commit_approved_change_plan",{proposal_id:plan.proposalId,revision:2,digest:revised.digest,idempotency_key:"cancelled-worker-commit"})).error,"writes_disabled");
  const afterPreview=await tool("validate_references");assert.equal(afterPreview.valid,true);if(sitesMode)assert.equal(JSON.stringify(afterPreview),JSON.stringify(siteBaseline.references));else assert.ok(Object.values(afterPreview.checked).every(value=>value===0));
- assert.equal((await tool("get_configuration",{section:"home"})).home,null);
+ const homeConfiguration=await tool("get_configuration",{section:"home"});
+ assert.equal(homeConfiguration.home?.taskOrganization?.available,true);
+ assert.ok(Array.isArray(homeConfiguration.home?.taskOrganization?.profiles?.strict));
  assert.equal((await tool("get_change_plan_health")).staging.total,0);
  console.log("PASS · Worker revision, stale cancellation, request reload, original idempotency, cancellation and zero business effects.");
  const permitBootstrap=await request("/api/mcp/qa-permit");assert.equal(permitBootstrap.status,200);assert.equal(permitBootstrap.json.armed,false);assert.equal(permitBootstrap.json.businessWritesEnabled,false);

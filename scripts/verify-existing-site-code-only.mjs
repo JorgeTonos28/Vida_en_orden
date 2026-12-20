@@ -72,6 +72,16 @@ export function validatePrivateSiteAudience(access, databaseTables = []) {
   return true;
 }
 
+/** The public Sites table overview may omit names; the authenticated D1 inspector is authoritative for schema completeness. */
+export function validateAuthenticatedSchemaEvidence(database, compatibility) {
+  requireCondition(Array.isArray(database?.tables) && database.tables.includes("mcp_schema_installation"), "el overview de D1 no incluye el marcador MCP.");
+  requireCondition(compatibility?.compatible === true && compatibility?.ready === true
+    && Array.isArray(compatibility.conflicts) && compatibility.conflicts.length === 0
+    && Array.isArray(compatibility.objectsToAdd) && compatibility.objectsToAdd.length === 0,
+  "el diagnóstico autenticado no confirma que todos los objetos del manifiesto estén presentes y compatibles.");
+  return true;
+}
+
 function rejectArtifactSecrets(content, { skipEmail = false } = {}) {
   const patterns = [
     /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/,
@@ -186,16 +196,13 @@ function validateEvidence(evidence, hosting, sourceSha, archiveSha, root, manife
 
   const database = evidence.database || {};
   requireCondition(database.binding === "DB" && hosting.d1 === "DB", "el binding D1 no coincide con el Site.");
-  requireCondition(Array.isArray(database.tables) && database.tables.includes("mcp_schema_installation") && database.tables.includes("finance_transactions") && database.tables.includes("mcp_stage_finance_transactions"), "la inspección de D1 está incompleta.");
+  const compatibility = evidence.compatibility || {};
+  validateAuthenticatedSchemaEvidence(database, compatibility);
   const marker = database.installationMarker || {};
   requireCondition(marker.rowCount === 1 && marker.id === 1 && Number.isInteger(marker.manifestVersion), "el marcador de esquema no es una fila singleton íntegra.");
   requireCondition(/^[a-f0-9]{64}$/.test(marker.manifestDigest || ""), "el digest del manifiesto instalado no es verificable.");
-
-  const compatibility = evidence.compatibility || {};
   requireCondition(compatibility.checkedAgainstVersion === site.currentVersion, "la compatibilidad no corresponde al release actualmente publicado.");
   requireCondition(compatibility.manifestVersion === marker.manifestVersion && compatibility.compatible === true && compatibility.ready === true, "el diagnóstico autenticado no confirma compatibilidad y preparación del esquema instalado.");
-  requireCondition(Array.isArray(compatibility.conflicts) && compatibility.conflicts.length === 0, "el diagnóstico informa conflictos de esquema.");
-  requireCondition(Array.isArray(compatibility.objectsToAdd) && compatibility.objectsToAdd.length === 0, "el esquema base publicado no está completo.");
 
   const runtimeConfiguration = evidence.runtimeConfiguration || {};
   const identityProof = runtimeConfiguration.identityProof || {};

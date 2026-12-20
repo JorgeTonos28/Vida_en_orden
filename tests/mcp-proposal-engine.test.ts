@@ -86,6 +86,7 @@ test("caducidad, revisión y cancelación invalidan la autorización anterior", 
   try {
     const expired = await f.engine.prepare(input); await f.approve(expired.proposalId); f.advance(600001);
     assert.equal((await f.engine.get(expired.proposalId)).state, "EXPIRED");
+    await assert.rejects(() => f.engine.cancel(expired.proposalId, 1), { code: "invalid_state" });
     await assert.rejects(() => f.engine.commit(expired.proposalId, 1, expired.digest, "one"));
     const old = await f.engine.prepare(input); await f.approve(old.proposalId);
     const revised = await f.engine.revise(old.proposalId, [{ ...input[0], input: { title: "Revised synthetic task" } }]);
@@ -93,6 +94,8 @@ test("caducidad, revisión y cancelación invalidan la autorización anterior", 
     await assert.rejects(() => f.engine.commit(old.proposalId, 1, old.digest, "two"));
     await f.approve(revised.proposalId); await f.engine.cancel(revised.proposalId);
     await assert.rejects(() => f.engine.commit(revised.proposalId, 2, revised.digest, "three"));
+    assert.equal((await f.engine.get(revised.proposalId)).state, "CANCELLED");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE owner_id=? AND proposal_id=? AND revision=2 AND event='cancelled'").get(owner.userId, revised.proposalId)?.n, 1);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM home_tasks").get()?.n, 0);
   } finally { f.close(); }
 });

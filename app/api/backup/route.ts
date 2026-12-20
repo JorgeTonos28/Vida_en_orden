@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     if (!access.financeUnlocked) return privacyJson({ error: "finance_locked", message: "Desbloquea Finanzas para exportar un respaldo." }, 423);
     const owner = member.tenantId;
     await ensureSeed(member.homeScopeId);
-    const [home, v2] = await Promise.all([stateFor(member.homeScopeId), v2StateFor(owner, { includeAllAuditsForBackup: true, includeAllFinanceSpacesForBackup: true }, member.homeScopeId)]);
+    const [home, v2] = await Promise.all([stateFor(member.homeScopeId, member.tenantId), v2StateFor(owner, { includeAllAuditsForBackup: true, includeAllFinanceSpacesForBackup: true }, member.homeScopeId)]);
     const state = { ...home, ...v2 };
     return privacyJson({ version: 2, exportedAt: new Date().toISOString(), coverage: logicalBackupCoverage(state), ...state });
   } catch (error) {

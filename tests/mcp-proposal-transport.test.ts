@@ -83,6 +83,22 @@ test("página de aprobación exige identidad, origen, CSRF y versión mostrada",
  }finally{f.close();}
 });
 
+test("el centro de aprobaciones puede abrir una revisión histórica exacta en modo de solo lectura",async()=>{
+ const f=fixture();try{
+  const original=await f.engine.prepare(actions);
+  const current=await f.engine.revise(original.proposalId,[{actionId:"t",kind:"task.create",input:{title:"Synthetic newer approval task"}}],original.revision);
+  const deps={ownerPolicy,origin,credentials:[f.key.pin],createEngine:()=>f.engine};
+  const historical=await handleApprovalRequest(new Request(`${origin}/api/mcp/proposals/${original.proposalId}?revision=1`,{headers:identity}),original.proposalId,deps);
+  assert.equal(historical.status,200);
+  const historicalBody=await historical.json() as {proposal:{revision:number;digest:string};currentRevision:number;readOnly:boolean};
+  assert.equal(historicalBody.proposal.revision,1);assert.equal(historicalBody.proposal.digest,original.digest);assert.equal(historicalBody.currentRevision,2);assert.equal(historicalBody.readOnly,true);
+  const currentView=await handleApprovalRequest(new Request(`${origin}/api/mcp/proposals/${original.proposalId}`,{headers:identity}),original.proposalId,deps);
+  const currentBody=await currentView.json() as {proposal:{revision:number};currentRevision:number;readOnly:boolean};
+  assert.equal(currentBody.proposal.revision,current.revision);assert.equal(currentBody.readOnly,false);
+  assert.equal((await handleApprovalRequest(new Request(`${origin}/api/mcp/proposals/${original.proposalId}?revision=0`,{headers:identity}),original.proposalId,deps)).status,400);
+ }finally{f.close();}
+});
+
 test("registro criptográfico devuelve solo candidato y rechaza repetición/origen/propietario",async()=>{
  const f=fixture();try{
   const enrollment=credentialEnrollment(f.database,actor,origin);const options=await enrollment.options();

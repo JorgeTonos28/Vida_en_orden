@@ -5,9 +5,9 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { verifyExistingSiteCodeOnly, assertFixedAuthenticatedInstallerContract, validatePrivateSiteAudience } from "../scripts/verify-existing-site-code-only.mjs";
+import { gunzipSync } from "node:zlib";
+import { verifyExistingSiteCodeOnly, assertFixedAuthenticatedInstallerContract, validatePrivateSiteAudience, validateAuthenticatedSchemaEvidence } from "../scripts/verify-existing-site-code-only.mjs";
 import { inspectHostingMigrations } from "../scripts/hosting-migration-audit.mjs";
 import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
@@ -63,8 +63,6 @@ async function fixture() {
   const hosting = { project_id: "synthetic-site", d1: "DB", r2: null, capabilities: ["mcp"] };
   await write(".openai/hosting.json", JSON.stringify(hosting, null, 2) + "\n");
   await write(".openai/site-build.json", JSON.stringify({ d1Migrations: "existing-site-code-only" }) + "\n");
-  // Frozen synthetic schema baseline v21 from the public main tree (blob c40685fb13dcb42d7bbfd4e53dc8681400fc0780).
-  // It avoids relying on unreachable private Sites commit history in GitHub CI.
   const baselineManifest = gunzipSync(await readFile(new URL("./fixtures/site-mcp-manifest-v21.ts.gz", import.meta.url))).toString("utf8");
   await write("lib/mcp/schema/manifest.generated.ts", baselineManifest);
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
@@ -204,6 +202,14 @@ test("el gate admite visitantes Viewer solo cuando cada uno tiene una membresía
   assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, users: [{ role: "owner", pending: true, external: false }] }, ["app_users"]), /únicamente al propietario/);
   assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, users: [...invitedViewer.users, { role: "editor", pending: false, external: false }] }, ["app_users"]), /únicamente al propietario/);
   assert.throws(() => validatePrivateSiteAudience({ ...invitedViewer, groups: 1 }, ["app_users"]), /grupos de espacio de trabajo/);
+});
+
+test("el diagnóstico autenticado completo resuelve nombres omitidos por el resumen D1", () => {
+  const partialOverview = { tables: ["mcp_schema_installation"] };
+  const authenticatedInspection = { compatible: true, ready: true, conflicts: [], objectsToAdd: [] };
+  assert.equal(validateAuthenticatedSchemaEvidence(partialOverview, authenticatedInspection), true);
+  assert.throws(() => validateAuthenticatedSchemaEvidence(partialOverview, { ...authenticatedInspection, objectsToAdd: [{ name: "pending" }] }), /todos los objetos del manifiesto/);
+  assert.throws(() => validateAuthenticatedSchemaEvidence({ tables: [] }, authenticatedInspection), /marcador MCP/);
 });
 
 test("el gate reconcilia intentos fallidos terminales y rechaza deployments aún activos", async () => {
@@ -347,7 +353,7 @@ test("la evidencia caducada, un binding distinto o un esquema incompatible bloqu
     const wrongBinding = structuredClone(f.evidence); wrongBinding.database.binding = "OTHER";
     await assert.rejects(() => run(f, { evidence: wrongBinding }), /binding/);
     const conflict = structuredClone(f.evidence); conflict.compatibility.conflicts = [{ name: "synthetic" }];
-    await assert.rejects(() => run(f, { evidence: conflict }), /conflictos/);
+    await assert.rejects(() => run(f, { evidence: conflict }), /diagnóstico autenticado/);
     const wrongVersion = structuredClone(f.evidence); wrongVersion.database.installationMarker.manifestVersion = 20; wrongVersion.compatibility.manifestVersion = 20;
     await assert.rejects(() => run(f, { evidence: wrongVersion }), /manifiesto publicado no acredita la versión/);
     const wrongInstalledDigest = structuredClone(f.evidence); wrongInstalledDigest.database.installationMarker.manifestDigest = "b".repeat(64);

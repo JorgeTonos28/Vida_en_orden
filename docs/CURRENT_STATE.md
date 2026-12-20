@@ -1,3 +1,12 @@
+# Estado actual reproducible
+
+## Candidata Sites v109 — issues #55, #71 y #73
+
+- Se completaron el resumen financiero de tareas para MCP, el motor configurable de organización y el centro de aprobaciones. Los detalles funcionales y las pruebas están en [ISSUES_55_71_73_ORGANIZATION_APPROVAL_FINANCIAL_MCP.md](ISSUES_55_71_73_ORGANIZATION_APPROVAL_FINANCIAL_MCP.md).
+- La migración 0032 es aditiva y agrega solo preferencias de organización por propietario. La candidata se validó localmente con datos sintéticos.
+- v109 está guardada pero no desplegada. Producción continúa en v108 con D1 v31; no se ejecutó DDL ni se modificaron datos productivos. La instalación v32 y la publicación requieren sus autorizaciones oficiales.
+- Sigue pendiente la aceptación funcional del propietario en móvil y escritorio.
+
 ### Issue #66 — listas rápidas y saneamiento de duplicados, v108
 
 - v108 está publicada; la D1 continúa en esquema v31. El flujo rápido guarda lista y primer artículo de forma idempotente, el catálogo identifica producto/variante/presentación y MCP protege la eliminación de listas no elegibles mediante R3. La sincronización conserva además el ajuste de semver ya integrado por el PR #72.

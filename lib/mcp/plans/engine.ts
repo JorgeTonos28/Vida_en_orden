@@ -288,14 +288,16 @@ export class ProposalEngine {
     const proposal = await this.stored(proposalId);
     if (expectedRevision !== undefined && proposal.revision !== expectedRevision) throw new PlanError("stale_proposal","La revisión cambió; consulta el estado actual.");
     if (proposal.state === "COMMITTED") throw new PlanError("already_committed", "La ejecución ya fue confirmada.");
-    const guard = crypto.randomUUID();
-    await this.database.batch([
-      this.database.prepare("INSERT INTO mcp_execution_guards(execution_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM mcp_proposals p JOIN mcp_proposal_heads h ON h.proposal_id=p.proposal_id AND h.revision=p.revision WHERE p.proposal_id=? AND p.revision=? AND p.owner_id=? AND p.state<>'COMMITTED') THEN 1 ELSE 0 END").bind(guard, proposalId, proposal.revision, this.owner()),
-      this.database.prepare("UPDATE mcp_proposals SET state='CANCELLED' WHERE proposal_id=? AND revision=? AND owner_id=? AND state<>'COMMITTED'").bind(proposalId, proposal.revision, this.owner()),
-      this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at) VALUES(?,?,?,?,'cancelled',?)").bind(crypto.randomUUID(),this.owner(),proposalId,proposal.revision,this.now().getTime()),
-      this.database.prepare("DELETE FROM mcp_approvals WHERE proposal_id=? AND revision=? AND owner_id=?").bind(proposalId, proposal.revision, this.owner()),
+    if (!["VALIDATED", "PENDING_APPROVAL", "APPROVED"].includes(proposal.state) || proposal.expires_at <= this.now().getTime()) throw new PlanError("invalid_state", "Solo una propuesta vigente puede cancelarse; las caducadas quedan conservadas en el historial.");
+    const guard = crypto.randomUUID(), now = this.now().getTime();
+    const result = await this.database.batch([
+      this.database.prepare("INSERT INTO mcp_execution_guards(execution_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM mcp_proposals p JOIN mcp_proposal_heads h ON h.proposal_id=p.proposal_id AND h.revision=p.revision WHERE p.proposal_id=? AND p.revision=? AND p.owner_id=? AND p.state IN ('VALIDATED','PENDING_APPROVAL','APPROVED') AND p.expires_at>?) THEN 1 ELSE 0 END").bind(guard, proposalId, proposal.revision, this.owner(), now),
+      this.database.prepare("UPDATE mcp_proposals SET state='CANCELLED' WHERE proposal_id=? AND revision=? AND owner_id=? AND state IN ('VALIDATED','PENDING_APPROVAL','APPROVED') AND expires_at>? AND EXISTS(SELECT 1 FROM mcp_execution_guards WHERE execution_id=? AND valid=1)").bind(proposalId, proposal.revision, this.owner(), now, guard),
+      this.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at) SELECT ?,?,?,?,'cancelled',? WHERE EXISTS(SELECT 1 FROM mcp_execution_guards WHERE execution_id=? AND valid=1)").bind(crypto.randomUUID(),this.owner(),proposalId,proposal.revision,now,guard),
+      this.database.prepare("DELETE FROM mcp_approvals WHERE proposal_id=? AND revision=? AND owner_id=? AND EXISTS(SELECT 1 FROM mcp_execution_guards WHERE execution_id=? AND valid=1)").bind(proposalId, proposal.revision, this.owner(), guard),
       this.database.prepare("DELETE FROM mcp_execution_guards WHERE execution_id=?").bind(guard),
     ]);
+    if (Number(result[1]?.meta?.changes || 0) !== 1) throw new PlanError("stale_proposal","La propuesta cambió o caducó durante la cancelación; consulta su estado actual.");
     return this.get(proposalId);
   }
   async requestApproval(proposalId: string) {

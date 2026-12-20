@@ -1,5 +1,12 @@
 # Roadmap de Vida en Orden
 
+## Candidata v109 · issues #55, #71 y #73
+
+- Implementación y pruebas sintéticas completadas para organización jerárquica configurable, favoritos, paridad financiera de tareas en MCP y centro de aprobaciones.
+- La migración 0032 agrega una tabla de preferencias por propietario; la instalación productiva aún requiere autorización oficial. Producción permanece en v108/D1 v31 y no se ejecutó DDL.
+- El centro de aprobaciones reutiliza los flujos oficiales. No existe una cola persistente de propuestas de esquema; el estado se obtiene del diagnóstico del instalador y del historial de auditoría.
+- La aceptación móvil y de escritorio por el propietario sigue pendiente.
+
 ## Auditoría UX de Compras · 10 de diciembre de 2026
 
 - Se continúa el issue abierto #31. La auditoría detectó que “Productos y opciones” filtraba solo productos sin categoría, el historial visual mostraba únicamente 12 observaciones y listas/carrito no exponían estimaciones por establecimiento y presentación.

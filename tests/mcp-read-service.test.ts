@@ -4,6 +4,8 @@ import test from "node:test";
 import { createMcpReadService, McpReadError, type McpReadDatabase, type ReadPreparedStatement } from "../lib/mcp/read-service.ts";
 import { domainFixture, planAction as a, localReference as ref } from "./helpers/domain.ts";
 import { dateInTimeZone } from "../lib/finance-math.ts";
+import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
+import { defaultTaskOrganizationConfig } from "../lib/task-organization.ts";
 
 class RecordingStatement implements ReadPreparedStatement {
   values: unknown[] = [];
@@ -95,6 +97,110 @@ test("get_task devuelve ancestros, herencia de área/proyecto, estados y discrep
   assert.equal(result.relationships.ancestors.length,1);assert.equal(result.relationships.ancestors[0].id,parent);assert.equal(result.task.effectiveAreaId,made.receipt.results[0].entityId);assert.equal(result.task.effectiveProjectId,made.receipt.results[1].entityId);assert.equal(result.task.done,false);assert.equal(result.relationships.descendants[0].id,grandchild);assert.equal(result.relationships.descendants[0].done,true);assert.equal(result.relationships.descendants[0].depth,1);
   const discrepancies=result.task.dateDiscrepancies as Array<{key:string;violationDays:number;parentId:string;childId:string}>;assert.ok(discrepancies.some(item=>item.key==="child-deadline-after-parent-deadline"&&item.violationDays===2&&item.parentId===parent&&item.childId===child));
  }finally{f.close();}
+});
+
+test("get_task y search_tasks exponen cobertura de tarea desde la misma distribución financiera", async () => {
+  const f = domainFixture();
+  try {
+    const spaceId = seedFinanceSpace(f.sqlite, "synthetic-owner");
+    const categoryId = "synthetic-task-finance-category";
+    const conceptId = "synthetic-task-finance-concept";
+    const taskId = "synthetic-task-finance-covered";
+    const budgetId = "synthetic-task-finance-linked-budget";
+    const otherBudgetId = "synthetic-task-finance-independent-budget";
+    const stamp = "2026-12-01T12:00:00.000Z";
+    f.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,color,created_at,updated_at) VALUES(?,?,'Synthetic task category','expense','#2463eb',?,?)").run(categoryId, "synthetic-owner", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_concepts(id,owner_id,concept,normalized,active,created_at,updated_at) VALUES(?,?,'Synthetic task concept','synthetic task concept',1,?,?)").run(conceptId, "synthetic-owner", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_concept_categories(id,owner_id,concept_id,category_id,active,created_at,updated_at) VALUES(?,?,?, ?,1,?,?)").run("synthetic-task-finance-relation", "synthetic-owner", conceptId, categoryId, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO home_tasks(id,user_id,title,priority,effort,scheduled_date,updated_at,estimated_expense_minor,expense_category_id,expense_concept_id,finance_space_id) VALUES(?,?,'Synthetic covered task','P+','media','2026-12-15',?,700000,?,?,?)").run(taskId, HOUSEHOLD_SCOPE, stamp, categoryId, conceptId, spaceId);
+    f.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run(budgetId, "synthetic-owner", "2026-12", categoryId, 900_000, spaceId, "Linked task budget", conceptId, "additional", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run(otherBudgetId, "synthetic-owner", "2026-12", categoryId, 2_000_000, spaceId, "Independent same concept", conceptId, "additional", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+      .run("synthetic-task-finance-link", "synthetic-owner", taskId, budgetId, 700_000, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,concept_id,detail,description,payment_method,counterparty_bank,task_id,created_at,updated_at) VALUES(?,?,'expense','synthetic-account',200000,'2026-12-10','confirmed',?,?, 'Synthetic distribution','Synthetic distributed expense','standard','',NULL,?,?)")
+      .run("synthetic-task-finance-distributed-expense", "synthetic-owner", categoryId, conceptId, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transaction_distributions(id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,created_at,updated_at) VALUES(?,?,?,?,?,200000,'Synthetic assigned line',0,?,?,?)")
+      .run("synthetic-task-finance-distribution-line", "synthetic-owner", "synthetic-task-finance-distributed-expense", categoryId, conceptId, taskId, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,concept_id,detail,description,payment_method,counterparty_bank,task_id,voided_at,created_at,updated_at) VALUES(?,?,'expense','synthetic-account',80000,'2026-12-11','voided',?,?, 'Voided line','Synthetic voided expense','standard','',?,'2026-12-11T13:00:00.000Z',?,?)")
+      .run("synthetic-task-finance-voided-expense", "synthetic-owner", categoryId, conceptId, taskId, stamp, stamp);
+
+    const reads = createMcpReadService(f.database, { userId: "synthetic-owner", email: "owner@example.test", fullName: "Synthetic owner" });
+    const detail = await reads.getTask({ task_id: taskId }) as { task: { taskFinancialSummary: Record<string, unknown> } };
+    const search = await reads.searchTasks({ query: "Synthetic covered task", status: "all", limit: 10 }) as { items: Array<{ id: string; taskFinancialSummary: Record<string, unknown> }> };
+    const summary = detail.task.taskFinancialSummary;
+    assert.equal(summary.availability, "available");
+    assert.equal(summary.estimateMinor, 700_000);
+    assert.equal(summary.assignedEligibleMinor, 700_000, "the independent same-concept budget is not attributed to the task");
+    assert.equal(summary.executedMinor, 200_000, "only the confirmed distributed line is attributed; the voided transaction is ignored");
+    assert.equal(summary.budgetRemainderMinor, 500_000);
+    assert.equal(summary.effectiveCoveredMinor, 500_000);
+    assert.equal(summary.uncoveredEstimateMinor, 0);
+    assert.equal(summary.period, "2026-12");
+    assert.equal((summary.classification as Record<string, unknown>).categoryName, "Synthetic task category");
+    assert.equal((summary.classification as Record<string, unknown>).conceptName, "Synthetic task concept");
+    assert.equal((summary.classification as Record<string, unknown>).financeSpaceId, spaceId);
+    assert.equal(search.items[0]?.taskFinancialSummary.estimateMinor, 700_000);
+    assert.equal(search.items[0]?.taskFinancialSummary.executedMinor, 200_000);
+  } finally {
+    f.close();
+  }
+});
+
+test("MCP usa preferencias personales por propietario, ordena antes de paginar y hereda favoritos por jerarquía", async () => {
+  const f = domainFixture();
+  try {
+    const stamp = "2026-12-20T12:00:00.000Z";
+    for (const [id, name] of [["favorite-area", "Synthetic favorite area"], ["other-area", "Synthetic other area"]]) {
+      f.sqlite.prepare("INSERT INTO home_areas(id,scope_id,name,color,order_index,created_at,updated_at) VALUES(?,?,?,'#2463eb',0,?,?)").run(id, HOUSEHOLD_SCOPE, name, stamp, stamp);
+    }
+    const addTask = (id: string, title: string, priority: string, order: number, areaId: string, parentId: string | null = null) => {
+      f.sqlite.prepare("INSERT INTO home_tasks(id,user_id,parent_id,title,priority,effort,area_id,start_date,scheduled_date,due_date,updated_at,order_index) VALUES(?,?,?,?,?,'media',?,'2026-12-20','2026-12-20','2026-12-31',?,?)").run(id, HOUSEHOLD_SCOPE, parentId, title, priority, areaId, stamp, order);
+    };
+    addTask("org-root-low", "Synthetic low root", "P", 0, "favorite-area");
+    addTask("org-root-high", "Synthetic high root", "P+++", 10, "favorite-area");
+    addTask("org-child-low", "Synthetic low child", "P", 0, "favorite-area", "org-root-high");
+    addTask("org-child-high", "Synthetic high child", "P+++", 10, "favorite-area", "org-root-high");
+    addTask("org-other", "Synthetic nonfavorite", "P+++", 20, "other-area");
+
+    const ownerConfig = defaultTaskOrganizationConfig();
+    ownerConfig.activeMode = "strict";
+    ownerConfig.favorites.areaIds = ["favorite-area"];
+    ownerConfig.profiles.strict[0].layers = [
+      { id: "priority", field: "priority", active: true, direction: "asc", unknown: "last" },
+      { id: "manual", field: "manual_order", active: true, direction: "asc", unknown: "last" },
+    ];
+    const otherConfig = defaultTaskOrganizationConfig();
+    otherConfig.favorites.areaIds = ["other-area"];
+    f.sqlite.prepare("INSERT INTO home_user_preferences(user_id,task_organization_json,updated_at) VALUES(?,?,?)").run("synthetic-owner", JSON.stringify(ownerConfig), stamp);
+    f.sqlite.prepare("INSERT INTO home_user_preferences(user_id,task_organization_json,updated_at) VALUES(?,?,?)").run("other-owner", JSON.stringify(otherConfig), stamp);
+
+    const reads = createMcpReadService(f.database, { userId: "synthetic-owner", email: "owner@example.test", fullName: "Synthetic owner" });
+    const first = await reads.searchTasks({ status: "all", limit: 1 }) as { items: Array<{ id: string; organization: { rank: number } }>; page: { nextCursor: string | null; total: number } };
+    assert.equal(first.items[0]?.id, "org-root-high");
+    assert.equal(first.items[0]?.organization.rank, 1);
+    assert.equal(first.page.total, 5);
+    const second = await reads.searchTasks({ status: "all", limit: 1, cursor: first.page.nextCursor || undefined }) as { items: Array<{ id: string; organization: { rank: number } }> };
+    assert.equal(second.items[0]?.id, "org-child-high");
+    assert.equal(second.items[0]?.organization.rank, 2);
+    const favorites = await reads.searchTasks({ status: "all", favorites_only: true, limit: 20 }) as { items: Array<{ id: string }> };
+    assert.deepEqual(new Set(favorites.items.map((item) => item.id)), new Set(["org-root-high", "org-child-high", "org-child-low", "org-root-low"]));
+    const detail = await reads.getTask({ task_id: "org-root-high" }) as { task: { organization: { metrics: { directChildCount: number; descendantCount: number } } }; relationships: { children: Array<{ id: string }> } };
+    assert.equal(detail.task.organization.metrics.directChildCount, 2);
+    assert.equal(detail.task.organization.metrics.descendantCount, 2);
+    assert.deepEqual(detail.relationships.children.map((item) => item.id), ["org-child-high", "org-child-low"]);
+    const children = await reads.listTaskRelations({ task_id: "org-root-high", relation: "children" }) as { items: Array<{ id: string }> };
+    assert.deepEqual(children.items.map((item) => item.id), ["org-child-high", "org-child-low"]);
+
+    const ownerSettings = await reads.getConfiguration({ section: "home" }) as { home: { taskOrganization: { favorites: { areaIds: string[] } } } };
+    assert.deepEqual(ownerSettings.home.taskOrganization.favorites.areaIds, ["favorite-area"]);
+    const otherReads = createMcpReadService(f.database, { userId: "other-owner", email: "other@example.test", fullName: "Other synthetic owner" });
+    const otherSettings = await otherReads.getConfiguration({ section: "home" }) as { home: { taskOrganization: { favorites: { areaIds: string[] } } } };
+    assert.deepEqual(otherSettings.home.taskOrganization.favorites.areaIds, ["other-area"]);
+  } finally {
+    f.close();
+  }
 });
 
 test("agenda separa cuadrícula pendiente del historial y conserva pagos, ACH y auditoría por dominio",async()=>{

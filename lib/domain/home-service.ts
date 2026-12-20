@@ -4,6 +4,7 @@ import { domainDatabase, domainHomeScope, domainNow, type DomainDatabase } from 
 import { DomainReferenceError } from "./errors.ts";
 import { assertTaskDateRelations, latestChildCompletionDate } from "../task-date-rules.ts";
 import { taskBudgetAdjustmentPending } from "../task-financial-planning.ts";
+import { defaultTaskOrganizationConfig, normalizeTaskOrganizationConfig, type TaskOrganizationConfig } from "../task-organization.ts";
 
 export type Task = {
   id: string; parentId: string | null; title: string; description: string; priority: string;
@@ -49,7 +50,7 @@ function taskRow(r: Record<string, unknown>): Task { return { id:String(r.id), p
 function noteRow(r: Record<string, unknown>): Note { return { id:String(r.id), taskId:String(r.task_id), text:String(r.text), author:String(r.author||""), createdAt:String(r.created_at), updatedAt:String(r.updated_at) }; }
 function movementRow(r: Record<string, unknown>): Movement { return { id:String(r.id), taskId:String(r.task_id), amount:Number(r.amount), description:String(r.description||""), date:String(r.date), createdAt:String(r.created_at) }; }
 
-export async function stateFor() {
+export async function stateFor(preferenceUserId = domainHomeScope()) {
   const database = db();
   const scope = domainHomeScope();
   const [workspace,tasks,notes,movements] = await Promise.all([
@@ -58,7 +59,12 @@ export async function stateFor() {
     database.prepare("SELECT * FROM home_notes WHERE user_id=? ORDER BY created_at DESC").bind(scope).all<Record<string,unknown>>(),
     database.prepare("SELECT * FROM home_movements WHERE user_id=? ORDER BY date DESC, created_at DESC").bind(scope).all<Record<string,unknown>>(),
   ]);
-  return { budgetLimit:n(workspace?.budget_limit), sort:String(workspace?.sort_mode || "manual"), tasks:tasks.results.map(taskRow), notes:notes.results.map(noteRow), movements:movements.results.map(movementRow) };
+  const preferenceColumns = await database.prepare("PRAGMA table_info(home_user_preferences)").all<Record<string, unknown>>().catch(() => ({ results: [] }));
+  const preferencesReady = preferenceColumns.results.some((row) => String(row.name) === "task_organization_json");
+  const preferences = preferencesReady ? await database.prepare("SELECT task_organization_json FROM home_user_preferences WHERE user_id=?").bind(preferenceUserId).first<{ task_organization_json: string }>() : null;
+  let taskOrganization = defaultTaskOrganizationConfig();
+  if (preferences?.task_organization_json) { try { taskOrganization = normalizeTaskOrganizationConfig(JSON.parse(preferences.task_organization_json)); } catch { taskOrganization = defaultTaskOrganizationConfig(); } }
+  return { budgetLimit:n(workspace?.budget_limit), sort:String(workspace?.sort_mode || "manual"), taskOrganization, taskOrganizationReady: preferencesReady, tasks:tasks.results.map(taskRow), notes:notes.results.map(noteRow), movements:movements.results.map(movementRow) };
 }
 
 async function ownedTasks(user: string) { const rows = await db().prepare("SELECT * FROM home_tasks WHERE user_id=?").bind(user).all<Record<string,unknown>>(); const tasks=rows.results.map(taskRow); assertTaskHierarchy(tasks); return tasks; }
@@ -482,7 +488,22 @@ export async function action(requestUser: string, author: string, body: Record<s
   }
   if(type === "deleteTask") { const id=String(body.id||""), tasks=await ownedTasks(user), task=tasks.find(t=>t.id===id); if(!task) throw new DomainReferenceError("Tarea no encontrada"); const ids=[id,...descendants(tasks,id)], placeholders=ids.map(()=>"?").join(","); const [transactions,allocations]=await Promise.all([database.prepare(`SELECT COUNT(*) AS total FROM finance_transactions WHERE task_id IN (${placeholders})`).bind(...ids).first<{total:number}>(),database.prepare(`SELECT COUNT(*) AS total FROM finance_task_budget_allocations WHERE task_id IN (${placeholders})`).bind(...ids).first<{total:number}>()]); if(Number(transactions?.total||0)>0||Number(allocations?.total||0)>0)throw new Error("No se puede eliminar una tarea con gastos o asignaciones presupuestarias vinculadas. Archívala para conservar sus relaciones financieras."); await database.batch([database.prepare(`DELETE FROM home_notes WHERE user_id=? AND task_id IN (${placeholders})`).bind(user,...ids),database.prepare(`DELETE FROM home_movements WHERE user_id=? AND task_id IN (${placeholders})`).bind(user,...ids),database.prepare(`DELETE FROM home_tasks WHERE user_id=? AND id IN (${placeholders})`).bind(user,...ids)]); await auditDomain(requestUser,"task",id,"deleted",{deletedTasks:ids.length}); await cascadeAncestors(user,tasks.filter(t=>!ids.includes(t.id)),task.parentId); await touch(user); return {}; }
   if(type === "reorder") { const ordered=arr(body.ids); const tasks=await ownedTasks(user); if(!ordered.length || new Set(ordered).size!==ordered.length || ordered.some(id=>!tasks.some(t=>t.id===id))) throw new Error("Orden inválido"); await database.batch([...ordered.map((id,i)=>database.prepare("UPDATE home_tasks SET order_index=?,updated_at=? WHERE id=? AND user_id=?").bind(i,now(),id,user)),database.prepare("UPDATE home_workspaces SET sort_mode='manual',updated_at=? WHERE user_id=?").bind(now(),user)]); for(let i=0;i<ordered.length;i++) await auditDomain(requestUser,"task",ordered[i],"reordered",{position:i}); return {}; }
-  if(type === "workspace") { const sort=["manual","priority","effort"].includes(String(body.sort))?String(body.sort):"manual"; if(Object.prototype.hasOwnProperty.call(body,"budgetLimit")){const budget=n(body.budgetLimit);await database.prepare("UPDATE home_workspaces SET budget_limit=?,sort_mode=?,updated_at=? WHERE user_id=?").bind(budget,sort,now(),user).run();}else await database.prepare("UPDATE home_workspaces SET sort_mode=?,updated_at=? WHERE user_id=?").bind(sort,now(),user).run(); return {}; }
+  if(type === "workspace") {
+    const nextSort = ["manual", "priority", "effort"].includes(String(body.sort)) ? String(body.sort) : null;
+    if (Object.prototype.hasOwnProperty.call(body, "budgetLimit") || nextSort) {
+      const current = await database.prepare("SELECT budget_limit,sort_mode FROM home_workspaces WHERE user_id=?").bind(user).first<Record<string, unknown>>();
+      const budget = Object.prototype.hasOwnProperty.call(body, "budgetLimit") ? n(body.budgetLimit) : n(current?.budget_limit);
+      await database.prepare("UPDATE home_workspaces SET budget_limit=?,sort_mode=?,updated_at=? WHERE user_id=?").bind(budget, nextSort || String(current?.sort_mode || "manual"), now(), user).run();
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "taskOrganization")) {
+      const columns = await database.prepare("PRAGMA table_info(home_user_preferences)").all<Record<string, unknown>>().catch(() => ({ results: [] }));
+      if (!columns.results.some((row) => String(row.name) === "task_organization_json")) throw new Error("La configuración de organización requiere la actualización de esquema 0032; no se guardó ningún cambio.");
+      const encoded = JSON.stringify(normalizeTaskOrganizationConfig(body.taskOrganization as TaskOrganizationConfig));
+      if (encoded.length > 128_000) throw new Error("La configuración supera el tamaño permitido.");
+      await database.prepare("INSERT INTO home_user_preferences (user_id,task_organization_json,updated_at) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET task_organization_json=excluded.task_organization_json,updated_at=excluded.updated_at").bind(requestUser, encoded, now()).run();
+    }
+    return {};
+  }
   if(type === "addNote") { const taskId=String(body.taskId||""), text=String(body.text||"").trim(); if(!text) throw new Error("La nota está vacía"); const tasks=await ownedTasks(user); if(!tasks.some(t=>t.id===taskId)) throw new DomainReferenceError("Tarea no encontrada"); const stamp=now(),noteId=uid(); await database.prepare("INSERT INTO home_notes (id,user_id,task_id,text,author,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(noteId,user,taskId,text,author,stamp,stamp).run(); await auditDomain(requestUser,"note",noteId,"created",{taskId}); await touch(user); return {}; }
   if(type === "editNote" || type === "deleteNote") { const id=String(body.id||""); const existing=await database.prepare("SELECT id FROM home_notes WHERE id=? AND user_id=?").bind(id,user).first(); if(!existing) throw new DomainReferenceError("Nota no encontrada"); if(type==="editNote"){const text=String(body.text||"").trim();if(!text)throw new Error("La nota está vacía");await database.prepare("UPDATE home_notes SET text=?,updated_at=? WHERE id=? AND user_id=?").bind(text,now(),id,user).run();}else await database.prepare("DELETE FROM home_notes WHERE id=? AND user_id=?").bind(id,user).run(); await auditDomain(requestUser,"note",id,type==="editNote"?"updated":"deleted"); await touch(user); return {}; }
   if(type === "addMovement") { const taskId=String(body.taskId||""), amount=n(body.amount); if(amount===null) throw new Error("El importe debe ser válido"); const tasks=await ownedTasks(user); if(!tasks.some(t=>t.id===taskId)) throw new DomainReferenceError("Tarea no encontrada"); const stamp=now(),movementId=uid(),movementDate=String(body.date||stamp.slice(0,10)); await database.prepare("INSERT INTO home_movements (id,user_id,task_id,amount,description,date,created_at) VALUES (?,?,?,?,?,?,?)").bind(movementId,user,taskId,amount,String(body.description||""),movementDate,stamp).run(); await auditDomain(requestUser,"movement",movementId,"created",{taskId,amount,date:movementDate}); await touch(user); return {}; }
