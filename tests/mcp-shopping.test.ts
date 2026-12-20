@@ -183,3 +183,79 @@ test("catálogo MCP rechaza escritura directa fuera de propuestas y mantiene esq
   for(const definition of shopping){assert.equal(definition.phase,4);assert.equal(definition.inputSchema?.additionalProperties,false);assert.equal(definition.schema.safeParse({userId:"other",confirmed:true,sql:"DELETE FROM shopping_products"}).success,false);}
   assert.equal(actionRegistry.has("shopping.raw.write"),false);assert.equal(actionRegistry.has("execute_sql"),false);
 });
+
+test("la adición rápida crea una sola lista, persiste varios artículos e ignora reintentos de la misma operación",async()=>{
+  const f=domainFixture();try{
+    const product=(await f.run([a("quick-product","shopping.product.save",{name:"Producto rápido sintético"})])).receipt.results[0].entityId!;
+    const first={draftKey:"draft-one",requestKey:"request-one",listName:"Lista rápida sintética",productId:product,requestedName:"Producto rápido sintético",quantity:1,unit:"unidad"};
+    const firstResult=await f.run([a("first","shopping.list.quick_add",first)]);
+    const listId=firstResult.receipt.results[0].entityId!;
+    await f.run([a("second","shopping.list.quick_add",{...first,requestKey:"request-two",productId:null,requestedName:"Segundo artículo sintético"})]);
+    await f.run([a("third","shopping.list.quick_add",{...first,requestKey:"request-three",productId:null,requestedName:"Tercer artículo sintético"})]);
+    await f.run([a("retry-first","shopping.list.quick_add",first)]);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_lists WHERE owner_id='synthetic-owner'").get()?.n,1,"el primer artículo crea una lista y los siguientes reutilizan su ID estable");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_list_items WHERE owner_id='synthetic-owner' AND list_id=?").get(listId)?.n,3,"la reejecución idempotente no duplica renglones");
+    assert.equal(f.sqlite.prepare("SELECT planned_quantity FROM shopping_list_items WHERE owner_id='synthetic-owner' AND list_id=? AND product_id=? AND status='pending'").get(listId,product)?.planned_quantity,1);
+    const reads=createMcpReadService(f.database,actor),listed=await reads.listShoppingListsAndCarts({}) as {lists:Array<{id:string;items:Array<unknown>}>};
+    assert.equal(listed.lists.find((row)=>row.id===listId)?.items.length,3,"la lectura MCP coincide con lo persistido");
+  }finally{f.close();}
+});
+
+test("la creación rápida revierte lista y auditoría si falla la persistencia del primer artículo",async()=>{
+  const f=domainFixture();try{
+    f.sqlite.exec("CREATE TRIGGER synthetic_quick_add_failure BEFORE INSERT ON shopping_list_items BEGIN SELECT RAISE(ABORT,'injected quick add failure'); END;");
+    await assert.rejects(()=>f.run([a("atomic-failure","shopping.list.quick_add",{draftKey:"draft-fails",requestKey:"request-fails",listName:"Lista que debe revertirse",requestedName:"Artículo sintético"})]),/no se confirmó|injected quick add failure/i);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_lists WHERE owner_id='synthetic-owner'").get()?.n,0,"la lista no queda huérfana cuando la inserción del primer artículo falla");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id='synthetic-owner' AND action='quick_added'").get()?.n,0,"la auditoría de la operación fallida también revierte");
+  }finally{f.close();}
+});
+
+test("dos reintentos concurrentes con la misma clave no crean dos listas ni dos renglones",async()=>{
+  const f=domainFixture();try{
+    const input={draftKey:"draft-race",requestKey:"same-request",listName:"Lista concurrente sintética",requestedName:"Artículo concurrente sintético"};
+    const outcomes=await Promise.allSettled([f.run([a("race-one","shopping.list.quick_add",input)]),f.run([a("race-two","shopping.list.quick_add",input)])]);
+    assert.ok(outcomes.some((result)=>result.status==="fulfilled"),"al menos un commit concurrente completa la operación");
+    await f.run([a("race-retry","shopping.list.quick_add",input)]);
+    const left={...input,requestKey:"left",requestedName:"Artículo izquierdo sintético"},right={...input,requestKey:"right",requestedName:"Artículo derecho sintético"};
+    await Promise.allSettled([f.run([a("race-left","shopping.list.quick_add",left)]),f.run([a("race-right","shopping.list.quick_add",right)])]);
+    await f.run([a("race-left-retry","shopping.list.quick_add",left)]);
+    await f.run([a("race-right-retry","shopping.list.quick_add",right)]);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_lists WHERE owner_id='synthetic-owner'").get()?.n,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_list_items WHERE owner_id='synthetic-owner'").get()?.n,3);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id='synthetic-owner' AND action='quick_added'").get()?.n,3);
+  }finally{f.close();}
+});
+
+test("la eliminación de listas vacías es R3, atómica y bloquea plantillas, referencias ajenas y sesiones",async()=>{
+  const f=domainFixture();try{
+    const created=await f.run([a("empty-one","shopping.list.create",{name:"Lista vacía sintética uno"}),a("empty-two","shopping.list.create",{name:"Lista vacía sintética dos"}),a("template","shopping.list.create",{name:"Plantilla sintética",isTemplate:true}),a("protected","shopping.list.create",{name:"Lista con sesión sintética"}),a("with-item","shopping.list.create",{name:"Lista con artículo sintética"})]);
+    const emptyOne=created.receipt.results[0].entityId!,emptyTwo=created.receipt.results[1].entityId!,template=created.receipt.results[2].entityId!,protectedList=created.receipt.results[3].entityId!,withItem=created.receipt.results[4].entityId!;
+    await f.run([a("item","shopping.list.item.add",{listId:withItem,requestedName:"Artículo que debe conservarse"})]);
+    f.sqlite.prepare("INSERT INTO shopping_lists(id,owner_id,name,status,is_template,planned_for,last_used_at,created_at,updated_at) VALUES('foreign-list','different-owner','Lista ajena','open',0,NULL,NULL,?,?)").run(syntheticDate,syntheticDate);
+    const session=(await f.run([a("session","shopping.session.start",{listId:protectedList,establishmentCode:"national"})])).receipt.results[0].entityId!;
+    const spaceId=seedFinanceSpace(f.sqlite,"synthetic-owner");
+    const financial=(await f.run([a("account","finance.account.create",{spaceId,name:"Cuenta sintética de factura",type:"bank",bankName:"Banco sintético",openingBalanceMinor:100000,openingBalanceDate:syntheticDate}),a("category","finance.category.create",{name:"Gastos de Compras sintéticos",kind:"expense"})]));
+    const account=financial.receipt.results[0].entityId!,category=financial.receipt.results[1].entityId!;
+    const receipt=(await f.run([a("receipt","shopping.receipt.prepare",{sessionId:session,fingerprint:"synthetic-protected-list-receipt",fingerprintStrength:"strong",establishmentCode:"national",occurredOn:syntheticDate,currency:"DOP",subtotalMinor:10000,discountMinor:0,taxMinor:0,totalMinor:10000,paidTotalMinor:10000,sourceName:"Synthetic receipt",lines:[]})])).receipt.results[0].entityId!;
+    const expense=(await f.run([a("expense","finance.transaction.create",{type:"expense",accountId:account,amountMinor:10000,occurredOn:syntheticDate,categoryId:category,description:"Synthetic existing shopping expense"})])).receipt.results[0].entityId!;
+    await f.run([a("link","shopping.receipt.link_transaction",{receiptId:receipt,transactionId:expense,amountMinor:10000})]);
+    await assert.rejects(()=>f.run([a("blocked-batch","shopping.list.delete_empty_batch",{ids:[emptyOne,protectedList]})]),/sesión de compra asociada/i,"el lote rechaza todo si una lista tiene relaciones");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_lists WHERE owner_id='synthetic-owner' AND id IN (?,?)").get(emptyOne,protectedList)?.n,2,"el lote no elimina ni siquiera la lista vacía cuando otra es insegura");
+    await assert.rejects(()=>f.run([a("blocked-items","shopping.list.delete_empty_batch",{ids:[emptyOne,withItem]})]),/artículos o historial de artículos/i);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_list_items WHERE owner_id='synthetic-owner' AND list_id=?").get(withItem)?.n,1,"la lista y el artículo existente se preservan");
+    await assert.rejects(()=>f.run([a("foreign-delete","shopping.list.delete_empty",{id:"foreign-list"})]),/Una referencia no existe o no está disponible/i);
+    await assert.rejects(()=>f.run([a("template-delete","shopping.list.delete_empty",{id:template})]),/plantillas se conservan/i);
+    const proposal=await f.engine.prepare([a("approved-batch","shopping.list.delete_empty_batch",{ids:[emptyOne,emptyTwo]})]);
+    assert.equal(proposal.payload.risk,"R3","el servidor clasifica las eliminaciones como destructivas");
+    await assert.rejects(()=>f.engine.commit(proposal.proposalId,proposal.revision,proposal.digest,"without-r3"),/Se requiere aprobación humana vigente|aprobación WebAuthn|approval|required|autorización/i);
+    const challenge=await f.engine.requestApproval(proposal.proposalId);await f.engine.approve(proposal.proposalId,challenge.challenge,challenge.challenge);
+    await f.engine.commit(proposal.proposalId,proposal.revision,proposal.digest,"approved-r3");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_lists WHERE id IN (?,?)").get(emptyOne,emptyTwo)?.n,0);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id='synthetic-owner' AND entity_type='shopping_list' AND action='deleted_empty'").get()?.n,2,"cada eliminación conserva trazabilidad append-only");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_sessions WHERE id=?").get(session)?.n,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_receipts WHERE id=?").get(receipt)?.n,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_finance_links WHERE receipt_id=? AND transaction_id=?").get(receipt,expense)?.n,1);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE id=? AND owner_id='synthetic-owner'").get(expense)?.n,1,"la operación de listas no toca Finanzas");
+    await assert.rejects(()=>f.run([a("stale-delete","shopping.list.delete_empty",{id:emptyOne})]),/Una referencia no existe o no está disponible/i);
+  }finally{f.close();}
+});

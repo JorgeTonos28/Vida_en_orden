@@ -595,6 +595,8 @@ header>div>p{margin:5px 0 0;color:var(--muted);font-size:12px}header{position:st
 .shoppingCatalogControls button{min-height:44px}
 .shoppingCatalogPanel>.shoppingSearch{margin:10px 0 12px}
 .shoppingCatalogNotice{margin:7px 0;padding:9px 12px;border-radius:9px;background:#eef8f1;color:#205a37;font-size:13px}
+.shoppingCatalogError{margin:7px 0;padding:9px 12px;border:1px solid #f0c6c6;border-radius:9px;background:#fff3f3;color:#8d2727;font-size:13px;line-height:1.45}
+.shoppingMembershipStatus{display:inline-flex;width:fit-content;margin-top:4px;padding:3px 8px;border:1px solid #c9e5d2;border-radius:999px;background:#eff8f2;color:#205a37;font-size:11px;font-weight:750;line-height:1.3}
 .shoppingCategoryJumps{display:flex;gap:7px;overflow-x:auto;margin:5px 0 16px;padding:3px 1px 8px;overscroll-behavior-inline:contain;scrollbar-width:thin}
 .shoppingCategoryJumps button{display:inline-flex;align-items:center;gap:7px;flex:none;min-height:42px;padding:8px 11px;border:1px solid #dce4ed;border-radius:999px;background:#fff;color:#40556f;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .shoppingCategoryJumps button span{display:grid;place-items:center;min-width:21px;height:21px;padding:0 5px;border-radius:999px;background:#f1f4f8;color:#53677f;font-weight:750}

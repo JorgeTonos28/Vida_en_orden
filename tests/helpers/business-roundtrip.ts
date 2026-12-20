@@ -138,6 +138,11 @@ export async function businessRoundTrip(database:D1Database){
  await step("shopping.list.item.update",{id:shoppingListItem,quantity:2,status:"pending"});
  const copiedShoppingList=await step("shopping.list.copy",{sourceId:shoppingList,name:"Synthetic shopping list copy",isTemplate:false});
  const copiedShoppingListItem=String((await database.prepare("SELECT id FROM shopping_list_items WHERE owner_id=? AND list_id=?").bind(actor.userId,copiedShoppingList).first<{id:string}>())!.id);
+ const quickShoppingList=await step("shopping.list.quick_add",{draftKey:"synthetic-roundtrip-quick-list",requestKey:"synthetic-roundtrip-first-item",listName:"Synthetic quick list",plannedFor:date,productId:shoppingProduct,variantId:shoppingVariant,presentationId:shoppingPresentation,requestedName:"Synthetic quick item",quantity:1,unit:"package",establishmentCode:"national"});
+ assert.equal((await database.prepare("SELECT count(*) n FROM shopping_list_items WHERE owner_id=? AND list_id=?").bind(actor.userId,quickShoppingList).first<{n:number}>())?.n,1,"quick-add persists its first item with its one newly created list");
+ const emptyShoppingList=await step("shopping.list.create",{name:"Synthetic empty list for single delete"});await step("shopping.list.delete_empty",{id:emptyShoppingList});
+ const emptyShoppingListA=await step("shopping.list.create",{name:"Synthetic empty list for batch A"}),emptyShoppingListB=await step("shopping.list.create",{name:"Synthetic empty list for batch B"});
+ await step("shopping.list.delete_empty_batch",{ids:[emptyShoppingListA,emptyShoppingListB]});
  await step("shopping.establishment.save",{name:"Synthetic market",kind:"supermarket"});
  const shoppingStore="synthetic market";
  const shoppingBranch=await step("shopping.branch.save",{establishmentCode:shoppingStore,name:"Synthetic branch",confirmed:false});
