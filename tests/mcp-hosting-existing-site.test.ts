@@ -6,7 +6,6 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
 import { verifyExistingSiteCodeOnly, assertFixedAuthenticatedInstallerContract, validatePrivateSiteAudience, validateAuthenticatedSchemaEvidence } from "../scripts/verify-existing-site-code-only.mjs";
 import { inspectHostingMigrations } from "../scripts/hosting-migration-audit.mjs";
 import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
@@ -21,25 +20,25 @@ type ExistingEvidence = {
   site: {
     projectId: string; status: string; currentUserRole: string; currentVersion: number; latestVersion: number;
     unpublishedVersions: Array<{ version: number; sourceSha: string; deploymentId: string | null; deploymentStatus: "not_attempted" | "failed" | "pending" | "building" | "publishing" | "succeeded" }>;
-    currentSourceSha: string; deploymentStatus: string; releasePin: string;
+    currentSourceSha: string; deploymentStatus: string; releasePin: string; pinnedReleaseSourceSha?: string; pinnedReleaseVersion?: number; pinnedReleaseDeploymentStatus?: string;
     access: { mode: string; policyMode: string; users: Array<{ role: string; pending?: boolean | null; external?: boolean | null }>; groups: number; workspaceGroups: number; tenantGroups: number; externalVisitors: number; applicationMembers: number };
   };
   database: {
     binding: string; tables: string[]; columns: { finance_transactions: string[]; mcp_stage_finance_transactions: string[]; [table: string]: string[] };
     installationMarker: { rowCount: number; id: number; manifestVersion: number; manifestDigest: string };
   };
-  compatibility: { checkedAgainstVersion: number; manifestVersion: number; compatible: boolean; ready: boolean; conflicts: Array<{ name: string }>; objectsToAdd: Array<{ name: string }> };
-  runtimeConfiguration: { siteProjectIdMatchesSite: boolean; identityProof: Record<string, unknown> };
+  compatibility: { checkedAgainstVersion: number; manifestVersion: number; compatible: boolean; ready: boolean; conflicts: Array<{ name: string }>; objectsToAdd: Array<{ kind?: string; name: string }> };
+  runtimeConfiguration: { siteProjectIdMatchesSite: boolean; releaseMatches?: boolean; businessWritesEnabled?: boolean; identityProof: Record<string, unknown> };
   candidateManifest: { version: number; digest: string };
   release: { sourceSha: string; workerSha: string; artifactSha256: string };
 };
 type Fixture = {
-  root: string; archivePath: string; packageArchive: () => void; sourceSha: string; evidence: ExistingEvidence; now: number;
+  root: string; archivePath: string; packageArchive: () => void; sourceSha: string; schemaCandidateSha: string; evidence: ExistingEvidence; now: number;
   cleanup: () => Promise<void>;
 };
 type GateResult = {
   status: string; sourceSha: string; artifactSha256: string; installedManifestVersion: number; candidateManifestVersion: number;
-  pendingMigrations: string[]; additiveStatements: number; databaseChangesApplied: boolean;
+  pendingMigrations: string[]; additiveStatements: number; databaseChangesApplied: boolean; stagedSchemaPublication: boolean;
 };
 const runGate = verifyExistingSiteCodeOnly as unknown as (input: {
   root: string; archivePath: string; sourceSha: string; evidence: ExistingEvidence; manifest: typeof MCP_SCHEMA_MANIFEST;
@@ -63,8 +62,7 @@ async function fixture() {
   const hosting = { project_id: "synthetic-site", d1: "DB", r2: null, capabilities: ["mcp"] };
   await write(".openai/hosting.json", JSON.stringify(hosting, null, 2) + "\n");
   await write(".openai/site-build.json", JSON.stringify({ d1Migrations: "existing-site-code-only" }) + "\n");
-  const baselineManifest = gunzipSync(await readFile(new URL("./fixtures/site-mcp-manifest-v21.ts.gz", import.meta.url))).toString("utf8");
-  await write("lib/mcp/schema/manifest.generated.ts", baselineManifest);
+  await write("lib/mcp/schema/manifest.generated.ts", execFileSync("git", ["-C", sourceRoot, "show", "4b1906587bd907b18734ee9ce83acf7e117593f0:lib/mcp/schema/manifest.generated.ts"], { encoding: "utf8" }));
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
   execFileSync("git", ["-C", root, "config", "user.name", "Synthetic Test"]);
   execFileSync("git", ["-C", root, "config", "user.email", "synthetic@example.test"]);
@@ -141,7 +139,7 @@ async function fixture() {
     candidateManifest: { version: MCP_SCHEMA_MANIFEST.version, digest: MCP_SCHEMA_MANIFEST.digest },
     release: { sourceSha, workerSha: sourceSha, artifactSha256: archiveSha },
   };
-  return { root, archivePath, packageArchive, sourceSha, evidence, now, cleanup: async () => { await rm(root, { recursive: true, force: true }); await rm(archivePath, { force: true }); } };
+  return { root, archivePath, packageArchive, sourceSha, schemaCandidateSha: savedSourceSha, evidence, now, cleanup: async () => { await rm(root, { recursive: true, force: true }); await rm(archivePath, { force: true }); } };
 }
 
 async function run(f: Fixture, changes: { evidence?: ExistingEvidence; now?: number } = {}) {
@@ -209,7 +207,51 @@ test("el diagnóstico autenticado completo resuelve nombres omitidos por el resu
   const authenticatedInspection = { compatible: true, ready: true, conflicts: [], objectsToAdd: [] };
   assert.equal(validateAuthenticatedSchemaEvidence(partialOverview, authenticatedInspection), true);
   assert.throws(() => validateAuthenticatedSchemaEvidence(partialOverview, { ...authenticatedInspection, objectsToAdd: [{ name: "pending" }] }), /todos los objetos del manifiesto/);
+  const exactPendingPlan = { compatible: true, ready: false, conflicts: [], objectsToAdd: [{ kind: "create", name: "home_user_preferences" }] };
+  assert.equal(validateAuthenticatedSchemaEvidence(partialOverview, exactPendingPlan, [{ kind: "create", name: "home_user_preferences" }]), true);
+  assert.throws(() => validateAuthenticatedSchemaEvidence(partialOverview, exactPendingPlan, [{ kind: "create", name: "other_table" }]), /exactamente la cadena aditiva pendiente/);
+  assert.throws(() => validateAuthenticatedSchemaEvidence(partialOverview, { ...exactPendingPlan, ready: true }, [{ kind: "create", name: "home_user_preferences" }]), /exactamente la cadena aditiva pendiente/);
   assert.throws(() => validateAuthenticatedSchemaEvidence({ tables: [] }, authenticatedInspection), /marcador MCP/);
+});
+
+test("la transición publicada con esquema pendiente solo pasa si el pin conserva el baseline y MCP sigue cerrado", async () => {
+  const f = await fixture();
+  try {
+    const baselineSha = f.evidence.site.currentSourceSha;
+    f.evidence.site.currentSourceSha = f.schemaCandidateSha;
+    f.evidence.site.currentVersion = 88;
+    f.evidence.site.latestVersion = 88;
+    f.evidence.site.unpublishedVersions = [];
+    f.evidence.site.releasePin = baselineSha;
+    f.evidence.site.pinnedReleaseSourceSha = baselineSha;
+    f.evidence.site.pinnedReleaseVersion = 87;
+    f.evidence.site.pinnedReleaseDeploymentStatus = "succeeded";
+    f.evidence.runtimeConfiguration.releaseMatches = false;
+    f.evidence.runtimeConfiguration.businessWritesEnabled = false;
+    const pending = MCP_SCHEMA_MANIFEST.steps.filter(step => Number(step.file.slice(0, 4)) > 21)
+      .map(step => ({ kind: step.kind, name: step.kind === "create" ? step.name : `${step.table}.${step.column}` }));
+    f.evidence.compatibility = { checkedAgainstVersion: 88, manifestVersion: MCP_SCHEMA_MANIFEST.version, compatible: true, ready: false, conflicts: [], objectsToAdd: pending };
+    f.evidence.observedAt = new Date(Date.now()).toISOString();
+
+    const result = await run(f);
+    assert.equal(result.status, "approved_for_existing_site_staged_schema_prepublication");
+    assert.equal(result.stagedSchemaPublication, true);
+    assert.equal(result.installedManifestVersion, 21);
+    assert.equal(result.candidateManifestVersion, MCP_SCHEMA_MANIFEST.version);
+    assert.equal(result.databaseChangesApplied, false);
+
+    const writesEnabled = structuredClone(f.evidence);
+    writesEnabled.runtimeConfiguration.businessWritesEnabled = true;
+    await assert.rejects(() => run(f, { evidence: writesEnabled }), /MCP confirma que las escrituras siguen cerradas/);
+
+    const wrongPin = structuredClone(f.evidence);
+    wrongPin.site.pinnedReleaseDeploymentStatus = "pending";
+    await assert.rejects(() => run(f, { evidence: wrongPin }), /versión guardada y desplegada verificable/);
+
+    const wrongPlan = structuredClone(f.evidence);
+    wrongPlan.compatibility.objectsToAdd = [{ kind: "create", name: "unexpected_table" }];
+    await assert.rejects(() => run(f, { evidence: wrongPlan }), /exactamente la cadena aditiva pendiente/);
+  } finally { await f.cleanup(); }
 });
 
 test("el gate reconcilia intentos fallidos terminales y rechaza deployments aún activos", async () => {
@@ -293,7 +335,7 @@ test("la misma candidata rechaza usuarios internos extra y visitantes externos s
     ];
     for (const mutate of mutators) {
       const evidence = structuredClone(f.evidence); mutate(evidence);
-      await assert.rejects(() => run(f, { evidence }), /Site|audiencia|owner-only|externos|propietario|pin del release/);
+      await assert.rejects(() => run(f, { evidence }), /Site|audiencia|owner-only|externos|propietario|pin del release|pin anterior/);
     }
   } finally { await f.cleanup(); }
 });
