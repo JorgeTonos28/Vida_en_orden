@@ -62,7 +62,15 @@ async function fixture() {
   const hosting = { project_id: "synthetic-site", d1: "DB", r2: null, capabilities: ["mcp"] };
   await write(".openai/hosting.json", JSON.stringify(hosting, null, 2) + "\n");
   await write(".openai/site-build.json", JSON.stringify({ d1Migrations: "existing-site-code-only" }) + "\n");
-  await write("lib/mcp/schema/manifest.generated.ts", execFileSync("git", ["-C", sourceRoot, "show", "4b1906587bd907b18734ee9ce83acf7e117593f0:lib/mcp/schema/manifest.generated.ts"], { encoding: "utf8" }));
+  // Derive the synthetic v21 baseline from the candidate's migration prefix; this fixture must not rely on private Site git history.
+  const baselineVersion = 21;
+  const baselinePayload = {
+    version: baselineVersion,
+    sourceMigrations: MCP_SCHEMA_MANIFEST.sourceMigrations.filter(file => Number(file.slice(0, 4)) <= baselineVersion),
+    steps: MCP_SCHEMA_MANIFEST.steps.filter(step => Number(step.file.slice(0, 4)) <= baselineVersion),
+  };
+  const baselineManifest = { ...baselinePayload, digest: createHash("sha256").update(JSON.stringify(baselinePayload)).digest("hex") };
+  await write("lib/mcp/schema/manifest.generated.ts", `export const MCP_SCHEMA_MANIFEST = ${JSON.stringify(baselineManifest)} as const;\\n`);
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
   execFileSync("git", ["-C", root, "config", "user.name", "Synthetic Test"]);
   execFileSync("git", ["-C", root, "config", "user.email", "synthetic@example.test"]);
@@ -117,7 +125,7 @@ async function fixture() {
       binding: "DB",
       tables: [...new Set([...installedTables, "mcp_schema_installation", "finance_transactions", "mcp_stage_finance_transactions", "mcp_installation"])],
       columns: installedColumns,
-      installationMarker: { rowCount: 1, id: 1, manifestVersion: 21, manifestDigest: "98dab0a324a2ffbcc027b7b9f04fca8333b5c4a90b8816c6bbb2cbbba7b5277f" },
+      installationMarker: { rowCount: 1, id: 1, manifestVersion: 21, manifestDigest: baselineManifest.digest },
     },
     compatibility: { checkedAgainstVersion: 87, manifestVersion: 21, compatible: true, ready: true, conflicts: [], objectsToAdd: [] },
     runtimeConfiguration: {
