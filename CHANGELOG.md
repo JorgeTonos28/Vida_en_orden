@@ -1,3 +1,10 @@
+# Cierre técnico de publicación v111 · 2026-12-21
+
+- El deployment vigente conserva la fuente privada `c33d89c7e052145b6bbff5349202f462a8e51872`, su artefacto verificado y D1 v32; el pin MCP quedó alineado.
+- Tras la renovación WebAuthn, el health confirmó `releaseMatches=true`, `productionExecutionReady=true` y `businessWritesEnabled=true`. No se ejecutó DDL ni se modificaron datos productivos.
+- La sincronización Sites-first se fusionó por PR #78 en `d7100069bd8852d1edc7ec9a6c67fdf9f0205746`; CI posterior al merge #130 pasó 23/23.
+- La excepción de la factura real con siete distribuciones permanece sin identificar y pendiente de validación funcional del propietario.
+
 # Correctiva MCP v111 — límites de parámetros D1 · 2026-12-21
 
 - Evita que el historial de gastos, distribuciones o tareas haga crecer los binds de consultas de cobertura y lectura financiera; conserva el débito único por movimiento distribuido.

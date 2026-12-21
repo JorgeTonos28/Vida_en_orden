@@ -1,9 +1,11 @@
-## Producción v111 y sincronización correctiva · 21 de diciembre de 2026
+## Producción v111 y sincronización completada · 21 de diciembre de 2026
 
-- La v111 contiene la prevención de límites D1 de #68/#73 y ajustes vinculados al origen #56. Mantiene D1 v32 y las reglas de negocio vigentes.
-- Las escrituras MCP quedan cerradas hasta alinear el pin con el release publicado y renovar R1/R2 mediante WebAuthn. No se incluye otro deployment en esta sincronización.
-- El caso de factura real sigue pendiente de comprobación del propietario. La eliminación por lotes grandes de listas rápidas queda separada y requiere trabajo coordinado del flujo de Compras.
-# Roadmap de Vida en Orden
+- v111 está activa desde la fuente privada `c33d89c7e052145b6bbff5349202f462a8e51872`; el artefacto y el deployment se verificaron sin cambios desde la candidata aprobada.
+- D1 conserva v32. El pin se alineó mediante el deployment técnico autorizado y, tras renovar R1/R2 con WebAuthn, el health confirmó `releaseMatches=true`, `productionExecutionReady=true` y `businessWritesEnabled=true`. La autorización es temporal y se debe verificar antes de ejecutar futuras operaciones.
+- La PR #78 está fusionada en `main` como `d7100069bd8852d1edc7ec9a6c67fdf9f0205746`; la CI posterior al merge #130 pasó 23/23 pasos, sin omisiones.
+- Los servicios y pruebas de v111 comparan idénticos con la fuente privada; las notas operativas se actualizaron después para reflejar el estado vigente de las compuertas.
+- No se aplicó DDL ni se modificaron datos financieros productivos. La factura real de siete distribuciones no se usó en pruebas y continúa pendiente de confirmación funcional del propietario.
+- El respaldo lógico continúa limitado, la revocación SIWC previa no es verificable y el bloqueo preexistente de `verify:hosting` para instalaciones nuevas permanece documentado. El hallazgo separado de binds en eliminación por lotes de listas no se abordó en esta etapa.
 
 ## Cierre técnico pendiente de esquema v32 — 20 de diciembre de 2026
 
