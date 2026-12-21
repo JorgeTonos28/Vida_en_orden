@@ -125,7 +125,7 @@ async function fixture() {
       binding: "DB",
       tables: [...new Set([...installedTables, "mcp_schema_installation", "finance_transactions", "mcp_stage_finance_transactions", "mcp_installation"])],
       columns: installedColumns,
-      installationMarker: { rowCount: 1, id: 1, manifestVersion: 21, manifestDigest: "98dab0a324a2ffbcc027b7b9f04fca8333b5c4a90b8816c6bbb2cbbba7b5277f" },
+      installationMarker: { rowCount: 1, id: 1, manifestVersion: 21, manifestDigest: baselineManifest.digest },
     },
     compatibility: { checkedAgainstVersion: 87, manifestVersion: 21, compatible: true, ready: true, conflicts: [], objectsToAdd: [] },
     runtimeConfiguration: {
