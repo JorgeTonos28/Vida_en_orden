@@ -237,7 +237,8 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
   const attachTransactionDistributions = async <T extends { id: string }>(transactions: T[]) => {
     if (!transactions.length || !(await hasColumn("finance_transaction_distributions", "transaction_id"))) return transactions.map((transaction) => ({ ...transaction, distributions: [] }));
     const ids = transactions.map((transaction) => transaction.id);
-    const rows = await query(`SELECT td.*,c.name category_name,fc.concept concept_name,ht.title task_title,hp.name project_name FROM finance_transaction_distributions td LEFT JOIN finance_categories c ON c.owner_id=td.owner_id AND c.id=td.category_id LEFT JOIN finance_concepts fc ON fc.owner_id=td.owner_id AND fc.id=td.concept_id LEFT JOIN home_tasks ht ON ht.id=td.task_id AND ht.user_id='${HOUSEHOLD_SCOPE}' LEFT JOIN home_projects hp ON hp.id=td.project_id AND hp.scope_id='${HOUSEHOLD_SCOPE}' WHERE td.owner_id=? AND td.transaction_id IN (${ids.map(() => "?").join(",")}) ORDER BY td.transaction_id,td.position,td.id`).bind(ownerId, ...ids).all<Row>();
+    const idsJson = JSON.stringify(ids);
+    const rows = await query(`SELECT td.*,c.name category_name,fc.concept concept_name,ht.title task_title,hp.name project_name FROM finance_transaction_distributions td LEFT JOIN finance_categories c ON c.owner_id=td.owner_id AND c.id=td.category_id LEFT JOIN finance_concepts fc ON fc.owner_id=td.owner_id AND fc.id=td.concept_id LEFT JOIN home_tasks ht ON ht.id=td.task_id AND ht.user_id='${HOUSEHOLD_SCOPE}' LEFT JOIN home_projects hp ON hp.id=td.project_id AND hp.scope_id='${HOUSEHOLD_SCOPE}' WHERE td.owner_id=? AND td.transaction_id IN (SELECT value FROM json_each(?)) ORDER BY td.transaction_id,td.position,td.id`).bind(ownerId, idsJson).all<Row>();
     const byTransaction = new Map<string, unknown[]>();
     for (const row of rows.results) {
       const transactionId = String(row.transaction_id);
@@ -273,6 +274,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const summaries = new Map<string, TaskFinancialSummaryView>();
     if (!tasks.length) return summaries;
     const ids = tasks.map((task) => task.id);
+    const idsJson = JSON.stringify(ids);
     const [taskFinanceReady, taskSpaceReady, distributionReady, taxReady] = await Promise.all([
       Promise.all(["estimated_expense_minor", "expense_category_id", "expense_concept_id", "expense_adjustment_pending"].map((column) => hasColumn("home_tasks", column))).then((values) => values.every(Boolean)),
       Promise.all([hasColumn("home_tasks", "finance_space_id"), hasColumn("finance_budgets", "space_id")]).then((values) => values.every(Boolean)),
@@ -286,9 +288,9 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       }
       return summaries;
     }
-    const labelRows = await query(`SELECT t.id task_id,c.name category_name,fc.concept concept_name,${taskSpaceReady ? "s.name" : "NULL"} finance_space_name FROM home_tasks t LEFT JOIN finance_categories c ON c.owner_id=? AND c.id=t.expense_category_id LEFT JOIN finance_concepts fc ON fc.owner_id=? AND fc.id=t.expense_concept_id ${taskSpaceReady ? "LEFT JOIN finance_spaces s ON s.owner_id=? AND s.id=t.finance_space_id" : ""} WHERE t.user_id=? AND t.id IN (${ids.map(() => "?").join(",")})`).bind(...(taskSpaceReady ? [ownerId, ownerId, ownerId, shared, ...ids] : [ownerId, ownerId, shared, ...ids])).all<Row>();
+    const labelRows = await query(`SELECT t.id task_id,c.name category_name,fc.concept concept_name,${taskSpaceReady ? "s.name" : "NULL"} finance_space_name FROM home_tasks t LEFT JOIN finance_categories c ON c.owner_id=? AND c.id=t.expense_category_id LEFT JOIN finance_concepts fc ON fc.owner_id=? AND fc.id=t.expense_concept_id ${taskSpaceReady ? "LEFT JOIN finance_spaces s ON s.owner_id=? AND s.id=t.finance_space_id" : ""} WHERE t.user_id=? AND t.id IN (SELECT value FROM json_each(?))`).bind(...(taskSpaceReady ? [ownerId, ownerId, ownerId, shared, idsJson] : [ownerId, ownerId, shared, idsJson])).all<Row>();
     const labels = new Map(labelRows.results.map((row) => [String(row.task_id), { categoryName: nullableString(row.category_name), conceptName: nullableString(row.concept_name), financeSpaceName: nullableString(row.finance_space_name) }]));
-    const allocationsRows = await query(`SELECT l.id allocation_id,l.task_id,l.budget_id,l.amount_minor,b.month,b.category_id,b.concept_id,${taskSpaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=? AND l.task_id IN (${ids.map(() => "?").join(",")}) ORDER BY b.month,l.id`).bind(ownerId, ...ids).all<Row>();
+    const allocationsRows = await query(`SELECT l.id allocation_id,l.task_id,l.budget_id,l.amount_minor,b.month,b.category_id,b.concept_id,${taskSpaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=? AND l.task_id IN (SELECT value FROM json_each(?)) ORDER BY b.month,l.id`).bind(ownerId, idsJson).all<Row>();
     const allocationsByTask = new Map<string, FinanceTaskBudgetAllocation[]>();
     for (const row of allocationsRows.results) {
       const taskId = String(row.task_id);
@@ -297,10 +299,10 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       allocationsByTask.set(taskId, values);
     }
     const taskFilter = distributionReady
-      ? `(t.task_id IN (${ids.map(() => "?").join(",")}) OR EXISTS (SELECT 1 FROM finance_transaction_distributions td WHERE td.owner_id=t.owner_id AND td.transaction_id=t.id AND td.task_id IN (${ids.map(() => "?").join(",")})))`
-      : `t.task_id IN (${ids.map(() => "?").join(",")})`;
-    const txBindings = distributionReady ? [ownerId, ...ids, ...ids] : [ownerId, ...ids];
-    const txRows = await query(`SELECT t.id,t.type,t.amount_minor,t.category_id,t.detail,t.task_id,t.occurred_on,${taxReady ? "t.recharge_tax_minor" : "0 AS recharge_tax_minor"} FROM finance_transactions t WHERE t.owner_id=? AND t.type='expense' AND t.status='confirmed' AND t.occurred_on<=? AND ${taskFilter} ORDER BY t.occurred_on,t.id`).bind(ownerId, today(), ...txBindings.slice(1)).all<Row>();
+      ? `(t.task_id IN (SELECT value FROM json_each(?)) OR EXISTS (SELECT 1 FROM finance_transaction_distributions td WHERE td.owner_id=t.owner_id AND td.transaction_id=t.id AND td.task_id IN (SELECT value FROM json_each(?))))`
+      : `t.task_id IN (SELECT value FROM json_each(?))`;
+    const txBindings = distributionReady ? [idsJson, idsJson] : [idsJson];
+    const txRows = await query(`SELECT t.id,t.type,t.amount_minor,t.category_id,t.detail,t.task_id,t.occurred_on,${taxReady ? "t.recharge_tax_minor" : "0 AS recharge_tax_minor"} FROM finance_transactions t WHERE t.owner_id=? AND t.type='expense' AND t.status='confirmed' AND t.occurred_on<=? AND ${taskFilter} ORDER BY t.occurred_on,t.id`).bind(ownerId, today(), ...txBindings).all<Row>();
     const attached = await attachTransactionDistributions(txRows.results.map((row) => ({ ...row, id: String(row.id) })));
     const spentByTask = new Map<string, number>();
     const spendByMonth: Record<string, number> = {};

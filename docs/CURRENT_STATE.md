@@ -1,3 +1,10 @@
+## Producción v111 — correctiva de límites D1 · 21 de diciembre de 2026
+
+- v111 está activa y el deployment terminó correctamente desde el commit privado de Sites. La corrección no altera el esquema: D1 registra manifiesto v32 y no hay DDL pendiente para esta candidata.
+- El health MCP informa que el pin no coincide con v111; R1/R2 no están activas y las escrituras de negocio siguen cerradas. El cambio de pin surte efecto con un deployment, que no forma parte de esta sincronización.
+- La publicación se inició antes de contar con autorización explícita porque se confundió la acción directa de deployment con una solicitud de autorización. El propietario confirmó mantener v111, sin que eso constituya aprobación retroactiva; no se hará rollback ni otro deployment. No se confirmó un fallo del backend de Sites: la herramienta ejecuta directamente la acción descrita. Como prevención, una acción de deployment se tratará como publicación efectiva y no se invocará sin autorización explícita para esa versión.
+- Las pruebas sintéticas pasan para límites de binds; el error específico de la factura real de siete distribuciones continúa pendiente de la aceptación funcional del propietario mediante MCP.
+- En la revisión preventiva quedó pendiente un caso de Compras: shopping.list.delete_empty_batch puede superar el límite de D1 con lotes de 25 o más elementos porque repite la lista; requiere una corrección coordinada de dominio/staging y se deja fuera de esta sincronización.
 # Estado actual reproducible
 
 ## Cierre técnico pendiente de esquema v32 — 20 de diciembre de 2026

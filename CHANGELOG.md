@@ -1,3 +1,9 @@
+# Correctiva MCP v111 — límites de parámetros D1 · 2026-12-21
+
+- Evita que el historial de gastos, distribuciones o tareas haga crecer los binds de consultas de cobertura y lectura financiera; conserva el débito único por movimiento distribuido.
+- Añade regresiones sintéticas para 99, 100, 101 y 350 gastos; distribución de siete líneas y cinco tareas; paginación con 120 movimientos distribuidos; jerarquías y aislamiento.
+- No cambia reglas financieras ni esquema. D1 continúa en v32; no hubo DDL ni operaciones financieras productivas de prueba.
+- La excepción del intento productivo con la factura real de siete distribuciones sigue sin identificarse y no se declara resuelta.
 # Corrección del instalador y exportación lógica de solo lectura · 2026-12-20
 
 - El inspector v32 reutiliza una lectura de columnas por tabla y limita la concurrencia para no repetir 193 `PRAGMA table_info` seriales al revisar D1 v31.
