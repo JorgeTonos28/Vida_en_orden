@@ -28,3 +28,9 @@ La versión v109 ya publicada contiene la ruta anterior. Para generar el respald
 Ese JSON seguirá siendo una exportación lógica limitada: no incluye la estructura física/ledger completos de D1, el estado de autenticación y autorizaciones MCP, ni permite restaurar Compras. No es un snapshot de D1 ni un rollback integral.
 
 Luego, la única operación de esquema propuesta para v32 será crear `home_user_preferences` con la definición exacta de `drizzle/0032_issue55_user_task_preferences.sql`. El instalador oficial owner-only deberá volver a inspeccionar la D1 y mostrar el plan exacto; el POST solo se autorizará tras aprobación independiente del propietario.
+
+## Preparación de la candidata posterior a v109
+
+La lectura y modificación de la fuente privada debe usar el helper oficial de Sites. En el entorno de trabajo, el primer intento de apertura falló en Git por una CA TLS del proxy que no se estaba entregando a libcurl. Se identificó la CA ya instalada del entorno y se la indicó mediante `GIT_SSL_CAINFO` únicamente al proceso del helper. La verificación TLS permaneció activa, el helper reabrió el branch configurado en el commit de v109 y confirmó que no había divergencia remota. No se transportó la credencial fuera de la entrada privada por stdin del helper, no se escribió en archivos ni configuración y no se hizo push en ese intento.
+
+La propuesta de corrección en curso conserva v109 como producción hasta que exista autorización de publicación. La actualización del inspector y la ruta de respaldo continúa probada con D1 sintética; no se ejecutó el export productivo, el POST del instalador, DDL ni escrituras de negocio. La variable de identidad conserva la revisión oficial 58; v109 sigue asociado a la revisión de entorno 57, por lo que el cambio todavía no está en runtime.
