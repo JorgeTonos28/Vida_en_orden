@@ -9,6 +9,12 @@ export const homeWorkspaces = sqliteTable("home_workspaces", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const homeUserPreferences = sqliteTable("home_user_preferences", {
+  userId: text("user_id").primaryKey(),
+  taskOrganizationJson: text("task_organization_json").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const homeTasks = sqliteTable("home_tasks", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),

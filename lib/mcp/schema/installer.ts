@@ -13,6 +13,7 @@ type MissingStep = { kind: "create" | "add_column"; name: string };
 type Marker = { manifest_version: number; manifest_digest: string; installed_at: number; installed_by: string };
 
 const maxD1BatchStatements = 2_000;
+const maxConcurrentSchemaReads = 24;
 const noStoreHeaders = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const objects = MCP_SCHEMA_MANIFEST.objects;
 
@@ -72,6 +73,16 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
   const byName = new Map(rows.map(row => [row.name, row]));
   const conflicts: Conflict[] = [];
   const columnSnapshots = new Map<string, ColumnRow[]>();
+  const columnTables = [...new Set([
+    ...BUSINESS_TABLES.map(table => table.name),
+    ...objects.filter(object => object.type === "table").map(object => object.name),
+    ...MCP_SCHEMA_MANIFEST.columnTargets.map(target => target.table),
+    ...MCP_SCHEMA_MANIFEST.steps.filter(step => step.kind === "add_column").map(step => step.table),
+  ])].filter(name => byName.get(name)?.type === "table").sort();
+  for (let start = 0; start < columnTables.length; start += maxConcurrentSchemaReads) {
+    const snapshots = await Promise.all(columnTables.slice(start, start + maxConcurrentSchemaReads).map(async name => [name, await tableColumns(database, name)] as const));
+    for (const [name, columns] of snapshots) columnSnapshots.set(name, columns);
+  }
   // Tables created by the fixed additive manifest can be absent on an older
   // compatible Site until the owner-only installer applies the pending chain.
   // Core application tables outside this manifest remain strict prerequisites.
@@ -86,8 +97,7 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
       conflicts.push({ name: table.name, reason: "required_application_table_missing" });
       continue;
     }
-    const info = await tableColumns(database, table.name);
-    columnSnapshots.set(table.name, info);
+    const info = columnSnapshots.get(table.name)!;
     const actual = new Set(info.map(column => column.name));
     const target = MCP_SCHEMA_MANIFEST.columnTargets.find(item => item.table === table.name);
     const manifestTable = objects.find(item => item.type === "table" && item.name === table.name);
@@ -123,8 +133,7 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
       continue;
     }
     if (object.type === "table") {
-      const info = await tableColumns(database, object.name);
-      columnSnapshots.set(object.name, info);
+      const info = columnSnapshots.get(object.name)!;
       const columns = new Map(info.map(column => [column.name, column]));
       presentColumns.set(object.name, new Set(columns.keys()));
       const expectedNames = new Set<string>(object.columns.map(column => column.name));
@@ -147,8 +156,7 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
       conflicts.push({ name: target.table, reason: "column_target_table_missing" });
       continue;
     }
-    const actual = new Map((await tableColumns(database, target.table)).map(column => [column.name, column]));
-    columnSnapshots.set(target.table, [...actual.values()]);
+    const actual = new Map((columnSnapshots.get(target.table) || []).map(column => [column.name, column]));
     for (const expected of target.columns) {
       const found = actual.get(expected.name);
       if (!found && !expected.additive) conflicts.push({ name: `${target.table}.${expected.name}`, reason: "required_column_missing" });
@@ -171,7 +179,7 @@ export async function inspectMcpSchema(database: DomainDatabase): Promise<McpSch
       if (!byName.has(step.name)) missing.push({ kind: "create", name: step.name });
       continue;
     }
-    const columns = presentColumns.get(step.table) ?? new Set((await tableColumns(database, step.table)).map(column => column.name));
+    const columns = presentColumns.get(step.table) ?? new Set((columnSnapshots.get(step.table) || []).map(column => column.name));
     if (!columns.has(step.column)) missing.push({ kind: "add_column", name: `${step.table}.${step.column}` });
   }
 

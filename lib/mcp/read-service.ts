@@ -1,6 +1,6 @@
 import { isCalendarDate } from "../domain/validation.ts";
 import { HOUSEHOLD_SCOPE } from "../data-scopes.ts";
-import { emptyFinance, type FinanceState } from "../app-types.ts";
+import { emptyFinance, type FinanceState, type FinanceTaskBudgetAllocation, type Task } from "../app-types.ts";
 import { calculateFinanceAvailabilityAtDate } from "../finance-availability.ts";
 import { calculateSafetyBuffer } from "../finance-safety-buffer.ts";
 import {
@@ -11,10 +11,15 @@ import {
 } from "../finance-math.ts";
 import type { McpIdentity } from "./auth.ts";
 import { taskDateRelationIssues, type TaskDateNode } from "../task-date-rules.ts";
-import { taskBudgetAdjustmentPending } from "../task-financial-planning.ts";
+import { deriveTaskFinancialSummary, deriveTaskForecasts } from "../task-financial-planning.ts";
+import { effectiveTransactionDistributions } from "../domain/transaction-distribution.ts";
 import { comparePackageSavings, fuzzyShoppingScore, normalizeShoppingText, suggestShoppingImport, toComparableQuantity } from "../shopping-catalog.ts";
+import { defaultTaskOrganizationConfig, normalizeTaskOrganizationConfig, organizeTaskTree, organizationChildrenMap, type OrganizationMode, type TaskOrganizationConfig } from "../task-organization.ts";
 
 type Row = Record<string, unknown>;
+type TaskFinancialSummaryView = ReturnType<typeof deriveTaskFinancialSummary> & {
+  classification: ReturnType<typeof deriveTaskFinancialSummary>["classification"] & { categoryName: string | null; conceptName: string | null; financeSpaceName: string | null };
+};
 
 function taskDateDiscrepancies(tasks: TaskDateNode[]) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -191,7 +196,7 @@ const pagination = (offset: number, limit: number, count: number, total: number)
 
 const mapTask = (row: Row) => ({
   id: String(row.id), parentId: nullableString(row.parent_id), title: String(row.title || ""), description: String(row.description || ""), priority: String(row.priority || "P"), effort: String(row.effort || "media"), owner: String(row.owner || ""), financeSpaceId: nullableString(row.finance_space_id),
-  areaId: nullableString(row.area_id), areaName: nullableString(row.area_name), projectId: nullableString(row.project_id), projectName: nullableString(row.project_name), startDate: String(row.start_date || ""), scheduledDate: String(row.scheduled_date || ""), scheduledStartTime: String(row.scheduled_start_time || ""), scheduledEndTime: String(row.scheduled_end_time || ""), dueDate: String(row.due_date || ""), createdAt: nullableString(row.created_at), completedAt: nullableString(row.completed_at), updatedAt: String(row.updated_at || ""), done: bool(row.done), archived: bool(row.archived), estimate: row.estimate == null || row.estimate === "" ? null : Number(row.estimate), estimatedExpenseMinor: row.estimated_expense_minor == null ? null : Number(row.estimated_expense_minor), expenseCategoryId: nullableString(row.expense_category_id), expenseConceptId: nullableString(row.expense_concept_id), expenseAdjustmentPending: bool(row.expense_adjustment_pending), actual: row.actual == null || row.actual === "" ? null : Number(row.actual), order: Number(row.order_index || 0), tags: jsonStrings(row.tags), dependencyIds: jsonStrings(row.dependencies), risk: String(row.risk || ""),
+  areaId: nullableString(row.area_id), areaName: nullableString(row.area_name), projectId: nullableString(row.project_id), projectName: nullableString(row.project_name), startDate: String(row.start_date || ""), scheduledDate: String(row.scheduled_date || ""), scheduledStartTime: String(row.scheduled_start_time || ""), scheduledEndTime: String(row.scheduled_end_time || ""), dueDate: String(row.due_date || ""), createdAt: nullableString(row.created_at), completedAt: nullableString(row.completed_at), updatedAt: String(row.updated_at || ""), done: bool(row.done), archived: bool(row.archived), estimate: row.estimate == null || row.estimate === "" ? null : Number(row.estimate), estimatedExpenseMinor: row.estimated_expense_minor == null ? null : Number(row.estimated_expense_minor), expenseCategoryId: nullableString(row.expense_category_id), expenseConceptId: nullableString(row.expense_concept_id), expenseAdjustmentPending: bool(row.expense_adjustment_pending), actual: row.actual == null || row.actual === "" ? null : Number(row.actual), order: Number(row.order_index || 0), tags: jsonStrings(row.tags), dependencyIds: jsonStrings(row.dependencies), dependencies: jsonStrings(row.dependencies), risk: String(row.risk || ""),
 });
 const mapArea = (row: Row) => ({ id: String(row.id), name: String(row.name), color: String(row.color || "#2463eb"), order: Number(row.order_index || 0), projectCount: Number(row.project_count || 0), taskCount: Number(row.task_count || 0), eventCount: Number(row.event_count || 0), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at) });
 const mapProject = (row: Row) => ({ id: String(row.id), areaId: nullableString(row.area_id), areaName: nullableString(row.area_name), name: String(row.name), description: String(row.description || ""), status: String(row.status || "active"), startDate: String(row.start_date || ""), targetDate: String(row.target_date || ""), budgetMinor: row.budget_minor == null ? null : Number(row.budget_minor), spentMinor: Number(row.spent_minor || 0), taskCount: Number(row.task_count || 0), eventCount: Number(row.event_count || 0), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at) });
@@ -244,6 +249,80 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
   };
   const ownerId = identity.userId;
   const shared = HOUSEHOLD_SCOPE;
+  const taskOrganizationConfig = async () => {
+    const ready = await hasColumn("home_user_preferences", "task_organization_json");
+    if (!ready) return { config: defaultTaskOrganizationConfig(), ready: false };
+    const row = await query("SELECT task_organization_json FROM home_user_preferences WHERE user_id=?").bind(ownerId).first<Row>();
+    let config: TaskOrganizationConfig;
+    try { config = normalizeTaskOrganizationConfig(JSON.parse(String(row?.task_organization_json || "{}"))); } catch { config = defaultTaskOrganizationConfig(); }
+    return { config, ready: true };
+  };
+  const organizationState = async (tasks: ReturnType<typeof mapTask>[]) => {
+    const { config, ready } = await taskOrganizationConfig();
+    const mode = config.activeMode;
+    const profile = config.profiles[mode].find((entry) => entry.id === config.activeProfileId[mode]) || config.profiles[mode][0];
+    let tree;
+    try { tree = organizeTaskTree({ tasks: tasks as unknown as Task[], profile, mode, today: today(), financialAvailable: true }); }
+    catch { throw new McpReadError("La jerarquía de tareas contiene referencias inconsistentes y no se puede ordenar con el perfil guardado.", "database_unavailable"); }
+    const flat: Array<{ task: ReturnType<typeof mapTask>; reason: string; metrics: Record<string, unknown> }> = [];
+    const visit = (nodes: typeof tree) => { for (const node of nodes) { flat.push({ task: node.task as unknown as ReturnType<typeof mapTask>, reason: node.reason, metrics: node.metrics as unknown as Record<string, unknown> }); visit(node.children); } };
+    visit(tree);
+    return { config, ready, mode, profile, tree, flat, nodeById: new Map(flat.map((entry) => [entry.task.id, entry])), children: organizationChildrenMap(tree) };
+  };
+  const taskFinancialSummaries = async (tasks: Task[]) => {
+    const summaries = new Map<string, TaskFinancialSummaryView>();
+    if (!tasks.length) return summaries;
+    const ids = tasks.map((task) => task.id);
+    const [taskFinanceReady, taskSpaceReady, distributionReady, taxReady] = await Promise.all([
+      Promise.all(["estimated_expense_minor", "expense_category_id", "expense_concept_id", "expense_adjustment_pending"].map((column) => hasColumn("home_tasks", column))).then((values) => values.every(Boolean)),
+      Promise.all([hasColumn("home_tasks", "finance_space_id"), hasColumn("finance_budgets", "space_id")]).then((values) => values.every(Boolean)),
+      hasColumn("finance_transaction_distributions", "transaction_id"),
+      hasColumn("finance_transactions", "recharge_tax_minor"),
+    ]);
+    if (!taskFinanceReady) {
+      for (const task of tasks) {
+        const value = deriveTaskFinancialSummary({ task, allocations: [], taskSpendMinor: 0, taskSpendByMonth: {}, financeAvailable: false, authorized: true });
+        summaries.set(task.id, { ...value, classification: { ...value.classification, categoryName: null, conceptName: null, financeSpaceName: null } });
+      }
+      return summaries;
+    }
+    const labelRows = await query(`SELECT t.id task_id,c.name category_name,fc.concept concept_name,${taskSpaceReady ? "s.name" : "NULL"} finance_space_name FROM home_tasks t LEFT JOIN finance_categories c ON c.owner_id=? AND c.id=t.expense_category_id LEFT JOIN finance_concepts fc ON fc.owner_id=? AND fc.id=t.expense_concept_id ${taskSpaceReady ? "LEFT JOIN finance_spaces s ON s.owner_id=? AND s.id=t.finance_space_id" : ""} WHERE t.user_id=? AND t.id IN (${ids.map(() => "?").join(",")})`).bind(...(taskSpaceReady ? [ownerId, ownerId, ownerId, shared, ...ids] : [ownerId, ownerId, shared, ...ids])).all<Row>();
+    const labels = new Map(labelRows.results.map((row) => [String(row.task_id), { categoryName: nullableString(row.category_name), conceptName: nullableString(row.concept_name), financeSpaceName: nullableString(row.finance_space_name) }]));
+    const allocationsRows = await query(`SELECT l.id allocation_id,l.task_id,l.budget_id,l.amount_minor,b.month,b.category_id,b.concept_id,${taskSpaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=? AND l.task_id IN (${ids.map(() => "?").join(",")}) ORDER BY b.month,l.id`).bind(ownerId, ...ids).all<Row>();
+    const allocationsByTask = new Map<string, FinanceTaskBudgetAllocation[]>();
+    for (const row of allocationsRows.results) {
+      const taskId = String(row.task_id);
+      const values = allocationsByTask.get(taskId) || [];
+      values.push({ id: String(row.allocation_id), taskId, budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0), month: String(row.month || ""), categoryId: String(row.category_id || ""), conceptId: nullableString(row.concept_id), spaceId: nullableString(row.space_id) });
+      allocationsByTask.set(taskId, values);
+    }
+    const taskFilter = distributionReady
+      ? `(t.task_id IN (${ids.map(() => "?").join(",")}) OR EXISTS (SELECT 1 FROM finance_transaction_distributions td WHERE td.owner_id=t.owner_id AND td.transaction_id=t.id AND td.task_id IN (${ids.map(() => "?").join(",")})))`
+      : `t.task_id IN (${ids.map(() => "?").join(",")})`;
+    const txBindings = distributionReady ? [ownerId, ...ids, ...ids] : [ownerId, ...ids];
+    const txRows = await query(`SELECT t.id,t.type,t.amount_minor,t.category_id,t.detail,t.task_id,t.occurred_on,${taxReady ? "t.recharge_tax_minor" : "0 AS recharge_tax_minor"} FROM finance_transactions t WHERE t.owner_id=? AND t.type='expense' AND t.status='confirmed' AND t.occurred_on<=? AND ${taskFilter} ORDER BY t.occurred_on,t.id`).bind(ownerId, today(), ...txBindings.slice(1)).all<Row>();
+    const attached = await attachTransactionDistributions(txRows.results.map((row) => ({ ...row, id: String(row.id) })));
+    const spentByTask = new Map<string, number>();
+    const spendByMonth: Record<string, number> = {};
+    const addSpend = (taskId: unknown, month: string, amountMinor: number) => {
+      if (typeof taskId !== "string" || !ids.includes(taskId) || amountMinor <= 0) return;
+      spentByTask.set(taskId, (spentByTask.get(taskId) || 0) + amountMinor);
+      const key = `${taskId}|${month}`;
+      spendByMonth[key] = (spendByMonth[key] || 0) + amountMinor;
+    };
+    for (const row of attached as Array<Row & { distributions?: unknown }>) {
+      const distributionRows = Array.isArray(row.distributions) ? row.distributions as Row[] : [];
+      const effective = effectiveTransactionDistributions({ id: String(row.id), type: String(row.type), amountMinor: Number(row.amount_minor || 0), categoryId: nullableString(row.category_id), detail: String(row.detail || ""), taskId: nullableString(row.task_id) }, distributionRows.map((line) => ({ id: String(line.id), categoryId: String(line.categoryId || ""), conceptId: String(line.conceptId || ""), amountMinor: Number(line.amountMinor || 0), detail: String(line.detail || ""), taskId: nullableString(line.taskId) })));
+      const month = String(row.occurred_on || "").slice(0, 7);
+      for (const line of effective) addSpend(line.taskId, month, line.amountMinor);
+      addSpend(row.task_id, month, Number(row.recharge_tax_minor || 0));
+    }
+    for (const task of tasks) {
+      const value = deriveTaskFinancialSummary({ task, allocations: allocationsByTask.get(task.id) || [], taskSpendMinor: spentByTask.get(task.id) || 0, taskSpendByMonth: spendByMonth, financeAvailable: true, authorized: true });
+      summaries.set(task.id, { ...value, classification: { ...value.classification, ...(labels.get(task.id) || { categoryName: null, conceptName: null, financeSpaceName: null }) } });
+    }
+    return summaries;
+  };
   const searchShoppingCatalog = async (input: Record<string, unknown>) => {
     const text = cleanText(input.query); if (text.length < 1 || text.length > 200) throw new McpReadError("La búsqueda de compras requiere entre 1 y 200 caracteres.");
     const rows = await query("SELECT p.id product_id,p.name product_name,p.category_id,c.name category_name,v.id variant_id,v.name variant_name,v.recipient,v.brand_id,b.name brand_name,pr.id presentation_id,pr.name presentation_name,pr.content_quantity,pr.content_unit,pr.units_per_package FROM shopping_products p LEFT JOIN shopping_categories c ON c.owner_id=p.owner_id AND c.id=p.category_id AND c.active=1 LEFT JOIN shopping_variants v ON v.owner_id=p.owner_id AND v.product_id=p.id LEFT JOIN shopping_brands b ON b.owner_id=v.owner_id AND b.id=v.brand_id LEFT JOIN shopping_presentations pr ON pr.owner_id=v.owner_id AND pr.variant_id=v.id WHERE p.owner_id=? AND p.active=1 ORDER BY p.name LIMIT 1000").bind(ownerId).all<Row>();
@@ -375,13 +454,75 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
   };
 
   const searchTasks = async (input: Record<string, unknown>) => {
-    const { limit, offset } = page(input as PageInput); const search = cleanText(input.query); const status = cleanText(input.status) || "open"; if (search.length > 200) throw new McpReadError("La búsqueda es demasiado larga."); if (!["open", "done", "all"].includes(status)) throw new McpReadError("Estado de tarea inválido.");
-    const clauses = ["t.user_id=?"]; const bindings: unknown[] = [shared]; if (input.include_archived !== true) clauses.push("t.archived=0"); if (status !== "all") { clauses.push("t.done=?"); bindings.push(status === "done" ? 1 : 0); }
-    const addId = (key: string, column: string, label: string) => { const id = optionalId(input[key], label); if (id) { clauses.push(`${column}=?`); bindings.push(id); } }; addId("area_id", "t.area_id", "El área"); addId("project_id", "t.project_id", "El proyecto"); addId("parent_id", "t.parent_id", "La tarea madre"); const priority = optionalId(input.priority, "La prioridad"); if (priority) { clauses.push("t.priority=?"); bindings.push(priority); } const effort = optionalId(input.effort, "La complejidad"); if (effort) { clauses.push("t.effort=?"); bindings.push(effort); } const owner = cleanText(input.owner); if (owner) { if (owner.length > 160) throw new McpReadError("El responsable es demasiado largo."); clauses.push("instr(lower(t.owner),lower(?))>0"); bindings.push(owner); }
-    const ranges: Array<[string, string, string]> = [["start_from", "t.start_date", "El inicio"], ["start_to", "t.start_date", "El inicio"], ["scheduled_from", "t.scheduled_date", "La fecha programada"], ["scheduled_to", "t.scheduled_date", "La fecha programada"], ["due_from", "t.due_date", "La fecha límite"], ["due_to", "t.due_date", "La fecha límite"]]; for (const [key, column, label] of ranges) { const value = dateValue(input[key], label); if (value) { clauses.push(`${column}${key.endsWith("_from") ? ">=" : "<="}?`); bindings.push(value); } }
-    if (search) { const like = search; clauses.push("(instr(lower(t.title),lower(?))>0 OR instr(lower(t.description),lower(?))>0 OR instr(lower(t.owner),lower(?))>0 OR instr(lower(t.tags),lower(?))>0 OR instr(lower(t.risk),lower(?))>0)"); bindings.push(like, like, like, like, like); }
-    const where = clauses.join(" AND "); const sort = ({ updated_desc: "t.updated_at DESC", scheduled_asc: "CASE WHEN t.scheduled_date='' THEN 1 ELSE 0 END,t.scheduled_date,t.scheduled_start_time,t.order_index", due_asc: "CASE WHEN t.due_date='' THEN 1 ELSE 0 END,t.due_date,t.order_index", manual: "t.order_index,t.updated_at DESC" } as Record<string, string>)[cleanText(input.sort) || "manual"]; if (!sort) throw new McpReadError("Orden de tareas inválido.");
-    const total = countOf(await query(`SELECT COUNT(*) total FROM home_tasks t WHERE ${where}`).bind(...bindings).first<{ total: number }>()); const result = await query(`SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE ${where} ORDER BY t.archived,t.done,${sort} LIMIT ? OFFSET ?`).bind(shared, shared, ...bindings, limit, offset).all<Row>(); const items = result.results.map(mapTask); return { scope: "shared_household", filters: { query: search, status, includeArchived: input.include_archived === true }, items, page: pagination(offset, limit, items.length, total) };
+    const { limit, offset } = page(input as PageInput);
+    const search = cleanText(input.query);
+    if (search.length > 200) throw new McpReadError("La búsqueda es demasiado larga.");
+    const rows = await query("SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE t.user_id=? ORDER BY t.order_index,t.id").bind(shared, shared, shared).all<Row>();
+    const allTasks = rows.results.map(mapTask);
+    const organization = await organizationState(allTasks);
+    const requestedMode = cleanText(input.organization_mode);
+    if (requestedMode && !["active", "strict", "next_actions"].includes(requestedMode)) throw new McpReadError("Modo de organización inválido.");
+    const mode = requestedMode === "active" || !requestedMode ? organization.mode : requestedMode as OrganizationMode;
+    const profileId = optionalId(input.profile_id, "El perfil");
+    const profile = organization.config.profiles[mode].find((entry) => entry.id === (profileId || (mode === organization.mode ? organization.config.activeProfileId[mode] : ""))) || organization.config.profiles[mode][0];
+    const ranked = mode === organization.mode && profile.id === organization.profile.id ? organization.flat : (() => {
+      const tree = organizeTaskTree({ tasks: allTasks as unknown as Task[], profile, mode, today: today(), financialAvailable: true });
+      const values: typeof organization.flat = [];
+      const visit = (nodes: typeof tree) => { for (const node of nodes) { values.push({ task: node.task as unknown as ReturnType<typeof mapTask>, reason: node.reason, metrics: node.metrics as unknown as Record<string, unknown> }); visit(node.children); } };
+      visit(tree); return values;
+    })();
+    const status = cleanText(input.status) || profile.filter.status;
+    if (!["open", "done", "all", "late"].includes(status)) throw new McpReadError("Estado de tarea inválido.");
+    const includeArchived = input.include_archived === true;
+    const showCompleted = typeof input.show_completed === "boolean" ? input.show_completed : profile.filter.showCompleted;
+    const queryText = search.toLowerCase();
+    const requestedArea = optionalId(input.area_id, "El área"), requestedProject = optionalId(input.project_id, "El proyecto"), requestedParent = optionalId(input.parent_id, "La tarea madre");
+    const requestedPriority = optionalId(input.priority, "La prioridad"), requestedEffort = optionalId(input.effort, "La complejidad"), owner = cleanText(input.owner);
+    if (owner.length > 160) throw new McpReadError("El responsable es demasiado largo.");
+    const ranges: Array<[string, "startDate" | "scheduledDate" | "dueDate", "from" | "to", string]> = [["start_from", "startDate", "from", "El inicio"], ["start_to", "startDate", "to", "El inicio"], ["scheduled_from", "scheduledDate", "from", "La fecha programada"], ["scheduled_to", "scheduledDate", "to", "La fecha programada"], ["due_from", "dueDate", "from", "La fecha límite"], ["due_to", "dueDate", "to", "La fecha límite"]];
+    const dateFilters = ranges.map(([key, field, direction, label]) => ({ field, direction, value: dateValue(input[key], label) })).filter((entry) => !!entry.value);
+    const effectiveContext = new Map<string, { areaId: string | null; projectId: string | null }>();
+    const byId = new Map(allTasks.map((task) => [task.id, task]));
+    const contextFor = (task: ReturnType<typeof mapTask>) => {
+      const cached = effectiveContext.get(task.id);
+      if (cached) return cached;
+      let context = { areaId: task.areaId, projectId: task.projectId };
+      if (task.parentId && (!context.areaId || !context.projectId)) {
+        const parent = byId.get(task.parentId);
+        if (parent) { const inherited = contextFor(parent); context = { areaId: context.areaId || inherited.areaId, projectId: context.projectId || inherited.projectId }; }
+      }
+      effectiveContext.set(task.id, context);
+      return context;
+    };
+    const favoritesOnly = typeof input.favorites_only === "boolean" ? input.favorites_only : profile.filter.favoritesOnly;
+    if (favoritesOnly && !organization.ready) throw new McpReadError("Los favoritos personales no están disponibles hasta instalar la actualización de preferencias de tareas.");
+    const areaIds = requestedArea ? [requestedArea] : profile.filter.areaIds, projectIds = requestedProject ? [requestedProject] : profile.filter.projectIds;
+    const filtered = ranked.filter(({ task }) => {
+      if (!includeArchived && task.archived) return false;
+      if (status === "open" && task.done || status === "done" && !task.done || status === "late" && (task.done || !task.dueDate || task.dueDate >= today())) return false;
+      if (status === "all" && !showCompleted && task.done) return false;
+      const context = contextFor(task);
+      if (areaIds.length && !areaIds.includes(context.areaId || "")) return false;
+      if (projectIds.length && !projectIds.includes(context.projectId || "")) return false;
+      if (requestedParent && task.parentId !== requestedParent) return false;
+      if (requestedPriority && task.priority !== requestedPriority || requestedEffort && task.effort !== requestedEffort) return false;
+      if (owner && !task.owner.toLowerCase().includes(owner.toLowerCase())) return false;
+      if (dateFilters.some(({ field, direction, value }) => direction === "from" ? task[field] < value : task[field] > value)) return false;
+      if (favoritesOnly && !organization.config.favorites.areaIds.includes(context.areaId || "") && !organization.config.favorites.projectIds.includes(context.projectId || "")) return false;
+      if (queryText && ![task.title, task.description, task.owner, task.tags.join(" "), task.risk].some((value) => value.toLowerCase().includes(queryText))) return false;
+      return true;
+    });
+    const legacySort = cleanText(input.sort);
+    if (legacySort && !["manual", "updated_desc", "scheduled_asc", "due_asc"].includes(legacySort)) throw new McpReadError("Orden de tareas inválido.");
+    const ordered = legacySort ? [...filtered].sort((a, b) => {
+      if (legacySort === "updated_desc") return b.task.updatedAt.localeCompare(a.task.updatedAt) || a.task.order - b.task.order || a.task.id.localeCompare(b.task.id);
+      if (legacySort === "scheduled_asc") return Number(!a.task.scheduledDate) - Number(!b.task.scheduledDate) || a.task.scheduledDate.localeCompare(b.task.scheduledDate) || a.task.scheduledStartTime.localeCompare(b.task.scheduledStartTime) || a.task.order - b.task.order || a.task.id.localeCompare(b.task.id);
+      if (legacySort === "due_asc") return Number(!a.task.dueDate) - Number(!b.task.dueDate) || a.task.dueDate.localeCompare(b.task.dueDate) || a.task.order - b.task.order || a.task.id.localeCompare(b.task.id);
+      return a.task.order - b.task.order || b.task.updatedAt.localeCompare(a.task.updatedAt) || a.task.id.localeCompare(b.task.id);
+    }) : filtered;
+    const selected = ordered.slice(offset, offset + limit), items = selected.map(({ task, reason, metrics }, index) => ({ ...task, organization: { mode, profileId: profile.id, rank: offset + index + 1, reason: legacySort ? `Orden explícito solicitado: ${legacySort}.` : reason, metrics: legacySort ? null : metrics, source: legacySort ? "requested_sort" : "saved_profile" } }));
+    const summaries = await taskFinancialSummaries(selected.map((entry) => entry.task as unknown as Task));
+    return { scope: "shared_household", filters: { query: search, status, includeArchived, areaIds, projectIds, favoritesOnly, organizationMode: mode, profileId: profile.id }, organization: { preferencesAvailable: organization.ready, mode, profileId: profile.id, profileName: profile.name, sort: legacySort || null }, items: items.map((task) => ({ ...task, taskFinancialSummary: summaries.get(task.id) })), page: pagination(offset, limit, items.length, filtered.length) };
   };
 
   const listTaskRelations = async (input: Record<string, unknown>) => {
@@ -391,10 +532,11 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const { limit, offset } = page(input as PageInput);
     const taskRows = await query("SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE t.user_id=? ORDER BY t.order_index,t.id").bind(shared, shared, shared).all<Row>();
     const byId = new Map(taskRows.results.map((row) => [String(row.id), row]));
+    const all = taskRows.results.map(mapTask);
+    const organization = await organizationState(all);
     const root = byId.get(taskId);
     if (!root) throw new McpReadError("Tarea no encontrada en el espacio compartido.", "not_found");
     if (relation === "hierarchy") {
-      const all = taskRows.results.map(mapTask);
       const mapped = new Map(all.map((task) => [task.id, task]));
       const withContext = (task: ReturnType<typeof mapTask>) => {
         let cursor = task;
@@ -427,8 +569,8 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       const queue: Array<{ id: string; depth: number }> = [{ id: taskId, depth: 0 }];
       while (queue.length) {
         const current = queue.shift()!;
-        for (const child of all.filter((item) => item.parentId === current.id).sort((a, b) => a.order - b.order)) {
-          descendants.push({ task: child, depth: current.depth + 1 });
+        for (const child of organization.children.get(current.id) || []) {
+          descendants.push({ task: child as unknown as ReturnType<typeof mapTask>, depth: current.depth + 1 });
           queue.push({ id: child.id, depth: current.depth + 1 });
         }
       }
@@ -446,10 +588,9 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     }
     const table = relation === "children" ? "home_tasks" : relation === "notes" ? "home_notes" : "home_movements";
     const where = relation === "children" ? "parent_id=? AND user_id=?" : "task_id=? AND user_id=?";
-    const total = countOf(await query(`SELECT COUNT(*) total FROM ${table} WHERE ${where}`).bind(taskId, shared).first<{ total: number }>());
+    const total = relation === "children" ? (organization.children.get(taskId) || []).length : countOf(await query(`SELECT COUNT(*) total FROM ${table} WHERE ${where}`).bind(taskId, shared).first<{ total: number }>());
     if (relation === "children") {
-      const rows = await query("SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE t.parent_id=? AND t.user_id=? ORDER BY t.order_index,t.id LIMIT ? OFFSET ?").bind(shared, shared, taskId, shared, limit, offset).all<Row>();
-      const items = rows.results.map(mapTask);
+      const items = (organization.children.get(taskId) || []).slice(offset, offset + limit);
       return { scope: "shared_household", taskId, relation, items, page: pagination(offset, limit, items.length, total) };
     }
     const select = relation === "notes" ? "id,text,author,created_at,updated_at" : "id,amount,description,date,created_at";
@@ -464,6 +605,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const { limit, offset } = page(input as PageInput);
     const rows = await query("SELECT t.*,a.name area_name,p.name project_name FROM home_tasks t LEFT JOIN home_areas a ON a.id=t.area_id AND a.scope_id=? LEFT JOIN home_projects p ON p.id=t.project_id AND p.scope_id=? WHERE t.user_id=? ORDER BY t.order_index,t.id").bind(shared, shared, shared).all<Row>();
     const tasks = rows.results.map(mapTask);
+    const organization = await organizationState(tasks);
     const byId = new Map(tasks.map((task) => [task.id, task]));
     const task = byId.get(taskId);
     if (!task) throw new McpReadError("Tarea no encontrada en el espacio compartido.", "not_found");
@@ -494,13 +636,13 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       ancestors.unshift(withContext(parent));
       parentId = parent.parentId;
     }
-    const directChildren = tasks.filter((candidate) => candidate.parentId === taskId).sort((a, b) => a.order - b.order);
+    const directChildren = organization.children.get(taskId) || [];
     const descendants: Array<{ task: ReturnType<typeof mapTask>; depth: number }> = [];
     const queue: Array<{ id: string; depth: number }> = [{ id: taskId, depth: 0 }];
     while (queue.length) {
       const current = queue.shift()!;
-      for (const child of tasks.filter((candidate) => candidate.parentId === current.id).sort((a, b) => a.order - b.order)) {
-        descendants.push({ task: child, depth: current.depth + 1 });
+      for (const child of organization.children.get(current.id) || []) {
+        descendants.push({ task: child as unknown as ReturnType<typeof mapTask>, depth: current.depth + 1 });
         queue.push({ id: child.id, depth: current.depth + 1 });
       }
     }
@@ -520,7 +662,9 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const dateDiscrepancies = taskDateDiscrepancies(tasks).filter((issue) => issue.parentId === taskId || issue.childId === taskId);
     const notes = notesResult.results.map((row) => ({ id: String(row.id), text: String(row.text), author: String(row.author || ""), createdAt: String(row.created_at), updatedAt: String(row.updated_at) }));
     const movements = movementResult.results.map((row) => ({ id: String(row.id), amount: Number(row.amount || 0), description: String(row.description || ""), date: String(row.date), createdAt: String(row.created_at) }));
-    return { scope: "shared_household", task: { ...withContext(task), dateDiscrepancies }, relationships: { parent: ancestors.at(-1) || null, ancestors, children: directChildren.slice(0, MAX_DETAIL_ITEMS).map(withContext), descendants: selectedDescendants, dependencies, notes, movements, pagination: { children: pagination(0, MAX_DETAIL_ITEMS, Math.min(directChildren.length, MAX_DETAIL_ITEMS), directChildren.length), descendants: pagination(offset, limit, selectedDescendants.length, descendants.length), dependencies: pagination(0, MAX_DETAIL_ITEMS, dependencies.length, dependencyIds.length), notes: pagination(0, 20, notes.length, countOf(noteCount)), movements: pagination(0, 20, movements.length, countOf(movementCount)) } }, ownerFinancialSummary: { transactionCount: Number(financial?.total || 0), spentMinor: Number(financial?.spent_minor || 0), latestMovementOn: nullableString(financial?.latest_on) } };
+    const financialSummary = (await taskFinancialSummaries([task])).get(taskId);
+    const organizationNode = organization.nodeById.get(taskId);
+    return { scope: "shared_household", task: { ...withContext(task), dateDiscrepancies, taskFinancialSummary: financialSummary, organization: organizationNode ? { mode: organization.mode, profileId: organization.profile.id, profileName: organization.profile.name, rank: organization.flat.findIndex((entry) => entry.task.id === taskId) + 1, reason: organizationNode.reason, metrics: organizationNode.metrics } : null }, relationships: { parent: ancestors.at(-1) || null, ancestors, children: directChildren.slice(0, MAX_DETAIL_ITEMS).map((child) => withContext(child as unknown as ReturnType<typeof mapTask>)), descendants: selectedDescendants, dependencies, notes, movements, pagination: { children: pagination(0, MAX_DETAIL_ITEMS, Math.min(directChildren.length, MAX_DETAIL_ITEMS), directChildren.length), descendants: pagination(offset, limit, selectedDescendants.length, descendants.length), dependencies: pagination(0, MAX_DETAIL_ITEMS, dependencies.length, dependencyIds.length), notes: pagination(0, 20, notes.length, countOf(noteCount)), movements: pagination(0, 20, movements.length, countOf(movementCount)) } }, ownerFinancialSummary: { transactionCount: Number(financial?.total || 0), spentMinor: financialSummary?.availability === "available" ? financialSummary.executedMinor : Number(financial?.spent_minor || 0), latestMovementOn: nullableString(financial?.latest_on) } };
   };
 
   const listAreas = async (input: Record<string, unknown>) => { const { limit, offset } = page(input as PageInput); const search = cleanText(input.query); const clauses = ["a.scope_id=?"]; const bindings: unknown[] = [shared]; if (search) { if (search.length > 200) throw new McpReadError("La búsqueda es demasiado larga."); clauses.push("(instr(lower(a.name),lower(?))>0 OR instr(lower(a.color),lower(?))>0)"); const like = search; bindings.push(like, like); } const where = clauses.join(" AND "); const total = countOf(await query(`SELECT COUNT(*) total FROM home_areas a WHERE ${where}`).bind(...bindings).first<{ total: number }>()); const rows = await query(`SELECT a.*,(SELECT COUNT(*) FROM home_projects p WHERE p.scope_id=a.scope_id AND p.area_id=a.id) project_count,(SELECT COUNT(*) FROM home_tasks t WHERE t.user_id=a.scope_id AND t.area_id=a.id) task_count,(SELECT COUNT(*) FROM calendar_events e WHERE e.owner_id=? AND e.area_id=a.id) event_count FROM home_areas a WHERE ${where} ORDER BY a.order_index,a.name LIMIT ? OFFSET ?`).bind(ownerId, ...bindings, limit, offset).all<Row>(); const items = rows.results.map(mapArea); return { scope: "shared_household", items, page: pagination(offset, limit, items.length, total) }; };
@@ -709,7 +853,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       query("SELECT COUNT(*) total FROM finance_obligation_occurrences WHERE owner_id=? AND due_date>=? AND due_date<?").bind(ownerId, `${previousMonth(month)}-01`, `${month}-01`).first<Row>(),
     ]);
     const [taskRows, taskAllocationRows, taskSpendRows] = taskFinanceReady ? await Promise.all([
-      query(`SELECT id,title,scheduled_date,done,archived,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending,${taskSpaceReady ? "finance_space_id" : "NULL AS finance_space_id"} FROM home_tasks WHERE user_id=? AND estimated_expense_minor IS NOT NULL`).bind(shared).all<Row>(),
+      query("SELECT * FROM home_tasks WHERE user_id=? AND estimated_expense_minor IS NOT NULL").bind(shared).all<Row>(),
       query(`SELECT l.id allocation_id,l.task_id,l.budget_id,l.amount_minor,b.month,b.category_id,b.concept_id,${taskSpaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=?`).bind(ownerId).all<Row>(),
       query("SELECT id,task_id,occurred_on,amount_minor,recharge_tax_minor FROM finance_transactions WHERE owner_id=? AND type='expense' AND status='confirmed' AND occurred_on<=?").bind(ownerId, today()).all<Row>(),
     ]) : [{ results: [] as Row[] }, { results: [] as Row[] }, { results: [] as Row[] }];
@@ -722,22 +866,20 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       if(lines.length){for(const line of lines)addTaskSpend(line.task_id,monthValue,Number(line.amount_minor||0));addTaskSpend(row.task_id,monthValue,Number(row.recharge_tax_minor||0));}
       else addTaskSpend(row.task_id,monthValue,Number(row.amount_minor||0)+Number(row.recharge_tax_minor||0));
     }
-    const taskForecasts = taskRows.results.flatMap((task) => {
-      const taskId = String(task.id), estimateMinor = Number(task.estimated_expense_minor || 0), spentMinor = spentByTask.get(taskId) || 0;
-      const scheduledDate = String(task.scheduled_date || ""), scheduledMonth = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(scheduledDate) ? scheduledDate.slice(0, 7) : null;
-      const links = taskAllocationRows.results.filter((link) => String(link.task_id) === taskId).map((link) => ({ id: String(link.allocation_id), budgetId: String(link.budget_id), taskId, amountMinor: Number(link.amount_minor || 0), month: String(link.month), categoryId: String(link.category_id), conceptId: nullableString(link.concept_id), spaceId: nullableString(link.space_id) }));
-      const adjustmentPending = taskBudgetAdjustmentPending({ id: taskId, scheduledDate, estimatedExpenseMinor: estimateMinor, expenseCategoryId: nullableString(task.expense_category_id), expenseConceptId: nullableString(task.expense_concept_id), financeSpaceId: taskSpaceReady ? nullableString(task.finance_space_id) : null, expenseAdjustmentPending: bool(task.expense_adjustment_pending) }, links, { spendByMonth: new Map([...spentByTaskMonth.entries()].filter(([key]) => key.startsWith(`${taskId}|`)).map(([key, amount]) => [key.slice(taskId.length + 1), amount])), deriveFromLinks: false });
-      if ((bool(task.archived) || bool(task.done)) && !adjustmentPending) return [];
-      if (scheduledMonth !== month || (categoryId && String(task.expense_category_id || "") !== categoryId)) return [];
-      const remainingMinor = bool(task.archived) || bool(task.done) ? 0 : Math.max(0, estimateMinor - spentMinor);
-      const eligible = links.filter((link) => (!taskSpaceReady || (link.spaceId || "") === (nullableString(task.finance_space_id) || "")) && (!task.expense_category_id || link.categoryId === String(task.expense_category_id)) && (!task.expense_concept_id || (link.conceptId || "") === String(task.expense_concept_id)) && (!scheduledMonth || link.month === scheduledMonth));
-      const byMonth = new Map<string, number>();
-      for (const link of eligible) byMonth.set(link.month, (byMonth.get(link.month) || 0) + link.amountMinor);
-      const coveredRemainingMinor = Math.min(remainingMinor, [...byMonth].reduce((sum, [linkedMonth, assigned]) => sum + Math.max(0, assigned - (spentByTaskMonth.get(`${taskId}|${linkedMonth}`) || 0)), 0));
-      const unbudgetedMinor = Math.max(0, remainingMinor - coveredRemainingMinor);
-      if (unbudgetedMinor <= 0 && !adjustmentPending) return [];
-      return [{ taskId, title: String(task.title), month: scheduledMonth, categoryId: nullableString(task.expense_category_id), conceptId: nullableString(task.expense_concept_id), financeSpaceId: taskSpaceReady ? nullableString(task.finance_space_id) : null, estimateMinor, spentMinor, remainingMinor, coveredRemainingMinor, unbudgetedMinor, adjustmentPending, allocationIds: links.map((link) => ({ allocationId: link.id, budgetId: link.budgetId, month: link.month, amountMinor: link.amountMinor })) }];
-    });
+    const forecastTasks: Task[] = taskRows.results.map((task) => ({
+      id: String(task.id), parentId: nullableString(task.parent_id), title: String(task.title || ""), description: String(task.description || ""), priority: String(task.priority || "P"), effort: String(task.effort || "media"), owner: String(task.owner || ""),
+      areaId: nullableString(task.area_id), projectId: nullableString(task.project_id), startDate: String(task.start_date || ""), scheduledDate: String(task.scheduled_date || ""), scheduledStartTime: String(task.scheduled_start_time || ""), scheduledEndTime: String(task.scheduled_end_time || ""), dueDate: String(task.due_date || ""), createdAt: nullableString(task.created_at), updatedAt: String(task.updated_at || ""), completedAt: nullableString(task.completed_at),
+      done: bool(task.done), archived: bool(task.archived), estimate: task.estimate == null || task.estimate === "" ? null : Number(task.estimate), estimatedExpenseMinor: task.estimated_expense_minor == null ? null : Number(task.estimated_expense_minor), expenseCategoryId: nullableString(task.expense_category_id), expenseConceptId: nullableString(task.expense_concept_id), financeSpaceId: taskSpaceReady ? nullableString(task.finance_space_id) : null, expenseAdjustmentPending: bool(task.expense_adjustment_pending), actual: task.actual == null || task.actual === "" ? null : Number(task.actual), dependencies: jsonStrings(task.dependencies), tags: jsonStrings(task.tags), risk: String(task.risk || ""), order: Number(task.order_index || 0),
+    }));
+    const taskAllocations: FinanceTaskBudgetAllocation[] = taskAllocationRows.results.map((link) => ({ id: String(link.allocation_id), taskId: String(link.task_id), budgetId: String(link.budget_id), amountMinor: Number(link.amount_minor || 0), month: String(link.month), categoryId: String(link.category_id), conceptId: nullableString(link.concept_id), spaceId: nullableString(link.space_id) }));
+    const taskForecastResult = deriveTaskForecasts({ tasks: forecastTasks, taskSpend: Object.fromEntries(spentByTask), taskSpendByMonth: Object.fromEntries(spentByTaskMonth), allocations: taskAllocations, month });
+    const taskById = new Map(forecastTasks.map((task) => [task.id, task]));
+    const taskForecasts = taskForecastResult.forecasts.filter((forecast) => !categoryId || forecast.categoryId === categoryId).map((forecast) => ({
+      ...forecast,
+      title: taskById.get(forecast.taskId)?.title || "Tarea",
+      financeSpaceId: taskSpaceReady ? taskById.get(forecast.taskId)?.financeSpaceId || null : null,
+      allocationIds: taskAllocations.filter((link) => link.taskId === forecast.taskId).map((link) => ({ allocationId: link.id, budgetId: link.budgetId, month: link.month, amountMinor: link.amountMinor })),
+    }));
     const asOf = today();
     const balanceTransactions = transactions.results.map((row) => ({ type: String(row.type), accountId: String(row.account_id || ""), destinationAccountId: nullableString(row.destination_account_id), amountMinor: Number(row.amount_minor || 0), feeMinor: Number(row.fee_minor || 0), rechargeTaxMinor: Number(row.recharge_tax_minor || 0), occurredOn: String(row.occurred_on), status: String(row.status) }));
     const accountBalances = accounts.results.map((row) => ({ id: String(row.id), type: String(row.type), archived: bool(row.archived), balanceMinor: calculateAccountBalance(String(row.id), Number(row.opening_balance_minor || 0), String(row.opening_balance_date), asOf, balanceTransactions) }));
@@ -1132,7 +1274,8 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const result: Record<string, unknown> = { scope: "owner_private", sections: [] };
     if (section === "all" || section === "home") {
       const workspace = await query("SELECT user_id,budget_limit,sort_mode,created_at,updated_at FROM home_workspaces WHERE user_id=?").bind(shared).first<Row>();
-      result.home = workspace ? { scope: "shared_household", budgetLimit: workspace.budget_limit == null || workspace.budget_limit === "" ? null : Number(workspace.budget_limit), sort: String(workspace.sort_mode || "manual"), createdAt: nullableString(workspace.created_at), updatedAt: nullableString(workspace.updated_at) } : null;
+      const organization = await taskOrganizationConfig();
+      result.home = { scope: "shared_household", budgetLimit: workspace?.budget_limit == null || workspace?.budget_limit === "" ? null : Number(workspace.budget_limit), sort: String(workspace?.sort_mode || "manual"), createdAt: nullableString(workspace?.created_at), updatedAt: nullableString(workspace?.updated_at), taskOrganization: { available: organization.ready, activeMode: organization.config.activeMode, activeProfileId: organization.config.activeProfileId, profiles: organization.config.profiles, favorites: organization.config.favorites } };
       (result.sections as string[]).push("home");
     }
     if (section === "all" || section === "finance") {

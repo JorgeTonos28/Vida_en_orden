@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     } else {
       actionResult = await action(user, userName(request), body, { financeUnlocked: access.financeUnlocked }, member.homeScopeId);
     }
-    const [home, v2] = await Promise.all([stateFor(member.homeScopeId), v2StateFor(user, {}, member.homeScopeId)]);
+    const [home, v2] = await Promise.all([stateFor(member.homeScopeId, member.tenantId), v2StateFor(user, {}, member.homeScopeId)]);
     const safeActionResult = !access.financeUnlocked && actionResult && typeof actionResult === "object" && "warning" in actionResult
       ? { warning: "El cambio se guardó parcialmente para conservar la integridad de los registros vinculados." }
       : actionResult;

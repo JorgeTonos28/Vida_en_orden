@@ -45,6 +45,33 @@ function siteV18Database() {
   return fixture;
 }
 
+test("el inspector D1 v31 reutiliza las columnas por tabla y prepara solo home_user_preferences", async () => {
+  const fixture = testDatabase(31);
+  try {
+    let pragmaCount = 0;
+    const database = {
+      prepare(sql: string) {
+        if (sql.startsWith("PRAGMA table_info")) pragmaCount++;
+        return fixture.database.prepare(sql);
+      },
+    } as unknown as Parameters<typeof inspectMcpSchema>[0];
+    const actualTables = new Set((fixture.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(row => row.name));
+    const expectedTables = new Set([
+      ...BUSINESS_TABLES.map(table => table.name),
+      ...MCP_SCHEMA_MANIFEST.objects.filter(object => object.type === "table").map(object => object.name),
+      ...MCP_SCHEMA_MANIFEST.columnTargets.map(target => target.table),
+      ...MCP_SCHEMA_MANIFEST.steps.filter(step => step.kind === "add_column").map(step => step.table),
+    ].filter(name => actualTables.has(name)));
+    const plan = await inspectMcpSchema(database);
+    assert.equal(pragmaCount, expectedTables.size, "Each existing table must be inspected once, not once per manifest rule.");
+    assert.equal(plan.compatible, true, JSON.stringify(plan.conflicts));
+    assert.equal(plan.ready, false);
+    assert.equal(plan.manifestVersion, 32);
+    assert.deepEqual(plan.missing, [{ kind: "create", name: "home_user_preferences" }]);
+    assert.deepEqual(plan.conflicts, []);
+  } finally { fixture.close(); }
+});
+
 async function businessSnapshot(fixture: ReturnType<typeof sitePhase2Database>) {
   const result: Record<string, unknown[]> = {};
   const additiveColumns = new Map<string, Set<string>>();
@@ -155,7 +182,7 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
   } finally { fixture.close(); }
 });
 
-test("the authenticated additive installer upgrades synthetic v21 through v31 atomically and preserves finance", async () => {
+test("the authenticated additive installer upgrades synthetic v21 through v32 atomically and preserves finance", async () => {
   const fixture = testDatabase(21);
   try {
     fixture.sqlite.prepare("UPDATE mcp_schema_installation SET manifest_version=21,manifest_digest=? WHERE id=1").run("98dab0a324a2ffbcc027b7b9f04fca8333b5c4a90b8816c6bbb2cbbba7b5277f");
@@ -183,7 +210,7 @@ test("the authenticated additive installer upgrades synthetic v21 through v31 at
     const installed = await installMcpSchema(fixture.database, actor, 1_800_000_000_001, (await inspectMcpSchema(fixture.database)).schemaDigest);
     assert.equal(installed.status, "installed");
     assert.equal(installed.inspection.ready, true);
-    assert.deepEqual([installed.inspection.marker?.manifest_version, installed.inspection.marker?.manifest_digest], [31, MCP_SCHEMA_MANIFEST.digest]);
+    assert.deepEqual([installed.inspection.marker?.manifest_version, installed.inspection.marker?.manifest_digest], [32, MCP_SCHEMA_MANIFEST.digest]);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name LIKE 'privacy_%'").get()?.total, 7);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND (name GLOB 'notification_*' OR name='notifications')").get()?.total, 4);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ('app_users','app_user_invites','app_access_audit')").get()?.total, 3);
@@ -338,8 +365,8 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     const response = await post(headers, { action: "install", manifestVersion: refreshedPlan.manifestVersion, manifestDigest: refreshedPlan.manifestDigest, schemaDigest: refreshedPlan.schemaDigest });
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     assert.equal((await response.json() as { ready: boolean }).ready, true);
-    assert.equal(MCP_SCHEMA_MANIFEST.version, 31);
-    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 512);
+    assert.equal(MCP_SCHEMA_MANIFEST.version, 32);
+    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 513);
     assert.equal(MCP_BUSINESS_WRITES_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID, null);

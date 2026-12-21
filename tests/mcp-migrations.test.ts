@@ -14,7 +14,7 @@ test("schema ORM, manifiesto de negocio y journal cubren todas las migraciones/t
   const declared=Object.values(schema).filter(value=>is(value,SQLiteTable)).map(table=>getTableConfig(table));
   assert.deepEqual(actual.sort(),declared.map(table=>table.name).sort());
   for(const table of declared){const columns=f.sqlite.prepare(`PRAGMA table_info(${table.name})`).all().map(row=>({name:String(row.name),type:String(row.type).toLowerCase()}));assert.deepEqual(columns.sort((a,b)=>a.name.localeCompare(b.name)),table.columns.map(column=>({name:column.name,type:column.getSQLType()})).sort((a,b)=>a.name.localeCompare(b.name)),table.name);}
-  const accessAdministrationTables = new Set(["app_users", "app_user_invites", "app_access_audit"]);
+  const accessAdministrationTables = new Set(["app_users", "app_user_invites", "app_access_audit", "home_user_preferences"]);
   assert.deepEqual(actual.filter(name=>!name.startsWith("mcp_")&&!name.startsWith("privacy_")&&!name.startsWith("notification_")&&name!=="notifications"&&!accessAdministrationTables.has(name)).sort(),BUSINESS_TABLES.map(t=>t.name).sort());
   const snapshot=readdirSync(new URL("../drizzle/meta/",import.meta.url)).filter(file=>/^\d{4}_snapshot\.json$/.test(file)).sort().at(-1)!;
   const latest=JSON.parse(readFileSync(new URL(`../drizzle/meta/${snapshot}`,import.meta.url),"utf8")) as {tables:Record<string,{columns:Record<string,{default?:string|number}>}>};

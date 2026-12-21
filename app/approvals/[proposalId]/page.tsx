@@ -1,2 +1,2 @@
 import ApprovalClient from "./approval-client";
-export default async function ApprovalPage({params}:{params:Promise<{proposalId:string}>}) { const {proposalId}=await params; return <ApprovalClient proposalId={proposalId}/>; }
+export default async function ApprovalPage({params,searchParams}:{params:Promise<{proposalId:string}>;searchParams:Promise<{revision?:string}>}) { const [{proposalId},{revision:rawRevision}]=await Promise.all([params,searchParams]); const revision=rawRevision&&/^\d{1,9}$/.test(rawRevision)?Number(rawRevision):undefined; return <ApprovalClient proposalId={proposalId} revision={revision}/>; }

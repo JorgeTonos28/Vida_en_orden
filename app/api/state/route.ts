@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     if (!privacy.appUnlocked) return privacyJson({ error: "app_locked", message: "Desbloquea la aplicación para continuar." }, 423);
     await ensureSeed(member.homeScopeId);
     const useDefaultFinanceSpace = new URL(request.url).searchParams.get("app_open") === "1";
-    const [home, v2] = await Promise.all([stateFor(member.homeScopeId), v2StateFor(member.tenantId, { useDefaultFinanceSpace }, member.homeScopeId)]);
+    const [home, v2] = await Promise.all([stateFor(member.homeScopeId, member.tenantId), v2StateFor(member.tenantId, { useDefaultFinanceSpace }, member.homeScopeId)]);
     const state = { ...home, ...v2 };
     return privacyJson(privacy.financeUnlocked ? state : withoutFinancialAccess(state as unknown as AppData));
   } catch (error) {

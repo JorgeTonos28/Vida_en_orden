@@ -1,5 +1,14 @@
 # Roadmap de Vida en Orden
 
+## Cierre técnico pendiente de esquema v32 — 20 de diciembre de 2026
+
+- La v109 de #55/#71/#73 está publicada desde la fuente privada exacta. D1 continúa en v31 y el pin MCP sigue en v108; las escrituras de negocio permanecen cerradas.
+- La inspección autenticada del esquema dio un plan compatible para crear únicamente `home_user_preferences`. El retraso de UI provenía de lecturas de columnas repetidas y seriales; el checkout de trabajo deduplica y limita su concurrencia, y la pantalla ofrece un error recuperable tras 30 segundos.
+- La ruta de exportación v109 tenía dos escrituras incidentales (`ensureSeed` y marcas de sesión/dispositivo). Se prepara una corrección aislada de solo lectura. No se ha solicitado el respaldo productivo con la versión insegura ni se presenta como snapshot integral.
+- La compuerta anterior no modelaba que v109 ya desplegó el manifiesto v32 mientras D1 sigue en v31 y el pin v108 mantiene las escrituras cerradas. Se añadió al verificador un caso estrecho que exige el baseline exacto, el plan pendiente completo y MCP cerrado; no autoriza DDL.
+- Se requieren: publicar la corrección mínima para poder generar un respaldo lógico actual; validar su hash, cobertura, conteos, referencias y límites; presentar y recibir una autorización separada para el plan v32; aplicar solo la tabla autorizada; verificar el marcador/esquema; alinear el pin y renovar R1/R2. No se ejecutó DDL ni se alteraron datos reales.
+- La lista de trabajos y decisiones por issue sigue en [ISSUES_55_71_73_ORGANIZATION_APPROVAL_FINANCIAL_MCP.md](ISSUES_55_71_73_ORGANIZATION_APPROVAL_FINANCIAL_MCP.md); el hallazgo del exportador se documenta en [ISSUE_76_BACKUP_EXPORT_READONLY.md](ISSUE_76_BACKUP_EXPORT_READONLY.md).
+
 ## Auditoría UX de Compras · 10 de diciembre de 2026
 
 - Se continúa el issue abierto #31. La auditoría detectó que “Productos y opciones” filtraba solo productos sin categoría, el historial visual mostraba únicamente 12 observaciones y listas/carrito no exponían estimaciones por establecimiento y presentación.

@@ -13,6 +13,140 @@ export type TaskForecast = {
   adjustmentPending: boolean;
 };
 
+export type TaskFinancialSummary = {
+  availability: "available" | "unknown" | "not_authorized";
+  reason: string | null;
+  currency: "DOP";
+  unit: "minor";
+  period: string | null;
+  estimateMinor: number | null;
+  assignedEligibleMinor: number | null;
+  effectiveCoveredMinor: number | null;
+  executedMinor: number | null;
+  budgetRemainderMinor: number | null;
+  estimatedRemainderMinor: number | null;
+  uncoveredEstimateMinor: number | null;
+  deviationMinor: number | null;
+  coverageStatus: "not_estimated" | "zero_estimate" | "uncovered" | "partial" | "covered" | "over_estimate" | "unknown";
+  review: { status: "clear" | "pending" | "unknown"; reason: string | null };
+  classification: { categoryId: string | null; conceptId: string | null; financeSpaceId: string | null };
+  allocations: Array<{
+    allocationId: string;
+    budgetId: string;
+    month: string;
+    amountMinor: number;
+    eligible: boolean;
+    reason: string | null;
+  }>;
+};
+
+const taskMonth = (scheduledDate: string) => /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(scheduledDate) ? scheduledDate.slice(0, 7) : null;
+
+function spendForMonth(taskId: string, month: string, spendByMonth: Record<string, number>) {
+  return Math.max(0, spendByMonth[`${taskId}|${month}`] || 0);
+}
+
+function allocationEligibility(task: Pick<Task, "id" | "scheduledDate" | "expenseCategoryId" | "expenseConceptId" | "financeSpaceId">, allocation: FinanceTaskBudgetAllocation) {
+  const period = taskMonth(task.scheduledDate);
+  if ((allocation.spaceId || null) !== (task.financeSpaceId || null)) return "otro espacio financiero";
+  if (period && allocation.month !== period) return "otro período presupuestario";
+  if (task.expenseCategoryId && allocation.categoryId !== task.expenseCategoryId) return "otra partida";
+  if (task.expenseConceptId && allocation.conceptId !== task.expenseConceptId) return "otro concepto";
+  return null;
+}
+
+function deriveCoverage(task: Task, allocations: FinanceTaskBudgetAllocation[], taskSpendMinor: number, taskSpendByMonth: Record<string, number>) {
+  const links = allocations.filter((item) => item.taskId === task.id && item.amountMinor > 0);
+  const period = taskMonth(task.scheduledDate);
+  const eligible = links.filter((item) => !allocationEligibility(task, item));
+  const assignedEligibleMinor = eligible.reduce((sum, item) => sum + item.amountMinor, 0);
+  const assignedByMonth = new Map<string, number>();
+  for (const item of eligible) assignedByMonth.set(item.month, (assignedByMonth.get(item.month) || 0) + item.amountMinor);
+  const budgetRemainderMinor = [...assignedByMonth].reduce((sum, [month, assigned]) => sum + Math.max(0, assigned - spendForMonth(task.id, month, taskSpendByMonth)), 0);
+  const estimateMinor = task.estimatedExpenseMinor;
+  const executedMinor = Math.max(0, taskSpendMinor || 0);
+  const estimatedRemainderMinor = estimateMinor === null ? null : Math.max(0, estimateMinor - executedMinor);
+  const effectiveCoveredMinor = estimatedRemainderMinor === null ? null : Math.min(estimatedRemainderMinor, budgetRemainderMinor);
+  const uncoveredEstimateMinor = estimatedRemainderMinor === null || effectiveCoveredMinor === null
+    ? null
+    : Math.max(0, estimatedRemainderMinor - effectiveCoveredMinor);
+  const spendByMonth = new Map(Object.entries(taskSpendByMonth)
+    .filter(([key]) => key.startsWith(`${task.id}|`))
+    .map(([key, amount]) => [key.slice(task.id.length + 1), amount]));
+  const adjustmentPending = taskBudgetAdjustmentPending(task, links, { spendByMonth });
+  const staleReasons = [...new Set(links.map((item) => allocationEligibility(task, item)).filter((reason) => reason !== null))];
+  const reviewReason = !adjustmentPending ? null
+    : staleReasons.length ? `Revisar asignaciones por ${staleReasons.join(", ")}.`
+      : task.done || task.archived ? "La tarea está cerrada y conserva una porción superior al gasto ejecutado del período."
+        : "La tarea mantiene una revisión presupuestaria pendiente.";
+  const deviationMinor = estimateMinor === null ? null : executedMinor - estimateMinor;
+  const coverageStatus: TaskFinancialSummary["coverageStatus"] = estimateMinor === null ? "not_estimated"
+    : estimateMinor === 0 ? "zero_estimate"
+      : deviationMinor !== null && deviationMinor > 0 ? "over_estimate"
+        : effectiveCoveredMinor === 0 ? "uncovered"
+          : (uncoveredEstimateMinor || 0) > 0 ? "partial" : "covered";
+  return {
+    period,
+    estimateMinor,
+    assignedEligibleMinor,
+    effectiveCoveredMinor,
+    executedMinor,
+    budgetRemainderMinor,
+    estimatedRemainderMinor,
+    uncoveredEstimateMinor,
+    deviationMinor,
+    coverageStatus,
+    adjustmentPending,
+    reviewReason,
+    allocations: links.map((item) => {
+      const reason = allocationEligibility(task, item);
+      return { allocationId: item.id, budgetId: item.budgetId, month: item.month, amountMinor: item.amountMinor, eligible: !reason, reason };
+    }),
+  };
+}
+
+/**
+ * Shared read model for the task detail UI and owner-authorized MCP reads.
+ * Values are integer minor units; zero remains a measured zero and null means
+ * the source is unavailable or no estimate exists, as indicated by status.
+ */
+export function deriveTaskFinancialSummary(input: {
+  task: Task;
+  allocations: FinanceTaskBudgetAllocation[];
+  taskSpendMinor: number;
+  taskSpendByMonth: Record<string, number>;
+  financeAvailable?: boolean;
+  authorized?: boolean;
+}): TaskFinancialSummary {
+  const classification = {
+    categoryId: input.task.expenseCategoryId || null,
+    conceptId: input.task.expenseConceptId || null,
+    financeSpaceId: input.task.financeSpaceId || null,
+  };
+  if (input.authorized === false) return {
+    availability: "not_authorized", reason: "La información financiera requiere acceso autorizado del propietario.", currency: "DOP", unit: "minor", period: null,
+    estimateMinor: null, assignedEligibleMinor: null, effectiveCoveredMinor: null, executedMinor: null, budgetRemainderMinor: null,
+    estimatedRemainderMinor: null, uncoveredEstimateMinor: null, deviationMinor: null, coverageStatus: "unknown",
+    review: { status: "unknown", reason: null }, classification: { categoryId: null, conceptId: null, financeSpaceId: null }, allocations: [],
+  };
+  if (input.financeAvailable === false) return {
+    availability: "unknown", reason: "El esquema de planificación financiera de tareas no está disponible.", currency: "DOP", unit: "minor", period: taskMonth(input.task.scheduledDate),
+    estimateMinor: input.task.estimatedExpenseMinor, assignedEligibleMinor: null, effectiveCoveredMinor: null, executedMinor: null, budgetRemainderMinor: null,
+    estimatedRemainderMinor: null, uncoveredEstimateMinor: null, deviationMinor: null, coverageStatus: "unknown",
+    review: { status: "unknown", reason: null }, classification, allocations: [],
+  };
+  const derived = deriveCoverage(input.task, input.allocations, input.taskSpendMinor, input.taskSpendByMonth);
+  return {
+    availability: "available", reason: null, currency: "DOP", unit: "minor", period: derived.period,
+    estimateMinor: derived.estimateMinor, assignedEligibleMinor: derived.assignedEligibleMinor,
+    effectiveCoveredMinor: derived.effectiveCoveredMinor, executedMinor: derived.executedMinor,
+    budgetRemainderMinor: derived.budgetRemainderMinor, estimatedRemainderMinor: derived.estimatedRemainderMinor,
+    uncoveredEstimateMinor: derived.uncoveredEstimateMinor, deviationMinor: derived.deviationMinor,
+    coverageStatus: derived.coverageStatus, review: { status: derived.adjustmentPending ? "pending" : "clear", reason: derived.reviewReason },
+    classification, allocations: derived.allocations,
+  };
+}
+
 /**
  * Derive the review marker from the current schedule and its stored allocations.
  * Partial allocations are valid: the unbudgeted remainder remains available
@@ -68,33 +202,16 @@ export function deriveTaskForecasts(input: {
   const forecasts: TaskForecast[] = [];
   for (const task of input.tasks) {
     const links = input.allocations.filter((item) => item.taskId === task.id);
-    const adjustmentPending = taskBudgetAdjustmentPending(task, links);
+    const derived = deriveCoverage(task, links, input.taskSpend[task.id] || 0, input.taskSpendByMonth);
+    const adjustmentPending = derived.adjustmentPending;
     if (((task.archived || task.done) && !adjustmentPending) || task.estimatedExpenseMinor == null) continue;
     const estimateMinor = task.estimatedExpenseMinor;
     const spentMinor = Math.max(0, input.taskSpend[task.id] || 0);
-    const remainingMinor = task.archived || task.done ? 0 : Math.max(0, estimateMinor - spentMinor);
+    const remainingMinor = task.archived || task.done ? 0 : (derived.estimatedRemainderMinor || 0);
     if (remainingMinor === 0 && !adjustmentPending) continue;
-    const scheduledMonth = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(task.scheduledDate) ? task.scheduledDate.slice(0, 7) : null;
+    const scheduledMonth = derived.period;
     if (input.month && scheduledMonth !== input.month) continue;
-    // Budget coverage belongs to the same month as the scheduled estimate.
-    // A review flag hides stale portions only until the owner reviews them.
-    const eligible = links.filter((item) => {
-      // Keep valid coverage visible while another legacy link needs review.
-      // Hiding every link when one is stale can count the same amount once in
-      // the budget and again as an unbudgeted task forecast.
-      if ((item.spaceId || null) !== (task.financeSpaceId || null)) return false;
-      if (task.expenseCategoryId && item.categoryId !== task.expenseCategoryId) return false;
-      if (task.expenseConceptId && item.conceptId !== task.expenseConceptId) return false;
-      if (scheduledMonth && item.month !== scheduledMonth) return false;
-      return true;
-    });
-    const months = [...new Set(eligible.map((item) => item.month))];
-    const coveredRemainingMinor = months.reduce((sum, linkedMonth) => {
-      const assigned = eligible.filter((item) => item.month === linkedMonth).reduce((part, item) => part + item.amountMinor, 0);
-      const spentInMonth = Math.max(0, input.taskSpendByMonth[`${task.id}|${linkedMonth}`] || 0);
-      return sum + Math.max(0, assigned - spentInMonth);
-    }, 0);
-    const covered = Math.min(remainingMinor, coveredRemainingMinor);
+    const covered = Math.min(remainingMinor, derived.budgetRemainderMinor);
     const unbudgetedMinor = Math.max(0, remainingMinor - covered);
     if (unbudgetedMinor > 0 || adjustmentPending) forecasts.push({
       taskId: task.id, month: scheduledMonth, categoryId: task.expenseCategoryId, conceptId: task.expenseConceptId,

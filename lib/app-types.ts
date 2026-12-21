@@ -1,3 +1,5 @@
+import { defaultTaskOrganizationConfig, type TaskOrganizationConfig } from "./task-organization.ts";
+
 export type Task = {
   id: string;
   parentId: string | null;
@@ -149,6 +151,8 @@ export type FinanceState = {
 export type AppData = {
   budgetLimit: number | null;
   sort: string;
+  taskOrganization: TaskOrganizationConfig;
+  taskOrganizationReady: boolean;
   tasks: Task[];
   notes: Note[];
   movements: LegacyMovement[];
@@ -186,7 +190,7 @@ export const emptyFinance: FinanceState = {
 };
 
 export const emptyData: AppData = {
-  budgetLimit: null, sort: "manual", tasks: [], notes: [], movements: [], areas: [], projects: [], events: [], finance: emptyFinance, shopping: emptyShopping,
+  budgetLimit: null, sort: "manual", taskOrganization: defaultTaskOrganizationConfig(), taskOrganizationReady: false, tasks: [], notes: [], movements: [], areas: [], projects: [], events: [], finance: emptyFinance, shopping: emptyShopping,
 };
 
 export type ActionOptions = { errorDisplay?: "global" | "inline" };

@@ -225,6 +225,13 @@
       "when": 1797580800000,
       "tag": "0031_budget_allocation_detail",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797791676694,
+      "tag": "0032_issue55_user_task_preferences",
+      "breakpoints": true
     }
   ]
 }

@@ -72,6 +72,33 @@ export function validatePrivateSiteAudience(access, databaseTables = []) {
   return true;
 }
 
+/** The public Sites table overview may omit names; the authenticated D1 inspector is authoritative for schema completeness. */
+export function validateAuthenticatedSchemaEvidence(database, compatibility, expectedPendingObjects) {
+  requireCondition(Array.isArray(database?.tables) && database.tables.includes("mcp_schema_installation"), "el overview de D1 no incluye el marcador MCP.");
+  requireCondition(compatibility?.compatible === true
+    && Array.isArray(compatibility.conflicts) && compatibility.conflicts.length === 0
+    && Array.isArray(compatibility.objectsToAdd),
+  "el diagnóstico autenticado no confirma compatibilidad sin conflictos.");
+  if (expectedPendingObjects === undefined) {
+    requireCondition(compatibility.ready === true && compatibility.objectsToAdd.length === 0,
+      "el diagnóstico autenticado no confirma que todos los objetos del manifiesto estén presentes y compatibles.");
+    return true;
+  }
+  const actual = compatibility.objectsToAdd.map(item => ({ kind: item?.kind, name: item?.name }));
+  const expected = expectedPendingObjects.map(item => ({ kind: item.kind, name: item.name }));
+  actual.sort((left, right) => `${left.kind}:${left.name}`.localeCompare(`${right.kind}:${right.name}`));
+  expected.sort((left, right) => `${left.kind}:${left.name}`.localeCompare(`${right.kind}:${right.name}`));
+  requireCondition(sameJson(actual, expected) && compatibility.ready === (expected.length === 0),
+    "el instalador no informa exactamente la cadena aditiva pendiente validada desde la fuente.");
+  return true;
+}
+
+function pendingObjectsFromManifest(manifest, installedVersion) {
+  return manifest.steps
+    .filter(step => migrationVersion(step.file) > installedVersion)
+    .map(step => ({ kind: step.kind, name: migrationObjectName(step) }));
+}
+
 function rejectArtifactSecrets(content, { skipEmail = false } = {}) {
   const patterns = [
     /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/,
@@ -169,7 +196,14 @@ function validateEvidence(evidence, hosting, sourceSha, archiveSha, root, manife
   requireCondition(site.status === "active" && site.currentUserRole === "owner", "el Site no está activo bajo identidad de propietario.");
   requireCondition(Number.isInteger(site.currentVersion) && site.currentVersion > 0, "no se pudo verificar la versión publicada actual.");
   requireCondition(/^[a-f0-9]{40}$/.test(site.currentSourceSha || "") && site.deploymentStatus === "succeeded", "el release anterior no tiene una fuente y deployment exitosos verificables.");
-  requireCondition(site.releasePin === site.currentSourceSha, "el pin del release actual no coincide con el Worker publicado.");
+  const releasePinMatches = site.releasePin === site.currentSourceSha;
+  if (!releasePinMatches) {
+    requireCondition(/^[a-f0-9]{40}$/.test(site.releasePin || "")
+      && site.pinnedReleaseSourceSha === site.releasePin
+      && Number.isInteger(site.pinnedReleaseVersion) && site.pinnedReleaseVersion < site.currentVersion
+      && site.pinnedReleaseDeploymentStatus === "succeeded",
+    "el pin anterior no identifica una versión guardada y desplegada verificable.");
+  }
   requireCondition(Number.isInteger(site.latestVersion) && site.latestVersion >= site.currentVersion, "no se pudo verificar la última versión guardada del Site.");
   requireCondition(Array.isArray(site.unpublishedVersions), "la evidencia no enumera las versiones guardadas posteriores al deployment activo.");
   const unpublished = site.unpublishedVersions;
@@ -186,18 +220,17 @@ function validateEvidence(evidence, hosting, sourceSha, archiveSha, root, manife
 
   const database = evidence.database || {};
   requireCondition(database.binding === "DB" && hosting.d1 === "DB", "el binding D1 no coincide con el Site.");
-  requireCondition(Array.isArray(database.tables) && database.tables.includes("mcp_schema_installation") && database.tables.includes("finance_transactions") && database.tables.includes("mcp_stage_finance_transactions"), "la inspección de D1 está incompleta.");
+  const compatibility = evidence.compatibility || {};
   const marker = database.installationMarker || {};
   requireCondition(marker.rowCount === 1 && marker.id === 1 && Number.isInteger(marker.manifestVersion), "el marcador de esquema no es una fila singleton íntegra.");
   requireCondition(/^[a-f0-9]{64}$/.test(marker.manifestDigest || ""), "el digest del manifiesto instalado no es verificable.");
-
-  const compatibility = evidence.compatibility || {};
   requireCondition(compatibility.checkedAgainstVersion === site.currentVersion, "la compatibilidad no corresponde al release actualmente publicado.");
-  requireCondition(compatibility.manifestVersion === marker.manifestVersion && compatibility.compatible === true && compatibility.ready === true, "el diagnóstico autenticado no confirma compatibilidad y preparación del esquema instalado.");
-  requireCondition(Array.isArray(compatibility.conflicts) && compatibility.conflicts.length === 0, "el diagnóstico informa conflictos de esquema.");
-  requireCondition(Array.isArray(compatibility.objectsToAdd) && compatibility.objectsToAdd.length === 0, "el esquema base publicado no está completo.");
 
   const runtimeConfiguration = evidence.runtimeConfiguration || {};
+  if (!releasePinMatches) {
+    requireCondition(runtimeConfiguration.releaseMatches === false && runtimeConfiguration.businessWritesEnabled === false,
+      "un pin anterior solo es aceptable durante una transición cuando MCP confirma que las escrituras siguen cerradas.");
+  }
   const identityProof = runtimeConfiguration.identityProof || {};
   const officialWriteReadback = identityProof.method === "official-sites-environment-write-readback"
     && identityProof.variable === "MCP_SITE_PROJECT_ID"
@@ -223,12 +256,30 @@ function validateEvidence(evidence, hosting, sourceSha, archiveSha, root, manife
   requireCondition(release.sourceSha === sourceSha && release.workerSha === sourceSha && release.artifactSha256 === archiveSha, "la fuente, el Worker, el artefacto y el release no corresponden exactamente.");
 
   const installed = marker.manifestVersion;
-  const baseline = manifestFromCommit(root, site.currentSourceSha);
+  const activeManifest = manifestFromCommit(root, site.currentSourceSha);
   const sourceManifest = manifestAtCommit(root, sourceSha, "el manifiesto de la candidata");
   requireCondition(sourceManifest.version === manifest.version && sourceManifest.digest === manifest.digest, "el manifiesto candidato no coincide con el commit exacto de la fuente.");
+  let baseline = activeManifest;
+  let stagedSchemaPublication = false;
+  if (releasePinMatches) {
+    requireCondition(compatibility.manifestVersion === installed, "el diagnóstico autenticado no inspeccionó la versión instalada del esquema.");
+    validateAuthenticatedSchemaEvidence(database, compatibility);
+  } else {
+    stagedSchemaPublication = true;
+    baseline = manifestFromCommit(root, site.releasePin);
+    requireCondition(baseline.version === installed, "el pin anterior no corresponde a la versión instalada de D1.");
+    requireCondition(activeManifest.version === manifest.version && activeManifest.digest === manifest.digest,
+      "una publicación en transición debe conservar exactamente el manifiesto del release de esquema ya desplegado.");
+    requireCondition(compatibility.manifestVersion === manifest.version,
+      "el inspector no corresponde al manifiesto de esquema del release desplegado.");
+    const expectedPendingObjects = pendingObjectsFromManifest(manifest, installed);
+    requireCondition(expectedPendingObjects.length > 0, "no se admite un pin anterior sin una migración aditiva pendiente.");
+    validateAuthenticatedSchemaEvidence(database, compatibility, expectedPendingObjects);
+  }
   requireCondition(marker.manifestDigest === baseline.digest, "el digest del manifiesto instalado no coincide con el release publicado y su versión.");
+  requireCondition(gitOutput(root, ["merge-base", "--is-ancestor", site.releasePin, site.currentSourceSha], "el pin anterior no es ancestro del release desplegado.") === "", "el release desplegado no desciende del pin anterior de transición.");
   const pendingMigrations = validateManifestLineage(manifest, installed, baseline);
-  return { installedManifestVersion: installed, candidateManifestVersion: manifest.version, pendingMigrations };
+  return { installedManifestVersion: installed, candidateManifestVersion: manifest.version, pendingMigrations, stagedSchemaPublication };
 }
 
 function migrationObjectName(step) {
@@ -469,13 +520,14 @@ export async function verifyExistingSiteCodeOnly({
   const state = validateEvidence(siteEvidence, hosting, sourceSha, artifactSha, root, manifest, now);
   const migrationState = await verifyPendingMigrations(root, state.installedManifestVersion, siteEvidence, manifest, state.pendingMigrations);
   return {
-    status: "approved_for_existing_site_code_only_prepublication",
+    status: state.stagedSchemaPublication ? "approved_for_existing_site_staged_schema_prepublication" : "approved_for_existing_site_code_only_prepublication",
     sourceSha,
     artifactSha256: artifactSha,
     installedManifestVersion: state.installedManifestVersion,
     candidateManifestVersion: state.candidateManifestVersion,
     pendingMigrations: migrationState.pendingMigrations,
     additiveStatements: migrationState.additiveStatements,
+    stagedSchemaPublication: state.stagedSchemaPublication,
     strictFreshInstallGateUnchanged: true,
     databaseChangesApplied: false,
   };

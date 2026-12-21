@@ -10,7 +10,7 @@ import type { EffectiveExecutionConfiguration } from "./execution-config.ts";
 const cookieName="__Host-veo-approval-csrf";
 const headers={"cache-control":"no-store","x-content-type-options":"nosniff","x-frame-options":"DENY"};
 const csrfSchema=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const bodySchema=z.discriminatedUnion("action",[z.object({action:z.literal("challenge"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive()}).strict(),z.object({action:z.literal("approve"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive(),challenge:csrfSchema,proof:z.record(z.string(),z.unknown())}).strict()]);
+const bodySchema=z.discriminatedUnion("action",[z.object({action:z.literal("challenge"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive()}).strict(),z.object({action:z.literal("approve"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive(),challenge:csrfSchema,proof:z.record(z.string(),z.unknown())}).strict(),z.object({action:z.literal("cancel"),digest:z.string().regex(/^[a-f0-9]{64}$/),revision:z.number().int().positive()}).strict()]);
 export type ApprovalHttpDependencies={ownerPolicy:McpOwnerPolicy;origin:string;credentials:readonly {ownerId:string;id:string}[];executionConfiguration?:EffectiveExecutionConfiguration;createEngine:(actor:McpIdentity)=>ProposalEngine};
 export function approvalSession(request:Request,policy:McpOwnerPolicy,origin:string){
  const actor=authenticateMcpRequest(request,policy);
@@ -34,13 +34,20 @@ export async function handleApprovalRequest(request:Request,proposalId:string,de
   if(!z.string().uuid().safeParse(proposalId).success)throw new PlanError("invalid_input","Propuesta inválida.",400);
   const engine=dependencies.createEngine(actor),credentials=dependencies.credentials.filter(c=>c.ownerId===actor.userId);
   if(request.method==="GET"){
-   const proposal=await engine.get(proposalId);
+   const requestedRevision=new URL(request.url).searchParams.get("revision");
+   const revision=requestedRevision===null?undefined:Number(requestedRevision);
+   if(revision!==undefined&&(!Number.isSafeInteger(revision)||revision<1))throw new PlanError("invalid_input","Revisión inválida.",400);
+   const [proposal,current]=await Promise.all([engine.get(proposalId,revision),engine.get(proposalId)]);
    const status=await engine.executionStatus();
-   return approvalJson({owner:actor.email,proposal,csrfToken:token,credentialConfigured:credentials.length>0,businessWritesEnabled:status.businessWritesEnabled,temporaryAuthorizationActive:status.temporaryAuthorization.active,productionExecutionReady:dependencies.executionConfiguration?.productionReady===true,operationAuthorization:await engine.executionReadiness(proposal),r3ApprovalWindowMs:MAX_PRODUCTION_EXECUTION_WINDOW_MS},200,token);
+   return approvalJson({owner:actor.email,proposal,currentRevision:current.revision,readOnly:proposal.revision!==current.revision,csrfToken:token,credentialConfigured:credentials.length>0,businessWritesEnabled:status.businessWritesEnabled,temporaryAuthorizationActive:status.temporaryAuthorization.active,productionExecutionReady:dependencies.executionConfiguration?.productionReady===true,operationAuthorization:await engine.executionReadiness(proposal),r3ApprovalWindowMs:MAX_PRODUCTION_EXECUTION_WINDOW_MS},200,token);
   }
   const parsed=bodySchema.safeParse(await approvalBody(request));if(!parsed.success)throw new PlanError("invalid_input","Acción de aprobación inválida.",400);
   const shown=await engine.get(proposalId);
   if(shown.digest!==parsed.data.digest||shown.revision!==parsed.data.revision)throw new PlanError("stale_proposal","La propuesta cambió. Recarga y revisa el nuevo resumen.");
+  if(parsed.data.action==="cancel"){
+   const proposal=await engine.cancel(proposalId,parsed.data.revision);
+   return approvalJson({proposal});
+  }
   if(!credentials.length)throw new PlanError("credential_required","El administrador debe fijar una credencial del propietario.",503);
   if(parsed.data.action==="challenge"){
    const challenge=await engine.requestApproval(proposalId);

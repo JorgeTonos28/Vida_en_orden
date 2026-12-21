@@ -12,6 +12,8 @@ export function withoutFinancialAccess(data: AppData): AppData & { financeLocked
   return {
     budgetLimit: null,
     sort: data.sort,
+    taskOrganization: structuredClone(data.taskOrganization),
+    taskOrganizationReady: data.taskOrganizationReady,
     tasks: data.tasks.map(task => ({
       ...task,
       // Actual execution and budget classification belong to Finance.

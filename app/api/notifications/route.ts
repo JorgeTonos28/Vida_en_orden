@@ -21,7 +21,7 @@ async function handle(request:Request){
       const access=await privacyAccess(request,runtimeEnv.DB as D1Database,{ownerPolicy:{ownerUserId:runtimeEnv.MCP_OWNER_USER_ID,ownerEmail:runtimeEnv.MCP_OWNER_EMAIL},origin:runtimeEnv.MCP_APPROVAL_ORIGIN||"",scopeId});
       return {appUnlocked:access.appUnlocked,financeUnlocked:access.financeUnlocked};
     },
-    loadData:async (ownerId,homeScopeId=HOUSEHOLD_SCOPE)=>{const [home,v2]=await Promise.all([stateFor(homeScopeId),v2StateFor(ownerId,{},homeScopeId)]);return {...home,...v2} as unknown as import("@/lib/app-types").AppData;},
+    loadData:async (ownerId,homeScopeId=HOUSEHOLD_SCOPE)=>{const [home,v2]=await Promise.all([stateFor(homeScopeId,ownerId),v2StateFor(ownerId,{},homeScopeId)]);return {...home,...v2} as unknown as import("@/lib/app-types").AppData;},
   };
   return handleNotificationRequest(request,dependencies);
 }
