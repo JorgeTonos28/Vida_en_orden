@@ -850,7 +850,12 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
         projectId: row.projectId ? text(row.projectId, `El proyecto de la línea ${index + 1}`, true) : null,
       };
     });
-    validateExpenseDistribution(header, lines);
+    try {
+      validateExpenseDistribution(header, lines);
+    } catch (error) {
+      if (error instanceof Error) throw new DomainValidationError("distribution_invalid", error.message);
+      throw error;
+    }
     for (const line of lines) {
       let keepHistoricalClassification = header.categoryId === line.categoryId && header.conceptId === line.conceptId;
       if (!keepHistoricalClassification && line.id) {
@@ -974,8 +979,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       .bind(stamp, revision, id, ownerId, expectedUpdatedAt, expectedRevision)];
     if (existing.results.length) {
       const removal = existing.results.map((row) => String(row.id)).filter((lineId) => !keep.has(lineId));
-      if (removal.length) statements.push(database.prepare(`DELETE FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? AND id IN (${removal.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)`)
-        .bind(ownerId, id, ...removal, id, ownerId, revision));
+      if (removal.length) statements.push(database.prepare("DELETE FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? AND id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)")
+        .bind(ownerId, id, JSON.stringify(removal), id, ownerId, revision));
     }
     for (const line of persisted) {
       if (existingById.has(line.id)) {
@@ -1039,7 +1044,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     const workspaceReady=await financeWorkspaceSchemaReady(database);
     const task=await database.prepare(`SELECT id,user_id,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending,${workspaceReady ? "finance_space_id" : "NULL AS finance_space_id"} FROM home_tasks WHERE id=? AND user_id=?`).bind(taskId,domainHomeScope()).first<Row>();
     if(!task) throw new DomainReferenceError("La tarea no existe o no está disponible");
-    if(task.estimated_expense_minor==null) throw new Error("La tarea necesita un estimado total antes de incorporar presupuesto");
+    if(task.estimated_expense_minor==null) throw new DomainValidationError("task_estimate_required","La tarea necesita un estimado total para incorporar o ajustar su cobertura presupuestaria.");
     const [spentRows,links,budgetRows]=await Promise.all([
       database.prepare("SELECT id,occurred_on,amount_minor,recharge_tax_minor,task_id FROM finance_transactions WHERE owner_id=? AND type='expense' AND status='confirmed'").bind(ownerId).all<Row>(),
       database.prepare("SELECT * FROM finance_task_budget_allocations WHERE owner_id=? AND task_id=?").bind(ownerId,taskId).all<Row>(),
@@ -1047,7 +1052,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     ]);
     const transactionIds=spentRows.results.map((row)=>String(row.id));
     const distributionRows=distributionSchemaReady&&transactionIds.length
-      ? await database.prepare(`SELECT transaction_id,amount_minor,task_id,position FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id IN (${transactionIds.map(()=>"?").join(",")}) ORDER BY transaction_id,position,id`).bind(ownerId,...transactionIds).all<Row>()
+      ? await database.prepare("SELECT d.transaction_id,d.amount_minor,d.task_id,d.position FROM finance_transaction_distributions d JOIN finance_transactions t ON t.owner_id=d.owner_id AND t.id=d.transaction_id WHERE d.owner_id=? AND t.type='expense' AND t.status='confirmed' ORDER BY d.transaction_id,d.position,d.id").bind(ownerId).all<Row>()
       : {results:[] as Row[]};
     const distributionsByTransaction=new Map<string,Row[]>();
     for(const row of distributionRows.results){const key=String(row.transaction_id),lines=distributionsByTransaction.get(key)||[];lines.push(row);distributionsByTransaction.set(key,lines);}
@@ -1128,8 +1133,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     await requireV18();
     const taskId=text(body.taskId,"La tarea",true),snapshot=await taskBudgetSnapshot(taskId),adjustments=Array.isArray(body.adjustments)?body.adjustments as Array<Record<string,unknown>>:[];
     const supplied=new Map(adjustments.map((item)=>[text(item.allocationId,"La relación de asignación",true),minor(item.amountMinor,"La porción presupuestada")]));
-    if(supplied.size!==adjustments.length)throw new Error("La revisión contiene una relación repetida; presenta cada asignación una sola vez");
-    if(supplied.size!==snapshot.links.length||snapshot.links.some((row)=>!supplied.has(String(row.id))))throw new Error("La revisión debe incluir todas las porciones presupuestarias vinculadas a la tarea");
+    if(supplied.size!==adjustments.length)throw new DomainValidationError("task_budget_duplicate_allocation","La revisión contiene una relación repetida; presenta cada asignación una sola vez.");
+    if(supplied.size!==snapshot.links.length||snapshot.links.some((row)=>!supplied.has(String(row.id))))throw new DomainValidationError("task_budget_adjustment_incomplete","La revisión debe incluir todas las porciones presupuestarias vinculadas a la tarea.");
     const sumsByMonth=new Map<string,number>(),spentByMonth=snapshot.spendByMonth;
     const budgetAmounts=new Map<string,{row:Row; desired:number; other:number}>();
     for(const link of snapshot.links){
@@ -1140,10 +1145,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       const all=await database.prepare("SELECT task_id,amount_minor FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id=?").bind(ownerId,budgetId).all<Row>();
       current.other=all.results.filter((row)=>String(row.task_id)!==taskId).reduce((sum,row)=>sum+Number(row.amount_minor||0),0);
     }
-    for(const [month,spent] of spentByMonth)if((sumsByMonth.get(month)||0)<spent)throw new Error(`La asignación de ${month} no puede quedar por debajo del gasto confirmado vinculado (${spent} centavos). Aumenta una porción existente o incorpora cobertura para ese mes.`);
+    for(const [month,spent] of spentByMonth)if((sumsByMonth.get(month)||0)<spent)throw new DomainValidationError("task_budget_below_confirmed_spend",`La asignación de ${month} no puede quedar por debajo del gasto confirmado vinculado (${spent} centavos). Aumenta una porción existente o incorpora cobertura para ese mes.`);
     for(const item of budgetAmounts.values()){
       const budgetTotal=Number(item.row.assigned_minor||0);
-      if(item.other+item.desired>budgetTotal)throw new Error(`La porción propuesta supera el presupuesto ya asignado en ${String(item.row.month)}; amplía primero la partida o reduce la porción.`);
+      if(item.other+item.desired>budgetTotal)throw new DomainValidationError("task_budget_exceeds_budget",`La porción propuesta supera el presupuesto ya asignado en ${String(item.row.month)}; amplía primero la partida o reduce la porción.`);
     }
     const statements:D1PreparedStatement[]=[];
     for(const link of snapshot.links){const desired=supplied.get(String(link.id))!;statements.push(database.prepare("UPDATE finance_task_budget_allocations SET amount_minor=?,updated_at=? WHERE id=? AND owner_id=? AND task_id=?").bind(desired,stamp,link.id,ownerId,taskId));}
@@ -1915,7 +1920,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     if (updatedDistributionLines && nextDistributionRevision) {
       const ids = new Set(updatedDistributionLines.map((line) => line.id!));
       const removed = priorDistributionRows.results.map((row) => String(row.id)).filter((lineId) => !ids.has(lineId));
-      if (removed.length) statements.push(database.prepare(`DELETE FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? AND id IN (${removed.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)`).bind(ownerId,id,...removed,id,ownerId,nextDistributionRevision));
+      if (removed.length) statements.push(database.prepare("DELETE FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? AND id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM finance_transactions WHERE id=? AND owner_id=? AND distribution_revision=?)").bind(ownerId,id,JSON.stringify(removed),id,ownerId,nextDistributionRevision));
       for (const [position,line] of updatedDistributionLines.entries()) {
         const old = priorDistributionRows.results.find((row) => String(row.id) === line.id);
         if (old) {

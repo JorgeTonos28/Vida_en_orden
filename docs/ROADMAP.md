@@ -1,3 +1,8 @@
+## Producción v111 y sincronización correctiva · 21 de diciembre de 2026
+
+- La v111 contiene la prevención de límites D1 de #68/#73 y ajustes vinculados al origen #56. Mantiene D1 v32 y las reglas de negocio vigentes.
+- Las escrituras MCP quedan cerradas hasta alinear el pin con el release publicado y renovar R1/R2 mediante WebAuthn. No se incluye otro deployment en esta sincronización.
+- El caso de factura real sigue pendiente de comprobación del propietario. La eliminación por lotes grandes de listas rápidas queda separada y requiere trabajo coordinado del flujo de Compras.
 # Roadmap de Vida en Orden
 
 ## Cierre técnico pendiente de esquema v32 — 20 de diciembre de 2026
