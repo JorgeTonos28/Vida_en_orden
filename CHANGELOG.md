@@ -3,6 +3,7 @@
 - El inspector v32 reutiliza una lectura de columnas por tabla y limita la concurrencia para no repetir 193 `PRAGMA table_info` seriales al revisar D1 v31.
 - `/api/backup` ya no inicializa espacios y valida privacidad sin actualizar marcas de dispositivo/sesión. La UI del instalador muestra error recuperable y permite reintentar después de un timeout.
 - Pruebas sintéticas confirman un plan v31→v32 compatible con una sola tabla pendiente, ausencia de escrituras en el modo de validación y preservación de la actividad de sesión en las rutas normales.
+- La compuerta de Site existente contempla la transición ya desplegada v31→v32 solo si el pin anterior corresponde al baseline instalado, el plan pendiente coincide exactamente y MCP confirma escrituras cerradas.
 - El cambio no se ha publicado; no se ha generado el respaldo lógico productivo y no se ejecutó DDL ni se modificaron datos reales.
 
 # Corrección de espacios en previsiones de tareas · 2026-12-17
