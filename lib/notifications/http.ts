@@ -143,23 +143,28 @@ function publicNotice(row: Record<string, unknown>) {
     cancelledAt: row.cancelled_at === null ? null : Number(row.cancelled_at),
   };
 }
-function rowMatches(row: Record<string, unknown>, filters: { module: string; type: string; state: string }) {
-  if (filters.module !== "all" && row.module !== filters.module) return false;
-  if (filters.type !== "all" && row.notice_type !== filters.type) return false;
-  if (filters.state === "unread" && (row.read_at !== null || row.cancelled_at !== null)) return false;
-  if (filters.state === "read" && (row.read_at === null || row.cancelled_at !== null)) return false;
-  if (filters.state === "cancelled" && row.cancelled_at === null) return false;
-  if (filters.state === "all" && row.cancelled_at !== null && row.read_at === null) return true;
-  return true;
-}
 async function filteredHistory(database: D1Database, ownerId: string, financeUnlocked: boolean, now: number, filters: { module: string; type: string; state: string; limit: number; offset: number }) {
-  const all = await database.prepare("SELECT * FROM notifications WHERE owner_id=? AND scheduled_at<=? ORDER BY scheduled_at DESC, id DESC").bind(ownerId, now).all<Record<string, unknown>>();
-  const visible = all.results.filter(row => (financeUnlocked || !isFinancialRow(row)) && rowMatches(row, filters));
-  return { total: visible.length, notifications: visible.slice(filters.offset, filters.offset + filters.limit).map(publicNotice) };
+  const clauses = ["owner_id=?", "scheduled_at<=?"];
+  const values: unknown[] = [ownerId, now];
+  if (!financeUnlocked) clauses.push("module NOT IN ('obligations','budgets')");
+  if (filters.module !== "all") { clauses.push("module=?"); values.push(filters.module); }
+  if (filters.type !== "all") { clauses.push("notice_type=?"); values.push(filters.type); }
+  if (filters.state === "unread") clauses.push("read_at IS NULL AND cancelled_at IS NULL");
+  else if (filters.state === "read") clauses.push("read_at IS NOT NULL AND cancelled_at IS NULL");
+  else if (filters.state === "cancelled") clauses.push("cancelled_at IS NOT NULL");
+  const where = clauses.join(" AND ");
+  const [rows, total] = await Promise.all([
+    database.prepare(`SELECT * FROM notifications WHERE ${where} ORDER BY scheduled_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .bind(...values, filters.limit, filters.offset).all<Record<string, unknown>>(),
+    database.prepare(`SELECT COUNT(*) AS total FROM notifications WHERE ${where}`).bind(...values).first<{ total: number }>(),
+  ]);
+  return { total: Number(total?.total || 0), notifications: rows.results.map(publicNotice) };
 }
 async function unreadCount(database: D1Database, ownerId: string, financeUnlocked: boolean, now: number) {
-  const result = await database.prepare("SELECT module,entity_type,entity_id FROM notifications WHERE owner_id=? AND read_at IS NULL AND cancelled_at IS NULL AND scheduled_at<=?").bind(ownerId, now).all<Record<string, unknown>>();
-  return result.results.filter(row => financeUnlocked || !isFinancialRow(row)).length;
+  const financialVisibility = financeUnlocked ? "" : " AND module NOT IN ('obligations','budgets')";
+  const result = await database.prepare(`SELECT COUNT(*) AS total FROM notifications WHERE owner_id=? AND read_at IS NULL AND cancelled_at IS NULL AND scheduled_at<=?${financialVisibility}`)
+    .bind(ownerId, now).first<{ total: number }>();
+  return Number(result?.total || 0);
 }
 function validateTarget(row: Record<string, unknown>, data: AppData) {
   const moduleName = String(row.module), entityType = String(row.entity_type), entityId = String(row.entity_id), occurrenceKey = String(row.occurrence_key || "");
@@ -189,9 +194,9 @@ function validateTarget(row: Record<string, unknown>, data: AppData) {
   return { module: moduleName, entityType, entityId, occurrenceKey, periodKey: moduleName === "budgets" ? occurrenceKey : "", financeProtected: notificationIsFinancial(moduleName) };
 }
 async function markAllVisible(database: D1Database, ownerId: string, financeUnlocked: boolean, now: number) {
-  const rows = await database.prepare("SELECT id,module,entity_type,entity_id FROM notifications WHERE owner_id=? AND read_at IS NULL AND cancelled_at IS NULL AND scheduled_at<=?").bind(ownerId, now).all<Record<string, unknown>>();
-  const ids = rows.results.filter(row => financeUnlocked || !isFinancialRow(row)).map(row => String(row.id));
-  for (let index = 0; index < ids.length; index += 100) await database.batch(ids.slice(index, index + 100).map(id => database.prepare("UPDATE notifications SET read_at=? WHERE owner_id=? AND id=? AND read_at IS NULL AND cancelled_at IS NULL").bind(now, ownerId, id)));
+  const financialVisibility = financeUnlocked ? "" : " AND module NOT IN ('obligations','budgets')";
+  await database.prepare(`UPDATE notifications SET read_at=? WHERE owner_id=? AND read_at IS NULL AND cancelled_at IS NULL AND scheduled_at<=?${financialVisibility}`)
+    .bind(now, ownerId, now).run();
 }
 function scopedRuleKey(scope: z.infer<typeof scopeSchema>) {
   if (scope.scopeType === "module") return `module:${scope.module}:${scope.noticeType}`;
@@ -201,27 +206,42 @@ function scopedRuleKey(scope: z.infer<typeof scopeSchema>) {
 }
 
 export async function handleNotificationRequest(request: Request, dependencies: NotificationDependencies) {
+  let failureStage = "request";
   try {
     if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     requireOrigin(request, dependencies.origin, request.method === "POST");
+    failureStage = "identity";
     const access = dependencies.resolveAccess
       ? await dependencies.resolveAccess(request)
       : (() => { const actor = authenticateMcpRequest(request, dependencies.ownerPolicy); return { ...actor, tenantId: actor.userId, homeScopeId: HOUSEHOLD_SCOPE, role: "owner" as const }; })();
     const ownerId = access.tenantId, now = dependencies.now?.() ?? Date.now();
+    failureStage = "privacy";
     const privacy = await dependencies.authorize(request, ownerId);
     if (!privacy.appUnlocked) throw new PlanError("app_locked", "Desbloquea la aplicación para consultar notificaciones.", 423);
 
     if (request.method === "GET") {
+      failureStage = "settings";
       const settings = await ensureNotificationSettings(dependencies.database, ownerId, now);
-      const data = await dependencies.loadData(ownerId, access.homeScopeId);
-      await sweepDueNotifications(dependencies.database, ownerId, data, settings, now, { financeUnlocked: privacy.financeUnlocked });
-      const rules = await listNotificationRules(dependencies.database, ownerId);
+      const [data, rules] = await Promise.all([
+        settings.internalEnabled
+          ? dependencies.loadData(ownerId, access.homeScopeId).catch(error => { failureStage = "source_data"; throw error; })
+          : Promise.resolve(null),
+        listNotificationRules(dependencies.database, ownerId).catch(error => { failureStage = "configuration"; throw error; }),
+      ]);
+      if (data) {
+        failureStage = "generation";
+        await sweepDueNotifications(dependencies.database, ownerId, data, settings, now, { financeUnlocked: privacy.financeUnlocked, rules });
+      }
       const params = new URL(request.url).searchParams;
       const moduleFilter = params.get("module") || "all", type = params.get("type") || "all", state = params.get("state") || "unread";
-      const limit = Math.min(100, Math.max(1, Number(params.get("limit") || 30)));
-      const offset = Math.min(100_000, Math.max(0, Number(params.get("offset") || 0)));
+      const rawLimit = params.get("limit"), rawOffset = params.get("offset");
+      const parsedLimit = rawLimit === null ? 30 : Number(rawLimit), parsedOffset = rawOffset === null ? 0 : Number(rawOffset);
+      if (!Number.isSafeInteger(parsedLimit) || !Number.isSafeInteger(parsedOffset)) throw new PlanError("invalid_filter", "La página solicitada no es válida.", 400);
+      const limit = Math.min(100, Math.max(1, parsedLimit));
+      const offset = Math.min(100_000, Math.max(0, parsedOffset));
       if (moduleFilter !== "all" && !notificationModules.includes(moduleFilter as NotificationModule)) throw new PlanError("invalid_filter", "El filtro de módulo no es válido.", 400);
       if (!["all", "unread", "read", "cancelled"].includes(state)) throw new PlanError("invalid_filter", "El filtro de estado no es válido.", 400);
+      failureStage = "history";
       const [history, unread] = await Promise.all([
         filteredHistory(dependencies.database, ownerId, privacy.financeUnlocked, now, { module: moduleFilter, type, state, limit, offset }),
         unreadCount(dependencies.database, ownerId, privacy.financeUnlocked, now),
@@ -233,6 +253,7 @@ export async function handleNotificationRequest(request: Request, dependencies: 
         [`${csrfCookie}=${csrfToken}; Path=/; Secure; SameSite=Strict; Max-Age=600`]);
     }
 
+    failureStage = "operation";
     requireCsrf(request);
     const parsed = actionSchema.safeParse(await readBoundedJson(request));
     if (!parsed.success) throw new PlanError("invalid_input", "La configuración de notificaciones no es válida.", 400);
@@ -325,6 +346,6 @@ export async function handleNotificationRequest(request: Request, dependencies: 
     if (accessError) return accessError;
     if (error instanceof PlanError) return json({ error: error.code, message: error.message }, error.status);
     if (error instanceof McpAuthenticationError) return json({ error: error.code, message: error.message }, error.status);
-    return json({ error: "notifications_unavailable", message: "No se pudo consultar o guardar la configuración de notificaciones." }, 503);
+    return json({ error: "notifications_unavailable", failureStage, message: "No se pudo consultar o guardar la configuración de notificaciones." }, 503);
   }
 }

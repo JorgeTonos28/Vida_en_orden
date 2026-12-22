@@ -1,6 +1,5 @@
 import type { AppData } from "../app-types.ts";
 import { applyQuietHours, dueNotifications, effectiveRules } from "./schedule.ts";
-import { notificationIsFinancial } from "./privacy.ts";
 import type { NotificationSettings, ReminderRule } from "./model.ts";
 import { assignedConceptMinor, conceptSpentMinor } from "./budget.ts";
 
@@ -158,25 +157,27 @@ async function sweepBudgetThresholds(database: D1Database, ownerId: string, data
 }
 
 async function reconcileObsolete(database: D1Database, ownerId: string, candidates: { eventKey: string; module: string; entityType: string; entityId: string }[], financeUnlocked: boolean, now: number) {
-  const rows = financeUnlocked
-    ? await database.prepare("SELECT id,event_key,module,entity_type,entity_id FROM notifications WHERE owner_id=? AND cancelled_at IS NULL AND module<>'budgets'").bind(ownerId).all<Record<string, unknown>>()
-    : await database.prepare("SELECT id,event_key,module,entity_type,entity_id FROM notifications WHERE owner_id=? AND cancelled_at IS NULL AND module NOT IN ('obligations','budgets')").bind(ownerId).all<Record<string, unknown>>();
   const liveKeys = new Set(candidates.map(item => item.eventKey));
-  const stale = rows.results.filter(row => {
-    const moduleName = String(row.module);
-    if (!financeUnlocked && notificationIsFinancial(moduleName)) return false;
-    return !liveKeys.has(String(row.event_key));
-  });
-  for (let index = 0; index < stale.length; index += 100) {
-    await database.batch(stale.slice(index, index + 100).map(row => database.prepare("UPDATE notifications SET cancelled_at=? WHERE owner_id=? AND id=? AND cancelled_at IS NULL")
-      .bind(now, ownerId, String(row.id))));
+  const financialVisibility = financeUnlocked ? "module<>'budgets'" : "module NOT IN ('obligations','budgets')";
+  let cursor = "";
+  while (true) {
+    const rows = await database.prepare(`SELECT id,event_key FROM notifications WHERE owner_id=? AND cancelled_at IS NULL AND ${financialVisibility} AND id>? ORDER BY id LIMIT 100`)
+      .bind(ownerId, cursor).all<{ id: string; event_key: string }>();
+    if (!rows.results.length) break;
+    cursor = String(rows.results[rows.results.length - 1].id);
+    const stale = rows.results.filter(row => !liveKeys.has(String(row.event_key)));
+    if (stale.length) {
+      await database.batch(stale.map(row => database.prepare("UPDATE notifications SET cancelled_at=? WHERE owner_id=? AND id=? AND cancelled_at IS NULL")
+        .bind(now, ownerId, String(row.id))));
+    }
+    if (rows.results.length < 100) break;
   }
 }
 
-export async function sweepDueNotifications(database: D1Database, ownerId: string, data: AppData, settings: NotificationSettings, now: number, options: { financeUnlocked?: boolean } = {}) {
+export async function sweepDueNotifications(database: D1Database, ownerId: string, data: AppData, settings: NotificationSettings, now: number, options: { financeUnlocked?: boolean; rules?: ReminderRule[] } = {}) {
   if (!settings.internalEnabled) return;
   const financeUnlocked = options.financeUnlocked !== false;
-  const rules = await listNotificationRules(database, ownerId);
+  const rules = options.rules ?? await listNotificationRules(database, ownerId);
   const candidates = dueNotifications(data, rules, settings, now, { financeUnlocked });
   const materialized = new Set<string>();
   for (let index = 0; index < candidates.length; index += 100) {

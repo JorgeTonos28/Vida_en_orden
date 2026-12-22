@@ -17,6 +17,17 @@ type Settings = { internalEnabled: boolean; timezone: string; allDayAlertTime: s
 type Center = { settings: Settings; rules: Rule[]; notifications: Notice[]; total: number; unreadCount: number; csrfToken: string };
 type ModuleKey = NotificationModuleKey;
 type Scope = "module" | "record" | "occurrence" | "period";
+type NotificationFailureStage = "identity" | "privacy" | "settings" | "source_data" | "configuration" | "generation" | "history" | "operation";
+const failureMessages: Record<NotificationFailureStage, string> = {
+  identity: "No se pudo validar la identidad para cargar los avisos.",
+  privacy: "No se pudo comprobar el estado de privacidad. Vuelve a comprobar la sesión.",
+  settings: "No se pudo leer la configuración del centro interno.",
+  source_data: "No se pudieron cargar las tareas y registros que alimentan los avisos.",
+  configuration: "No se pudieron leer las reglas guardadas del centro interno.",
+  generation: "No se pudieron evaluar o guardar los avisos internos.",
+  history: "No se pudo recuperar el historial de avisos.",
+  operation: "No se pudo completar la operación del centro interno.",
+};
 const moduleLabels: Record<ModuleKey, string> = { tasks: "Tareas", agenda: "Planificación", obligations: "Obligaciones", budgets: "Presupuestos", shopping: "Compras", summaries: "Resúmenes" };
 const noticeTypes: Record<ModuleKey, Array<{ id: string; label: string; anchor: string }>> = {
   tasks: [{ id: "start", label: "Inicio", anchor: "start" }, { id: "scheduled", label: "Fecha programada", anchor: "scheduled" }, { id: "due", label: "Fecha límite y atraso", anchor: "due" }],
@@ -68,9 +79,9 @@ export function NotificationsCenterButton({ data, module = "tasks", record, modu
   const refresh = useCallback(async (filters?: { page?: boolean }) => {
     const params = new URLSearchParams({ module: filterModule, type: filterType, state: filterState, limit: "30", offset: String(filters?.page ? offset : 0) });
     const response = await fetch(`/api/notifications?${params.toString()}`, { cache: "no-store", credentials: "same-origin" });
-    const result = await response.json() as Center & { message?: string; error?: string };
-    if (!response.ok) { if (response.status === 423) onPrivacyExpired?.(); throw new Error(result.message || result.error || "No se pudo consultar el centro de notificaciones."); }
-    setPayload(result); setPayloadFinanceUnlocked(!dataFinanceLocked); setCsrf(result.csrfToken);
+    const result = await response.json() as Center & { message?: string; error?: string; failureStage?: NotificationFailureStage };
+    if (!response.ok) { if (response.status === 423) onPrivacyExpired?.(); throw new Error((result.failureStage && failureMessages[result.failureStage]) || result.message || result.error || "No se pudo consultar el centro de notificaciones."); }
+    setPayload(result); setPayloadFinanceUnlocked(!dataFinanceLocked); setCsrf(result.csrfToken); setError("");
   }, [dataFinanceLocked, filterModule, filterState, filterType, offset, onPrivacyExpired]);
   useEffect(() => {
     if (!poll) return;
@@ -190,7 +201,7 @@ export function NotificationsCenterButton({ data, module = "tasks", record, modu
       <div className="notificationCenter">
         <div className="notificationTabs" role="tablist" aria-label="Secciones de notificaciones">{([ ["inbox", "Avisos"], ["rules", "Recordatorios"], ["settings", "Preferencias"] ] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}{id === "inbox" && displayPayload?.unreadCount ? ` · ${displayPayload.unreadCount}` : ""}</button>)}</div>
         {error && <div className="notificationError" role="alert">{error}</div>}
-        {!displayPayload && !error && <div className="empty compactEmpty">Comprobando las sesiones de privacidad…</div>}
+        {!displayPayload && !error && <div className="empty compactEmpty">Cargando avisos internos…</div>}
         {displayPayload && tab === "inbox" && <section className="notificationPanel">
           <div className="notificationFilters"><label>Módulo<select value={filterModule} onChange={event => { setFilterModule(event.target.value); setFilterType("all"); setOffset(0); }}><option value="all">Todos</option>{Object.entries(moduleLabels).filter(([id]) => showFinanceModule || !["obligations", "budgets"].includes(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
             <label>Tipo<select value={filterType} onChange={event => { setFilterType(event.target.value); setOffset(0); }}><option value="all">Todos</option>{visibleTypes.map(value => <option key={value}>{value}</option>)}</select></label>

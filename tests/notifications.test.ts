@@ -388,6 +388,69 @@ test("the internal center enforces app privacy, owner access, origin and CSRF wi
   } finally { db.close(); }
 });
 
+test("the center paginates synthetic history in D1 and applies the Finance filter before reading rows", async () => {
+  const db = testDatabase(), now = at("2026-12-10T15:00:00Z");
+  try {
+    await ensureNotificationSettings(db.database, owner.userId, now);
+    await db.database.prepare("UPDATE notification_settings SET internal_enabled=0 WHERE owner_id=?").bind(owner.userId).run();
+    const inserts = Array.from({ length: 120 }, (_, index) => {
+      const financial = index % 4 === 0, cancelled = index % 5 === 0, read = index % 3 === 0;
+      return db.database.prepare("INSERT INTO notifications(id,owner_id,event_key,module,notice_type,entity_type,entity_id,occurrence_key,rule_key,title,body,scheduled_at,generated_at,read_at,cancelled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(`notice-${index}`, owner.userId, `event-${index}`, financial ? "budgets" : "tasks", financial ? "threshold" : "due", financial ? "budget" : "task", `entity-${index}`, "", `rule-${index}`, `Synthetic ${index}`, "synthetic body", now - index, now - index, read ? now : null, cancelled ? now : null);
+    });
+    await db.database.batch(inserts);
+    let loadCount = 0;
+    const dependencies = { database: db.database, ownerPolicy, origin, now: () => now, loadData: async () => { loadCount++; return structuredClone(emptyData); }, authorize: async () => ({ appUnlocked: true, financeUnlocked: false }) };
+    const get = (query: string, financeUnlocked = false) => handleNotificationRequest(new Request(`${origin}/api/notifications?${query}`, { headers: identity }), { ...dependencies, authorize: async () => ({ appUnlocked: true, financeUnlocked }) });
+    const locked = await get("state=all&limit=10&offset=50");
+    const lockedBody = await body<{ notifications: Array<{ module: string }>; total: number; unreadCount: number }>(locked);
+    assert.equal(locked.status, 200);
+    assert.equal(lockedBody.total, 90);
+    assert.equal(lockedBody.notifications.length, 10);
+    assert.ok(lockedBody.notifications.every(item => item.module === "tasks"));
+    assert.equal(lockedBody.unreadCount, 48);
+    const visible = await get("state=cancelled&limit=3&offset=4", true);
+    const visibleBody = await body<{ notifications: Array<{ module: string }>; total: number }>(visible);
+    assert.equal(visible.status, 200);
+    assert.equal(visibleBody.total, 24);
+    assert.equal(visibleBody.notifications.length, 3);
+    assert.ok(visibleBody.notifications.some(item => item.module === "budgets"));
+    assert.equal(loadCount, 0, "disabled internal notices do not load application data or reconcile existing history");
+  } finally { db.close(); }
+});
+
+test("an internal load failure reports a sanitized stage instead of a false empty inbox", async () => {
+  const db = testDatabase(), now = at("2026-12-10T15:00:00Z");
+  try {
+    const dependencies = { database: db.database, ownerPolicy, origin, now: () => now, loadData: async () => { throw new Error("synthetic-private-diagnostic"); }, authorize: async () => ({ appUnlocked: true, financeUnlocked: false }) };
+    const response = await handleNotificationRequest(new Request(`${origin}/api/notifications`, { headers: identity }), dependencies);
+    const result = await body<{ error: string; failureStage: string; message: string }>(response);
+    assert.equal(response.status, 503);
+    assert.equal(result.error, "notifications_unavailable");
+    assert.equal(result.failureStage, "source_data");
+    assert.doesNotMatch(JSON.stringify(result), /synthetic-private-diagnostic/);
+  } finally { db.close(); }
+});
+
+test("mark-all-read updates only currently visible notices while Finance remains locked", async () => {
+  const db = testDatabase(), now = at("2026-12-10T15:00:00Z");
+  try {
+    await ensureNotificationSettings(db.database, owner.userId, now);
+    await db.database.prepare("UPDATE notification_settings SET internal_enabled=0 WHERE owner_id=?").bind(owner.userId).run();
+    for (const [id, module] of [["ordinary", "tasks"], ["protected", "budgets"]]) {
+      await db.database.prepare("INSERT INTO notifications(id,owner_id,event_key,module,notice_type,entity_type,entity_id,rule_key,title,body,scheduled_at,generated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, owner.userId, `event-${id}`, module, module === "budgets" ? "threshold" : "due", module === "budgets" ? "budget" : "task", id, `rule-${id}`, "Synthetic", "synthetic", now - 1, now - 1).run();
+    }
+    const dependencies = { database: db.database, ownerPolicy, origin, now: () => now, loadData: async () => structuredClone(emptyData), authorize: async () => ({ appUnlocked: true, financeUnlocked: false }) };
+    const initial = await handleNotificationRequest(new Request(`${origin}/api/notifications`, { headers: identity }), dependencies);
+    const initialBody = await body<{ csrfToken: string }>(initial), cookie = cookies(initial);
+    const response = await noticeRequest(dependencies, { action: "read_all" }, cookie, initialBody.csrfToken);
+    assert.equal(response.status, 200);
+    const rows = await db.database.prepare("SELECT id,read_at FROM notifications WHERE owner_id=? ORDER BY id").bind(owner.userId).all<{ id: string; read_at: number | null }>();
+    assert.deepEqual(rows.results.map(row => [row.id, row.read_at !== null]), [["ordinary", true], ["protected", false]]);
+  } finally { db.close(); }
+});
+
 test("context rules support multiple reminders, finance restrictions, reset to inheritance, and scoped filters", async () => {
   const db = testDatabase(), now = at("2026-12-10T15:00:00Z"), financeUnlocked = false;
   const data = { ...dataWithTask(task({ scheduledDate: "2026-12-12" })), ...obligationData().finance } as unknown as AppData;
