@@ -1,4 +1,13 @@
-# Cierre técnico y sincronización v113 · 2026-12-21
+# Cierre técnico y sincronización v114 · 2026-12-22
+
+- v114 quedó guardada y publicada desde la fuente privada de Sites. D1/manifiesto continúa en v32; no hubo DDL ni cambios en registros de negocio.
+- El health posterior confirmó que el release coincide y el MCP está disponible. Las escrituras de negocio permanecen cerradas hasta que el propietario renueve R1/R2 mediante WebAuthn para este release.
+- La PR [#84](https://github.com/JorgeTonos28/Vida_en_orden/pull/84) sincronizó siete archivos de código y pruebas y se fusionó como `112af43b4f9394d6bb2abb6217dd56161fd0e13b`. CI de PR #138 y CI posterior al merge #139 finalizaron satisfactoriamente, incluida la suite MCP y las verificaciones de esquema, build, Sites, upgrade y patrones comunes de credenciales.
+- Cinco recargas calientes en el navegador remoto tardaron una mediana de 1.766 s, frente a 2.371 s de la línea base (n=5 en cada muestra). Esta medición cubre la pantalla principal visible; no representa arranque frío de PWA ni comprobación/desbloqueo WebAuthn en el dispositivo del propietario.
+- El centro de avisos cargó en el navegador remoto sin un 503 visible. Un fixture sintético de 120 avisos cubre conteo y paginación; la comprobación manual de historial paginado en el dispositivo del propietario sigue pendiente.
+- La PR no contiene metadatos privados, credenciales, archivos `.openai` ni migraciones. #82 y #83 siguen abiertos hasta completar la comprobación funcional del propietario; #51 y #54 mantienen sus pendientes de infraestructura y seguridad.
+
+# Historial: cierre técnico y sincronización v113 · 2026-12-21
 
 - La versión v113 ya activa conserva D1/manifiesto v32; esta sincronización no ejecutó DDL, no registró movimientos y no creó otro deployment.
 - La PR [#80](https://github.com/JorgeTonos28/Vida_en_Orden/pull/80) sincronizó la corrección de atribución semántica. El merge quedó en `4cd9ed6cb07dc9bba50848f36cf82b27437b6bba`.

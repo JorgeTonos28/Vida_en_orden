@@ -1,4 +1,11 @@
-## Producción v113 y sincronización completada · 21 de diciembre de 2026
+## Producción v114 y sincronización Sites-first · 22 de diciembre de 2026
+
+- La candidata quedó publicada como v114 con D1/manifiesto v32 sin cambios. No se ejecutaron migraciones ni se modificaron registros de negocio.
+- PR #84 sincronizó únicamente siete archivos de código y pruebas desde Sites y se fusionó como `112af43b4f9394d6bb2abb6217dd56161fd0e13b`. Sus verificaciones y la ejecución posterior al merge (#138/#139) pasaron en su totalidad.
+- La suite MCP pasó en CI; los resultados de rendimiento y de avisos están acotados en [CURRENT_STATE.md](CURRENT_STATE.md). La muestra remota de apertura no sustituye la medición de desbloqueo WebAuthn en el equipo del propietario.
+- #82 y #83 siguen abiertos hasta comprobar en dispositivo identidad/desbloqueo y el historial/paginación reales. #51 y #54 conservan sus pendientes; #68 y #73 permanecen fuera del alcance de implementación de este ciclo.
+
+## Historial: producción v113 y sincronización completada · 21 de diciembre de 2026
 
 - v113 está activa con D1/manifiesto v32 y el pin MCP alineado. La sincronización no ejecutó DDL, no modificó datos financieros y no creó un deployment.
 - La PR #80 está fusionada en `main` como `4cd9ed6cb07dc9bba50848f36cf82b27437b6bba`; las CI de la PR (#133) y de main (#134) aprobaron 23/23 pasos cada una.

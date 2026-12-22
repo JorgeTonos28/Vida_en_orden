@@ -1,3 +1,12 @@
+## Producción v114 — cierre técnico y sincronización GitHub · 2026-12-22
+
+- v114 quedó guardada y publicada desde la fuente privada de Sites. D1/manifiesto sigue en v32; no se ejecutaron DDL ni escrituras de negocio.
+- El health confirma coincidencia del release y disponibilidad de MCP. La compuerta de escrituras sigue cerrada hasta la renovación personal R1/R2 con WebAuthn para v114.
+- PR #84 se fusionó como `112af43b4f9394d6bb2abb6217dd56161fd0e13b`; CI #138 de la PR y CI #139 posterior al merge pasaron todas las etapas, incluida MCP, auditoría, recuperación, TypeScript, lint, esquema, build, Sites, upgrade y escaneo de patrones comunes de credenciales.
+- En cinco recargas calientes del navegador remoto, la mediana hasta ver la pantalla principal fue 1.766 s; la línea base fue 2.371 s (n=5 por muestra, reducción observada de 25.5%). Esto no mide el inicio frío de una PWA ni el desbloqueo WebAuthn real.
+- El centro de avisos abrió sin 503 visible; la cobertura sintética de 120 avisos valida conteo y páginas. La paginación/historial real desde el dispositivo del propietario está pendiente de UAT.
+- #82 y #83 permanecen abiertos hasta completar la validación funcional con el propietario. #51 y #54 siguen abiertos por sus pendientes propios. #68 y #73 no se modificaron en este ciclo.
+
 ## Producción v113 — cierre técnico y sincronización GitHub · 2026-12-21
 
 - v113 está activa y D1/manifiesto continúa en v32. El pin MCP quedó alineado; la verificación de health disponible confirmó `releaseMatches=true`, `productionExecutionReady=true` y `businessWritesEnabled=true`. No se ejecutó DDL ni se modificaron datos financieros.
