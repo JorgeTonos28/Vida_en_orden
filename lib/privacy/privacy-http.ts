@@ -115,7 +115,9 @@ async function privacySchemaReady(database: D1Database): Promise<boolean> {
     privacy_recovery_generations: "id,owner_id,challenge,generated_at",
   };
   try {
-    for (const [table, columns] of Object.entries(requiredColumns)) await database.prepare(`SELECT ${columns} FROM ${table} LIMIT 0`).all();
+    await Promise.all(Object.entries(requiredColumns).map(([table, columns]) =>
+      database.prepare(`SELECT ${columns} FROM ${table} LIMIT 0`).all(),
+    ));
   } catch {
     throw new PlanError("privacy_schema_incompatible", "Faltan tablas o columnas requeridas para aplicar privacidad.", 503);
   }
@@ -275,7 +277,13 @@ export async function handlePrivacyRequest(request: Request, dependencies: Depen
         const csrfToken = tokenSchema.safeParse(currentCsrf).success ? currentCsrf : randomToken();
         return json({ settings: { ...defaultSettings }, appUnlocked: true, financeUnlocked: true, appLocked: false, financeLocked: false, credentialCount: 0, privacyReady: false, schemaReady: false, recoveryCodesRemaining: 0, authenticators: [], csrfToken }, 200, [cookie(csrfCookie, csrfToken, 600)]);
       }
-      const settings = await readSettings(dependencies.database, actor.userId);
+      const [settings, authenticatorRows, recovery] = await Promise.all([
+        readSettings(dependencies.database, actor.userId),
+        dependencies.database.prepare("SELECT credential_id,nickname,created_at,last_used_at FROM privacy_authenticators WHERE owner_id=? AND revoked_at IS NULL ORDER BY created_at").bind(actor.userId).all<{ credential_id: string; nickname: string; created_at: number; last_used_at: number | null }>(),
+        dependencies.database.prepare("SELECT COUNT(*) AS total FROM privacy_recovery_codes WHERE owner_id=? AND used_at IS NULL").bind(actor.userId).first<{ total: number }>(),
+      ]);
+      if (new Set(authenticatorRows.results.map(value => String(value.credential_id))).size !== authenticatorRows.results.length)
+        throw new PlanError("credential_unavailable", "Hay autenticadores duplicados en la configuración segura.", 503);
       const currentCsrf = cookieValue(request, csrfCookie);
       const csrfToken = tokenSchema.safeParse(currentCsrf).success ? currentCsrf : randomToken();
       const { device, setCookie } = await deviceFor(request, dependencies.database, actor.userId, settings, now, true);
@@ -287,10 +295,7 @@ export async function handlePrivacyRequest(request: Request, dependencies: Depen
       const financeRequired = settings.financeLockEnabled || device.financeLocked;
       const financeSession = financeRequired && appUnlocked ? await findSession(requestWithDevice, dependencies.database, actor.userId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null) : null;
       const financeUnlocked = appUnlocked && (!financeRequired || !!financeSession);
-      const credentials = await credentialsFor(dependencies.database, actor.userId);
-      const authenticators = await dependencies.database.prepare("SELECT credential_id,nickname,created_at,last_used_at FROM privacy_authenticators WHERE owner_id=? AND revoked_at IS NULL ORDER BY created_at").bind(actor.userId).all<{ credential_id: string; nickname: string; created_at: number; last_used_at: number | null }>();
-      const recovery = await dependencies.database.prepare("SELECT COUNT(*) AS total FROM privacy_recovery_codes WHERE owner_id=? AND used_at IS NULL").bind(actor.userId).first<{ total: number }>();
-      return json({ settings, appUnlocked, financeUnlocked, appLocked: !appUnlocked, financeLocked: !financeUnlocked, credentialCount: credentials.length, privacyReady: credentials.length > 0, schemaReady: true, recoveryCodesRemaining: Number(recovery?.total || 0), authenticators: authenticators.results.map(value => ({ credentialId: String(value.credential_id), nickname: String(value.nickname), createdAt: Number(value.created_at), lastUsedAt: value.last_used_at === null ? null : Number(value.last_used_at) })), csrfToken }, 200, [cookie(csrfCookie, csrfToken, 600), ...(setCookie ? [setCookie] : [])]);
+      return json({ settings, appUnlocked, financeUnlocked, appLocked: !appUnlocked, financeLocked: !financeUnlocked, credentialCount: authenticatorRows.results.length, privacyReady: authenticatorRows.results.length > 0, schemaReady: true, recoveryCodesRemaining: Number(recovery?.total || 0), authenticators: authenticatorRows.results.map(value => ({ credentialId: String(value.credential_id), nickname: String(value.nickname), createdAt: Number(value.created_at), lastUsedAt: value.last_used_at === null ? null : Number(value.last_used_at) })), csrfToken }, 200, [cookie(csrfCookie, csrfToken, 600), ...(setCookie ? [setCookie] : [])]);
     }
     if (!await privacySchemaReady(dependencies.database)) throw new PlanError("privacy_schema_required", "La configuración de privacidad estará disponible después de instalar el esquema aprobado.", 503);
     requirePrivacyCsrf(request);

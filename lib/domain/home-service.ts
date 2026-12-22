@@ -53,13 +53,13 @@ function movementRow(r: Record<string, unknown>): Movement { return { id:String(
 export async function stateFor(preferenceUserId = domainHomeScope()) {
   const database = db();
   const scope = domainHomeScope();
-  const [workspace,tasks,notes,movements] = await Promise.all([
+  const [workspace,tasks,notes,movements,preferenceColumns] = await Promise.all([
     database.prepare("SELECT * FROM home_workspaces WHERE user_id=?").bind(scope).first<Record<string,unknown>>(),
     database.prepare("SELECT * FROM home_tasks WHERE user_id=? ORDER BY order_index ASC").bind(scope).all<Record<string,unknown>>(),
     database.prepare("SELECT * FROM home_notes WHERE user_id=? ORDER BY created_at DESC").bind(scope).all<Record<string,unknown>>(),
     database.prepare("SELECT * FROM home_movements WHERE user_id=? ORDER BY date DESC, created_at DESC").bind(scope).all<Record<string,unknown>>(),
+    database.prepare("PRAGMA table_info(home_user_preferences)").all<Record<string, unknown>>().catch(() => ({ results: [] })),
   ]);
-  const preferenceColumns = await database.prepare("PRAGMA table_info(home_user_preferences)").all<Record<string, unknown>>().catch(() => ({ results: [] }));
   const preferencesReady = preferenceColumns.results.some((row) => String(row.name) === "task_organization_json");
   const preferences = preferencesReady ? await database.prepare("SELECT task_organization_json FROM home_user_preferences WHERE user_id=?").bind(preferenceUserId).first<{ task_organization_json: string }>() : null;
   let taskOrganization = defaultTaskOrganizationConfig();

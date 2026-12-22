@@ -463,8 +463,10 @@ async function prepareObligationUpdate(
 export async function v2StateFor(ownerId: string, options: { includeAllAuditsForBackup?: boolean; includeAllFinanceSpacesForBackup?: boolean; useDefaultFinanceSpace?: boolean } = {}) {
   const database = db();
   const month = today().slice(0, 7);
-  const schemaV18Ready = await financeSchemaV18Ready(database);
-  const distributionSchemaReady = await transactionDistributionSchemaReady(database);
+  const [schemaV18Ready, distributionSchemaReady, spaceSchemaReady, accountBufferSchemaReady, rechargeReady, shopping] = await Promise.all([
+    financeSchemaV18Ready(database), transactionDistributionSchemaReady(database), financeWorkspaceSchemaReady(database),
+    tableHasColumn(database, "finance_accounts", "safety_buffer_minor"), rechargeSchemaReady(database), shoppingStateFor(ownerId),
+  ]);
   const [areas, projects, events, accounts, categories, concepts, transactions, budgets, obligations, occurrences, goals, goalEntries, settings, audits] = await Promise.all([
     database.prepare("SELECT * FROM home_areas WHERE scope_id=? ORDER BY order_index,name").bind(domainHomeScope()).all<Row>(),
     database.prepare("SELECT * FROM home_projects WHERE scope_id=? ORDER BY status,name").bind(domainHomeScope()).all<Row>(),
@@ -483,8 +485,6 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       ? database.prepare("SELECT * FROM audit_log WHERE owner_id=? ORDER BY occurred_at DESC,id DESC").bind(ownerId).all<Row>()
       : database.prepare("SELECT * FROM audit_log WHERE owner_id=? ORDER BY occurred_at DESC,id DESC LIMIT 100").bind(ownerId).all<Row>(),
   ]);
-  const spaceSchemaReady = await financeWorkspaceSchemaReady(database);
-  const accountBufferSchemaReady = await tableHasColumn(database, "finance_accounts", "safety_buffer_minor");
   const [bankRows, spaceRows, spaceAccountRows, spacePreferences] = spaceSchemaReady ? await Promise.all([
     database.prepare("SELECT * FROM finance_banks WHERE owner_id=? ORDER BY active DESC,display_name COLLATE NOCASE").bind(ownerId).all<Row>(),
     database.prepare("SELECT * FROM finance_spaces WHERE owner_id=? ORDER BY active DESC,name COLLATE NOCASE").bind(ownerId).all<Row>(),
@@ -523,7 +523,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     goals: allSpaceGoalRows.filter((row) => !validSpace(row.space_id)).length,
     taskForecasts: 0,
   };
-  if (await financeWorkspaceSchemaReady(database)) {
+  if (spaceSchemaReady) {
     const taskForecasts = await database.prepare("SELECT COUNT(*) AS total FROM home_tasks t LEFT JOIN finance_spaces s ON s.id=t.finance_space_id AND s.owner_id=? AND s.active=1 WHERE t.user_id=? AND t.estimated_expense_minor IS NOT NULL AND t.archived=0 AND t.done=0 AND s.id IS NULL").bind(ownerId, domainHomeScope()).first<Row>();
     unassignedSpaceCounts.taskForecasts = Number(taskForecasts?.total || 0);
   }
@@ -543,7 +543,6 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     database.prepare("SELECT * FROM finance_concept_categories WHERE owner_id=? ORDER BY category_id,concept_id").bind(ownerId).all<Row>(),
     database.prepare("SELECT * FROM finance_task_budget_allocations WHERE owner_id=? ORDER BY task_id,budget_id").bind(ownerId).all<Row>(),
   ]) : [{ results: [] as Row[] }, { results: [] as Row[] }];
-  const rechargeReady = await rechargeSchemaReady(database);
   const distributionRows = distributionSchemaReady
     ? await database.prepare("SELECT * FROM finance_transaction_distributions WHERE owner_id=? ORDER BY transaction_id,position,id").bind(ownerId).all<Row>()
     : { results: [] as Row[] };
@@ -554,8 +553,6 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     lines.push({ id: String(row.id), categoryId: String(row.category_id), conceptId: String(row.concept_id), amountMinor: Number(row.amount_minor), detail: String(row.detail || ""), taskId: row.task_id ? String(row.task_id) : null, projectId: row.project_id ? String(row.project_id) : null, position: Number(row.position || 0) });
     distributionMap.set(transactionId, lines);
   }
-  const shopping = await shoppingStateFor(ownerId);
-
   const tx = transactions.results.map((r) => ({
     id: String(r.id), type: String(r.type), accountId: String(r.account_id),
     destinationAccountId: r.destination_account_id ? String(r.destination_account_id) : null,
