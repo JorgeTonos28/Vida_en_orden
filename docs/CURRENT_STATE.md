@@ -1,12 +1,11 @@
-## Producción v111 — cierre técnico y sincronización GitHub · 21 de diciembre de 2026
+## Producción v113 — cierre técnico y sincronización GitHub · 2026-12-21
 
-- v111 permanece activa. Sites confirma el commit privado `c33d89c7e052145b6bbff5349202f462a8e51872` y el artefacto `sha256:830b243f956fbaed536aa6ee47078765e3367a3cc96835e83edf6a9854dc971c`; el deployment vigente terminó correctamente.
-- D1 continúa en v32; no hay migraciones pendientes. El deployment técnico autorizado alineó el pin MCP al release ya publicado, sin cambio funcional, DDL ni modificación de datos.
-- La lectura de health posterior a la renovación WebAuthn de R1/R2 confirmó `releaseMatches=true`, `productionExecutionReady=true` y `businessWritesEnabled=true`. Esos permisos son temporales, por lo que deben verificarse de nuevo antes de futuras operaciones.
-- La PR #78 se fusionó en `main` como `d7100069bd8852d1edc7ec9a6c67fdf9f0205746`. La CI posterior al merge, ejecución #130, pasó sus 23 pasos, sin fallos ni omisiones.
-- La comparación de blobs confirma igualdad entre la fuente privada v111 y `main` para los tres servicios de dominio/MCP y las dos pruebas de regresión de v111. El informe `docs/ISSUE_68_73_D1_BIND_LIMIT_REGRESSION.md` también coincide; las notas operativas de Current State y Roadmap se actualizaron aquí tras verificarse el pin.
-- No se hicieron pruebas con movimientos financieros productivos. La excepción del intento real de factura con siete distribuciones sigue sin identificar; su aceptación funcional queda pendiente de la comprobación del propietario mediante MCP.
-- El respaldo lógico productivo sigue siendo parcial y no equivale a un snapshot integral de D1. La revocación de la credencial SIWC anterior no es verificable con los mecanismos disponibles. `verify:hosting` mantiene su bloqueo preexistente para instalaciones nuevas por DML histórico en 0008/0010.
+- v113 está activa y D1/manifiesto continúa en v32. El pin MCP quedó alineado; la verificación de health disponible confirmó `releaseMatches=true`, `productionExecutionReady=true` y `businessWritesEnabled=true`. No se ejecutó DDL ni se modificaron datos financieros.
+- GitHub `main` está en `4cd9ed6cb07dc9bba50848f36cf82b27437b6bba`, merge de la PR #80. La CI de la PR (#133) y la posterior al merge (#134) pasaron 23/23 etapas sin pasos omitidos.
+- La corrección de distribución usa la atribución semántica (partida, concepto, tarea, proyecto y detalle normalizado): permite repetir partida/concepto cuando cambia la atribución y rechaza duplicados semánticos de forma atómica. Las pruebas de siete líneas y cinco tareas son sintéticas.
+- La prueba de hosting conserva el fixture público sintético derivado del prefijo de migraciones públicas y sus comprobaciones de integridad; no depende del historial privado de Sites. Los archivos `.openai`, secretos y documentación operativa privada no se sincronizaron.
+- v112 sigue guardada y no desplegada. No se registró la factura real ni se hicieron escrituras financieras productivas. La aceptación funcional de la factura permanece pendiente del propietario; #56 sigue abierto. #68 y #73 mantienen sus pendientes más amplios y #54 sigue abierto por contención de seguridad.
+- El roundtrip MCP local excedió el límite de tiempo del ejecutor tras avanzar por D1/workerd. Las dos ejecuciones completas de CI en GitHub Actions pasaron la suite MCP; la evidencia distingue una limitación de velocidad local de una regresión.
 
 ### Capas de acceso del Site y de Vida en Orden
 

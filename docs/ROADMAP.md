@@ -1,11 +1,10 @@
-## Producción v111 y sincronización completada · 21 de diciembre de 2026
+## Producción v113 y sincronización completada · 21 de diciembre de 2026
 
-- v111 está activa desde la fuente privada `c33d89c7e052145b6bbff5349202f462a8e51872`; el artefacto y el deployment se verificaron sin cambios desde la candidata aprobada.
-- D1 conserva v32. El pin se alineó mediante el deployment técnico autorizado y, tras renovar R1/R2 con WebAuthn, el health confirmó `releaseMatches=true`, `productionExecutionReady=true` y `businessWritesEnabled=true`. La autorización es temporal y se debe verificar antes de ejecutar futuras operaciones.
-- La PR #78 está fusionada en `main` como `d7100069bd8852d1edc7ec9a6c67fdf9f0205746`; la CI posterior al merge #130 pasó 23/23 pasos, sin omisiones.
-- Los servicios y pruebas de v111 comparan idénticos con la fuente privada; las notas operativas se actualizaron después para reflejar el estado vigente de las compuertas.
-- No se aplicó DDL ni se modificaron datos financieros productivos. La factura real de siete distribuciones no se usó en pruebas y continúa pendiente de confirmación funcional del propietario.
-- El respaldo lógico continúa limitado, la revocación SIWC previa no es verificable y el bloqueo preexistente de `verify:hosting` para instalaciones nuevas permanece documentado. El hallazgo separado de binds en eliminación por lotes de listas no se abordó en esta etapa.
+- v113 está activa con D1/manifiesto v32 y el pin MCP alineado. La sincronización no ejecutó DDL, no modificó datos financieros y no creó un deployment.
+- La PR #80 está fusionada en `main` como `4cd9ed6cb07dc9bba50848f36cf82b27437b6bba`; las CI de la PR (#133) y de main (#134) aprobaron 23/23 pasos cada una.
+- La validación de distribuciones permite atribuciones distintas con la misma partida/concepto y rechaza atribuciones semánticamente duplicadas. La factura de prueba es sintética.
+- La aceptación funcional de la factura real sigue pendiente; #56 permanece abierto. #68 y #73 conservan requisitos más amplios; #54 sigue pendiente de contención de seguridad.
+- La sincronización privada quedó registrada por el helper oficial y verificada por lectura remota. No se guardó una nueva versión de Sites; v113 continúa como la última publicada.
 
 ## Cierre técnico pendiente de esquema v32 — 20 de diciembre de 2026
 

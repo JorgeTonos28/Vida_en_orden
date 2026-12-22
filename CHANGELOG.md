@@ -1,3 +1,10 @@
+# Cierre técnico y sincronización v113 · 2026-12-21
+
+- La versión v113 ya activa conserva D1/manifiesto v32; esta sincronización no ejecutó DDL, no registró movimientos y no creó otro deployment.
+- La PR [#80](https://github.com/JorgeTonos28/Vida_en_Orden/pull/80) sincronizó la corrección de atribución semántica. El merge quedó en `4cd9ed6cb07dc9bba50848f36cf82b27437b6bba`.
+- La CI de la PR (#133) y la posterior al merge (#134) pasaron 23/23 etapas, incluida la suite MCP, sin omisiones.
+- La factura real de siete distribuciones no se usó en pruebas y su aceptación funcional sigue pendiente del propietario. #56 permanece abierto.
+
 # Correctiva de distribuciones MCP v113 — atribución semántica · 2026-12-21
 
 - La identidad de una distribución incluye partida, concepto, tarea, proyecto y detalle normalizado; cambiar el ID o el orden no hace que una atribución duplicada sea distinta.
