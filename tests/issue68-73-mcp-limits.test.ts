@@ -37,11 +37,12 @@ function withBindLimit(database: D1Database, max = 100): D1Database {
   return limited;
 }
 
-function fixture(maxBinds = 100) {
+function fixture(maxBinds = 100, queryLimit = 400) {
   const raw = testDatabase();
   const database = withBindLimit(raw.database, maxBinds);
   const engine = new ProposalEngine(database, {
     actor, registry: actionRegistry, verifier, executionEnabled: false,
+    queryLimit,
     now: () => new Date(stamp),
   });
   const run = (actions: PlanAction[]) => engine.prepare(actions);
@@ -94,6 +95,83 @@ test("prepara gastos ordinarios y distribuidos de 2, 1 y 7 líneas sin duplicar 
     assert.equal(sevenTaskMovement.payload.changes.filter((change) => change.table === "audit_log" && change.after?.entity_id === txId && change.after?.action === "created").length, 1);
     assert.equal(sevenTaskMovement.payload.changes.filter((change) => change.table === "finance_transactions").length, 1, "one banking debit header is staged");
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE owner_id=?").get(actor.userId)?.n, 0, "preparation does not write business rows");
+  } finally { f.close(); }
+});
+
+test("una factura sintética conserva siete imputaciones repetidas y cinco tareas en una sola cabecera", async () => {
+  const f = fixture();
+  try {
+    f.sqlite.prepare("UPDATE home_tasks SET estimated_expense_minor=1000000 WHERE id BETWEEN 'task-1' AND 'task-5'").run();
+    f.sqlite.prepare("UPDATE finance_budgets SET assigned_minor=1000000 WHERE id='budget'").run();
+    f.sqlite.prepare("UPDATE finance_task_budget_allocations SET amount_minor=500000 WHERE id='allocation'").run();
+    const allocationIdsByTask = new Map<string, Array<{ allocationId: string; amountMinor: number }>>([
+      ["task-1", [{ allocationId: "allocation", amountMinor: 500000 }]],
+    ]);
+    for (let index = 2; index <= 5; index++) {
+      f.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES(?,?,?, ?,1000000,'space',?,?,?,'base',?,?)")
+        .run(`budget-${index}`, actor.userId, "2026-12", `category-${index}`, `Synthetic concept ${index}`, `concept-${index}`, `task-${index}`, stamp, stamp);
+      f.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,500000,?,?)")
+        .run(`allocation-${index}`, actor.userId, `task-${index}`, `budget-${index}`, stamp, stamp);
+      allocationIdsByTask.set(`task-${index}`, [{ allocationId: `allocation-${index}`, amountMinor: 500000 }]);
+    }
+    for (let taskIndex = 1; taskIndex <= 5; taskIndex++) {
+      const taskId = `task-${taskIndex}`;
+      const allocations = allocationIdsByTask.get(taskId)!;
+      for (let index = 1; index < 40; index++) {
+        const budgetId = `budget-${taskIndex}-extra-${index}`;
+        const allocationId = `allocation-${taskIndex}-extra-${index}`;
+        f.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,concept_id,source_task_id,allocation_type,created_at,updated_at) VALUES(?,?,?,?,2000,'space',?,?,?,'additional',?,?)")
+          .run(budgetId, actor.userId, "2026-12", `category-${taskIndex}`, `Synthetic concept ${taskIndex}`, `concept-${taskIndex}`, taskId, stamp, stamp);
+        f.sqlite.prepare("INSERT INTO finance_task_budget_allocations(id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,1000,?,?)")
+          .run(allocationId, actor.userId, taskId, budgetId, stamp, stamp);
+        allocations.push({ allocationId, amountMinor: index === 1 ? 1100 : 1000 });
+      }
+    }
+    for (let index = 0; index < 350; index++) {
+      f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,description,created_at,updated_at) VALUES(?,?,'expense','account',1,?,'confirmed','Synthetic historical expense',?,?)")
+        .run(`history-${index}`, actor.userId, date, stamp, stamp);
+    }
+    const lines = [
+      { categoryId: "category-1", conceptId: "concept-1", amountMinor: 250000, taskId: "task-1" },
+      { categoryId: "category-2", conceptId: "concept-2", amountMinor: 130000, taskId: "task-2" },
+      { categoryId: "category-3", conceptId: "concept-3", amountMinor: 280000, taskId: "task-3" },
+      { categoryId: "category-4", conceptId: "concept-4", amountMinor: 160000, taskId: "task-4" },
+      { categoryId: "category-4", conceptId: "concept-4", amountMinor: 100000, taskId: "task-5" },
+      { categoryId: "category-1", conceptId: "concept-1", amountMinor: 50000, detail: "Synthetic household item A" },
+      { categoryId: "category-1", conceptId: "concept-1", amountMinor: 30000, detail: "Synthetic household item B" },
+    ];
+    const actions = [
+      action("invoice", "finance.transaction.create", { type: "expense", accountId: "account", amountMinor: 1000000, occurredOn: date, description: "Synthetic seven-line invoice", distributions: lines }),
+      ...Array.from({ length: 5 }, (_, index) => action(`adjust-${index + 1}`, "finance.task_budget.adjust", {
+        taskId: `task-${index + 1}`,
+        adjustments: allocationIdsByTask.get(`task-${index + 1}`),
+      })),
+    ];
+    const proposal = await f.engine.prepare(actions, "synthetic-seven-line-invoice");
+    const repeated = await f.engine.prepare(actions, "synthetic-seven-line-invoice");
+    assert.equal(repeated.proposalId, proposal.proposalId, "idempotent retry reuses the same proposal");
+    assert.equal(proposal.payload.results.length, 6);
+    const transactionId = proposal.payload.results[0].entityId!;
+    const headers = proposal.payload.changes.filter((change) => change.table === "finance_transactions" && change.after?.id === transactionId);
+    const allocations = proposal.payload.changes.filter((change) => change.table === "finance_transaction_distributions" && change.after?.transaction_id === transactionId);
+    assert.equal(headers.length, 1, "one banking debit header is staged");
+    assert.equal(allocations.length, 7, "all seven individual lines remain staged");
+    assert.equal(allocations.reduce((sum, row) => sum + Number(row.after?.amount_minor), 0), 1000000);
+    const orderedAllocations = [...allocations].sort((left, right) => Number(left.after?.position) - Number(right.after?.position));
+    assert.deepEqual(orderedAllocations.slice(0, 5).map((row) => row.after?.task_id), ["task-1", "task-2", "task-3", "task-4", "task-5"]);
+    assert.deepEqual(orderedAllocations.slice(5).map((row) => row.after?.task_id), [null, null]);
+    const changedAllocations = proposal.payload.changes.filter((change) => change.table === "finance_task_budget_allocations");
+    assert.equal(changedAllocations.length, 5, "each task's one changed allocation is represented once");
+    assert.ok(changedAllocations.every((change) => change.after?.amount_minor === 1100));
+    assert.equal(proposal.payload.changes.filter((change) => change.table === "finance_budgets").length, 0, "task allocation changes do not increase category budgets");
+    const metricRow = f.sqlite.prepare("SELECT metrics FROM mcp_plan_audit WHERE proposal_id=? AND event='prepared'").get(proposal.proposalId) as { metrics: string } | undefined;
+    assert.ok(metricRow, "successful prepare records query metrics");
+    const metrics = JSON.parse(metricRow.metrics) as { domainQueries: number; elapsedMs: number };
+    assert.ok(metrics.domainQueries > 0 && metrics.domainQueries <= 400);
+    assert.ok(metrics.elapsedMs < 60000);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE owner_id=?").get(actor.userId)?.n, 350, "preparation leaves the synthetic history unchanged");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE owner_id=? AND description='Synthetic seven-line invoice'").get(actor.userId)?.n, 0, "preparation does not write the proposed invoice");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transaction_distributions WHERE owner_id=?").get(actor.userId)?.n, 0, "preparation does not write real distributions");
   } finally { f.close(); }
 });
 
@@ -208,6 +286,14 @@ test("distribuciones inválidas devuelven una validación accionable y no public
     ] })]), (error: unknown) => {
       assert.equal((error as { code?: string }).code, "distribution_invalid");
       assert.match(String((error as Error).message), /centavos por distribuir/);
+      return true;
+    });
+    await assert.rejects(() => f.run([action("duplicate", "finance.transaction.create", { type: "expense", accountId: "account", amountMinor: 1000, occurredOn: date, description: "Synthetic duplicate attribution", distributions: [
+      { categoryId: "category-1", conceptId: "concept-1", amountMinor: 400, taskId: "task-1", detail: "same attribution" },
+      { categoryId: "category-1", conceptId: "concept-1", amountMinor: 600, taskId: "task-1", detail: " SAME   ATTRIBUTION " },
+    ] })]), (error: unknown) => {
+      assert.equal((error as { code?: string }).code, "distribution_invalid");
+      assert.match(String((error as Error).message), /misma partida, concepto y atribución/);
       return true;
     });
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM finance_transactions WHERE owner_id=?").get(actor.userId)?.n, 0);

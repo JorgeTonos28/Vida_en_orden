@@ -144,3 +144,39 @@ test("invalid distributions and unsupported expense links are rejected without p
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) total FROM finance_transaction_distributions WHERE owner_id=?").get(owner)?.total,0);
   }finally{f.close();}
 });
+
+test("repeated classifications keep each task and detail through edit, while exact duplicate attribution is rejected",async()=>{
+  const f=fixture();try{
+    const created=await at(f,()=>v2Action(owner,{action:"finance.transaction.create",type:"expense",accountId:"account-1",amountMinor:100000,occurredOn:"2026-12-03",categoryId:"food",conceptId:"groceries",description:"Synthetic repeated classification",detail:"Synthetic receipt",taskId:"task-1",projectId:"project-1"})) as {id:string};
+    const before=f.sqlite.prepare("SELECT updated_at,distribution_revision FROM finance_transactions WHERE id=?").get(created.id) as {updated_at:string;distribution_revision:string};
+    const initialLines=[
+      {categoryId:"food",conceptId:"groceries",amountMinor:25000,detail:"Bathroom supplies",taskId:"task-1",projectId:"project-1"},
+      {categoryId:"food",conceptId:"groceries",amountMinor:25000,detail:"Household item",taskId:null,projectId:null},
+      {categoryId:"food",conceptId:"groceries",amountMinor:50000,detail:"Gift",taskId:null,projectId:null},
+    ];
+    await at(f,()=>v2Action(owner,{action:"finance.transaction.redistribute",id:created.id,expectedUpdatedAt:before.updated_at,expectedDistributionRevision:before.distribution_revision,distributions:initialLines}));
+    const stored=f.sqlite.prepare("SELECT id,amount_minor,detail,position,task_id,project_id FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? ORDER BY position,id").all(owner,created.id) as Array<Record<string,unknown>>;
+    assert.equal(stored.length,3);assert.equal(new Set(stored.map((line)=>line.id)).size,3);
+    assert.deepEqual(stored.map((line)=>line.position),[0,1,2]);
+    assert.deepEqual(stored.map((line)=>line.task_id),["task-1",null,null]);
+    assert.deepEqual(stored.map((line)=>line.detail),["Bathroom supplies","Household item","Gift"]);
+    const updatedHeader=f.sqlite.prepare("SELECT updated_at,distribution_revision,amount_minor FROM finance_transactions WHERE id=?").get(created.id) as {updated_at:string;distribution_revision:string;amount_minor:number};
+    const updateLines=[
+      {id:String(stored[0].id),categoryId:"food",conceptId:"groceries",amountMinor:30000,detail:"Bathroom supplies",taskId:"task-1",projectId:"project-1"},
+      {id:String(stored[1].id),categoryId:"food",conceptId:"groceries",amountMinor:20000,detail:"Household item",taskId:null,projectId:null},
+      {id:String(stored[2].id),categoryId:"food",conceptId:"groceries",amountMinor:50000,detail:"Gift",taskId:null,projectId:null},
+    ];
+    await at(f,()=>v2Action(owner,{action:"finance.transaction.update_amount",id:created.id,amountMinor:100000,expectedUpdatedAt:updatedHeader.updated_at,expectedDistributionRevision:updatedHeader.distribution_revision,distributions:updateLines}));
+    const afterEdit=f.sqlite.prepare("SELECT id,amount_minor,detail,position,task_id,project_id FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? ORDER BY position,id").all(owner,created.id) as Array<Record<string,unknown>>;
+    assert.deepEqual(afterEdit.map((line)=>line.id),stored.map((line)=>line.id),"editing preserves the line identifiers and order");
+    assert.deepEqual(afterEdit.map((line)=>line.amount_minor),[30000,20000,50000]);
+    const editedHeader=f.sqlite.prepare("SELECT updated_at,distribution_revision FROM finance_transactions WHERE id=?").get(created.id) as {updated_at:string;distribution_revision:string};
+    const duplicateLines=[updateLines[0],{...updateLines[1],amountMinor:20000,detail:"  BATHROOM   SUPPLIES ",taskId:"task-1",projectId:"project-1"},updateLines[2]];
+    await assert.rejects(()=>at(f,()=>v2Action(owner,{action:"finance.transaction.update_amount",id:created.id,amountMinor:100000,expectedUpdatedAt:editedHeader.updated_at,expectedDistributionRevision:editedHeader.distribution_revision,distributions:duplicateLines})),/misma partida, concepto y atribución/);
+    assert.deepEqual(f.sqlite.prepare("SELECT id,amount_minor,detail,position,task_id,project_id FROM finance_transaction_distributions WHERE owner_id=? AND transaction_id=? ORDER BY position,id").all(owner,created.id),afterEdit,"rejected duplicate edit leaves all existing lines unchanged");
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) total FROM finance_transactions WHERE owner_id=?").get(owner)?.total,1,"the distribution never creates another debit");
+    const report=await createMcpReadService(f.database,actor,()=>new Date(stamp)).getFinanceReport({group_by:"category",type:"expense",date_from:"2026-12-01",date_to:"2026-12-31",limit:20}) as {summary:{transactionCount:number;grossMinor:number};items:Array<{key:string;grossMinor:number}>};
+    assert.equal(report.summary.transactionCount,1);assert.equal(report.summary.grossMinor,100000);assert.equal(report.items.find((item)=>item.key==="Alimentación")?.grossMinor,100000);
+    assert.equal((await at(f,()=>v2StateFor(owner))).finance.accounts.find((account)=>account.id==="account-1")?.balanceMinor,900000,"the single expense changes the bank balance once");
+  }finally{f.close();}
+});

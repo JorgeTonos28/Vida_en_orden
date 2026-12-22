@@ -33,7 +33,7 @@ test("the line limit is 50 and every centavo must reconcile exactly", () => {
   assert.equal(inspectTransactionDistribution([...lines.slice(0, 49), { categoryId: "category-last", conceptId: "concept-last", amountMinor: 2 }], 50).valid, false);
 });
 
-test("incomplete, excess, negative, fractional, and duplicate allocations are rejected", () => {
+test("incomplete, excess, negative, fractional, and semantically duplicate allocations are rejected", () => {
   assert.equal(inspectTransactionDistribution(threeLines.slice(0, 2), 300000).valid, false);
   assert.equal(inspectTransactionDistribution([...threeLines, { categoryId: "home", conceptId: "cleaning", amountMinor: 1 }], 300000).valid, false);
   assert.equal(inspectTransactionDistribution([
@@ -45,9 +45,31 @@ test("incomplete, excess, negative, fractional, and duplicate allocations are re
     { categoryId: "b", conceptId: "y", amountMinor: 98.5 },
   ], 100).valid, false);
   assert.equal(inspectTransactionDistribution([
-    { categoryId: "a", conceptId: "x", amountMinor: 50 },
-    { categoryId: "a", conceptId: "x", amountMinor: 50 },
+    { id: "line-a", position: 0, categoryId: "a", conceptId: "x", amountMinor: 50, taskId: "task-1", detail: "same purchase" },
+    { id: "line-b", position: 1, categoryId: "a", conceptId: "x", amountMinor: 50, taskId: "task-1", detail: " SAME   PURCHASE " },
   ], 100).valid, false);
+});
+
+test("repeated category/concept is valid for different tasks, linked/unlinked lines, and distinct details", () => {
+  const lines = [
+    { categoryId: "a", conceptId: "x", amountMinor: 30, taskId: "task-1" },
+    { categoryId: "a", conceptId: "x", amountMinor: 20, taskId: "task-2" },
+    { categoryId: "a", conceptId: "x", amountMinor: 25, taskId: null, detail: "household item" },
+    { categoryId: "a", conceptId: "x", amountMinor: 25, taskId: null, detail: "gift" },
+  ];
+  const result = inspectTransactionDistribution(lines, 100);
+  assert.equal(result.valid, true);
+  assert.equal(result.distributedMinor, 100);
+  assert.equal(result.remainingMinor, 0);
+});
+
+test("line IDs and order do not hide identical category/concept/task/project/detail duplicates", () => {
+  const result = inspectTransactionDistribution([
+    { id: "first", position: 0, categoryId: "a", conceptId: "x", amountMinor: 40, taskId: "task-1", projectId: "project-1", detail: "screen" },
+    { id: "second", position: 1, categoryId: "a", conceptId: "x", amountMinor: 60, taskId: "task-1", projectId: "project-1", detail: "screen" },
+  ], 100);
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join(" "), /misma partida, concepto y atribución/);
 });
 
 test("legacy simple movement is represented by one implicit allocation", () => {

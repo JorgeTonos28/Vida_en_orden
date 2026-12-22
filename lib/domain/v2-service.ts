@@ -1137,13 +1137,18 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     if(supplied.size!==snapshot.links.length||snapshot.links.some((row)=>!supplied.has(String(row.id))))throw new DomainValidationError("task_budget_adjustment_incomplete","La revisión debe incluir todas las porciones presupuestarias vinculadas a la tarea.");
     const sumsByMonth=new Map<string,number>(),spentByMonth=snapshot.spendByMonth;
     const budgetAmounts=new Map<string,{row:Row; desired:number; other:number}>();
+    const budgetIds=[...new Set(snapshot.links.map((link)=>String(link.budget_id)))];
+    const sharedRows=budgetIds.length
+      ? await database.prepare("SELECT budget_id,task_id,amount_minor FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id IN (SELECT value FROM json_each(?))").bind(ownerId,JSON.stringify(budgetIds)).all<Row>()
+      : {results:[] as Row[]};
+    const linksByBudget=new Map<string,Row[]>();
+    for(const row of sharedRows.results){const key=String(row.budget_id),rows=linksByBudget.get(key)||[];rows.push(row);linksByBudget.set(key,rows);}
     for(const link of snapshot.links){
       const budget=snapshot.budgets.get(String(link.budget_id));if(!budget)throw new DomainReferenceError("Una asignación vinculada ya no existe");
       const desired=supplied.get(String(link.id))!,month=String(budget.month),budgetId=String(budget.id);
       sumsByMonth.set(month,(sumsByMonth.get(month)||0)+desired);
       const current=budgetAmounts.get(budgetId)||{row:budget,desired:0,other:0};current.desired+=desired;budgetAmounts.set(budgetId,current);
-      const all=await database.prepare("SELECT task_id,amount_minor FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id=?").bind(ownerId,budgetId).all<Row>();
-      current.other=all.results.filter((row)=>String(row.task_id)!==taskId).reduce((sum,row)=>sum+Number(row.amount_minor||0),0);
+      current.other=(linksByBudget.get(budgetId)||[]).filter((row)=>String(row.task_id)!==taskId).reduce((sum,row)=>sum+Number(row.amount_minor||0),0);
     }
     for(const [month,spent] of spentByMonth)if((sumsByMonth.get(month)||0)<spent)throw new DomainValidationError("task_budget_below_confirmed_spend",`La asignación de ${month} no puede quedar por debajo del gasto confirmado vinculado (${spent} centavos). Aumenta una porción existente o incorpora cobertura para ese mes.`);
     for(const item of budgetAmounts.values()){
@@ -1151,7 +1156,8 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       if(item.other+item.desired>budgetTotal)throw new DomainValidationError("task_budget_exceeds_budget",`La porción propuesta supera el presupuesto ya asignado en ${String(item.row.month)}; amplía primero la partida o reduce la porción.`);
     }
     const statements:D1PreparedStatement[]=[];
-    for(const link of snapshot.links){const desired=supplied.get(String(link.id))!;statements.push(database.prepare("UPDATE finance_task_budget_allocations SET amount_minor=?,updated_at=? WHERE id=? AND owner_id=? AND task_id=?").bind(desired,stamp,link.id,ownerId,taskId));}
+    const adjustmentJson=JSON.stringify([...supplied].map(([allocationId,amountMinor])=>({allocationId,amountMinor})));
+    if(supplied.size)statements.push(database.prepare("UPDATE finance_task_budget_allocations SET amount_minor=(SELECT CAST(json_extract(item.value,'$.amountMinor') AS INTEGER) FROM json_each(?) AS item WHERE json_extract(item.value,'$.allocationId')=finance_task_budget_allocations.id LIMIT 1),updated_at=? WHERE owner_id=? AND task_id=? AND id IN (SELECT json_extract(value,'$.allocationId') FROM json_each(?))").bind(adjustmentJson,stamp,ownerId,taskId,adjustmentJson));
     statements.push(database.prepare("UPDATE home_tasks SET expense_adjustment_pending=0,updated_at=? WHERE id=? AND user_id=?").bind(stamp,taskId,domainHomeScope()));
     statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"task_budget_allocation",taskId,"adjusted",JSON.stringify({adjustments:adjustments.map((item)=>({allocationId:item.allocationId,amountMinor:item.amountMinor})),spentMinor:snapshot.spentMinor,estimateMinor:snapshot.estimateMinor,budgetTotalsPreserved:true,sharedAssignmentRowsPreserved:true}),stamp));
     await database.batch(statements);
