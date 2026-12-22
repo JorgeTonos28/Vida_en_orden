@@ -1,3 +1,10 @@
+# Correctiva de distribuciones MCP v113 — atribución semántica · 2026-12-21
+
+- La identidad de una distribución incluye partida, concepto, tarea, proyecto y detalle normalizado; cambiar el ID o el orden no hace que una atribución duplicada sea distinta.
+- Se permiten repeticiones de partida y concepto cuando cambia la atribución por tarea, proyecto o detalle. La validación compartida se aplica tanto al escribir como al validar referencias; las ediciones duplicadas se rechazan atómicamente.
+- Las pruebas sintéticas cubren una factura de siete líneas, cinco tareas, estabilidad de IDs/orden, rechazo de duplicados y una sola cabecera contable. No se crea un movimiento durante la preparación.
+- Sin cambios de esquema ni escrituras financieras productivas. La aceptación de la factura real sigue pendiente del propietario.
+
 # Cierre técnico de publicación v111 · 2026-12-21
 
 - El deployment vigente conserva la fuente privada `c33d89c7e052145b6bbff5349202f462a8e51872`, su artefacto verificado y D1 v32; el pin MCP quedó alineado.

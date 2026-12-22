@@ -40,6 +40,31 @@ export type DistributionCheck = {
   errors: string[];
 };
 
+function normalizedAttributionDetail(value: string | undefined) {
+  return (value || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Returns later line indexes that repeat the same full semantic attribution. */
+export function findDuplicateDistributionLineIndexes(lines: readonly TransactionDistributionLine[]) {
+  const seen = new Set<string>();
+  const duplicates: number[] = [];
+  for (const [index, line] of lines.entries()) {
+    const categoryId = line.categoryId?.trim() || "";
+    const conceptId = line.conceptId?.trim() || "";
+    if (!categoryId || !conceptId) continue;
+    const attribution = JSON.stringify([
+      categoryId,
+      conceptId,
+      line.taskId?.trim() || null,
+      line.projectId?.trim() || null,
+      normalizedAttributionDetail(line.detail),
+    ]);
+    if (seen.has(attribution)) duplicates.push(index);
+    else seen.add(attribution);
+  }
+  return duplicates;
+}
+
 /**
  * The legacy header is the implicit allocation for simple transactions. An
  * explicit distribution replaces it for principal attribution; operational
@@ -83,7 +108,7 @@ export function inspectTransactionDistribution(
   if (lines.length > 50) errors.push("La distribución admite un máximo de 50 líneas.");
 
   let distributedMinor = 0;
-  const pairs = new Set<string>();
+  const duplicateIndexes = new Set(findDuplicateDistributionLineIndexes(lines));
   for (const [index, line] of lines.entries()) {
     if (!line.categoryId?.trim()) errors.push(`La línea ${index + 1} requiere una partida.`);
     if (!line.conceptId?.trim()) errors.push(`La línea ${index + 1} requiere un concepto.`);
@@ -93,9 +118,12 @@ export function inspectTransactionDistribution(
       distributedMinor += line.amountMinor;
       if (!Number.isSafeInteger(distributedMinor)) errors.push("La suma distribuida excede el rango monetario permitido.");
     }
-    const pair = `${line.categoryId}\u0000${line.conceptId}`;
-    if (line.categoryId && line.conceptId && pairs.has(pair)) errors.push(`La línea ${index + 1} repite una partida y concepto; consolida sus importes en una sola línea.`);
-    pairs.add(pair);
+    // A category/concept pair can intentionally appear more than once when
+    // attribution differs by task, project, or line detail. Row IDs and
+    // position do not make an otherwise identical line distinct.
+    if (duplicateIndexes.has(index)) {
+      errors.push(`La línea ${index + 1} duplica la misma partida, concepto y atribución; consolida el importe o añade un detalle distinto para conservar un desglose intencional.`);
+    }
   }
   if (Number.isSafeInteger(baseMinor) && baseMinor > 0 && distributedMinor !== baseMinor) errors.push(distributedMinor < baseMinor
     ? `Faltan ${baseMinor - distributedMinor} centavos por distribuir.`
