@@ -7,7 +7,7 @@
 - Las relaciones con tareas dependen de vínculos explícitos; filtros MCP validan propietario, espacio, cuenta y período. Los indicadores financieros mantienen sus definiciones y controles de privacidad.
 - Las lecturas de historial agrupan en SQL y respetan los límites D1. D1 sigue en v32 sin migración.
 - v116 está publicada con v115 disponible para reversión. El pin coincide; R1/R2 necesita renovación para este release. No se realizaron escrituras de prueba ni reparaciones históricas.
-- #68/#73 permanecen abiertos hasta la aceptación y la revisión humana de casos históricos que lo requieran.
+- PR #89 sincronizó la candidata; merge a234fdf1e5dced9445adc4c539b391ffa22d5eb2. CI #150 y CI posterior al merge #151 concluyeron satisfactoriamente, sin pasos omitidos. #68/#73 siguen abiertos para aceptación y revisión humana de casos históricos.
 
 ## Producción v115 y cierre de #83 · 22 de diciembre de 2026
 
