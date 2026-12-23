@@ -5,11 +5,13 @@ export type TaskForecast = {
   month: string | null;
   categoryId: string | null;
   conceptId: string | null;
-  estimateMinor: number;
+  estimateMinor: number | null;
   spentMinor: number;
-  remainingMinor: number;
+  remainingMinor: number | null;
   coveredRemainingMinor: number;
   unbudgetedMinor: number;
+  uncoveredExecutedMinor: number;
+  executionCoverageByMonth: Array<{ month: string; executedMinor: number; assignedMinor: number; uncoveredMinor: number }>;
   adjustmentPending: boolean;
 };
 
@@ -26,6 +28,10 @@ export type TaskFinancialSummary = {
   budgetRemainderMinor: number | null;
   estimatedRemainderMinor: number | null;
   uncoveredEstimateMinor: number | null;
+  /** Confirmed task spend that has no eligible budget portion in its own month. */
+  uncoveredExecutedMinor: number | null;
+  /** Historical execution and explicit task allocation by month, independent of the current schedule. */
+  executionCoverageByMonth: Array<{ month: string; executedMinor: number; assignedMinor: number; uncoveredMinor: number }>;
   deviationMinor: number | null;
   coverageStatus: "not_estimated" | "zero_estimate" | "uncovered" | "partial" | "covered" | "over_estimate" | "unknown";
   review: { status: "clear" | "pending" | "unknown"; reason: string | null };
@@ -35,15 +41,22 @@ export type TaskFinancialSummary = {
     budgetId: string;
     month: string;
     amountMinor: number;
+    allocationType: "base" | "additional" | null;
     eligible: boolean;
     reason: string | null;
   }>;
 };
 
 const taskMonth = (scheduledDate: string) => /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(scheduledDate) ? scheduledDate.slice(0, 7) : null;
+type FinancialTask = Pick<Task, "id" | "scheduledDate" | "estimatedExpenseMinor" | "expenseCategoryId" | "expenseConceptId" | "financeSpaceId" | "expenseAdjustmentPending"> & Partial<Pick<Task, "done" | "archived">>;
 
 function spendForMonth(taskId: string, month: string, spendByMonth: Record<string, number>) {
   return Math.max(0, spendByMonth[`${taskId}|${month}`] || 0);
+}
+
+function allocationConceptMatches(task: Pick<Task, "expenseConceptId">, allocation: FinanceTaskBudgetAllocation) {
+  return !task.expenseConceptId || allocation.conceptId === task.expenseConceptId
+    || (allocation.allocationType === "base" && allocation.conceptId === null);
 }
 
 function allocationEligibility(task: Pick<Task, "id" | "scheduledDate" | "expenseCategoryId" | "expenseConceptId" | "financeSpaceId">, allocation: FinanceTaskBudgetAllocation) {
@@ -51,11 +64,18 @@ function allocationEligibility(task: Pick<Task, "id" | "scheduledDate" | "expens
   if ((allocation.spaceId || null) !== (task.financeSpaceId || null)) return "otro espacio financiero";
   if (period && allocation.month !== period) return "otro período presupuestario";
   if (task.expenseCategoryId && allocation.categoryId !== task.expenseCategoryId) return "otra partida";
-  if (task.expenseConceptId && allocation.conceptId !== task.expenseConceptId) return "otro concepto";
+  if (!allocationConceptMatches(task, allocation)) return "otro concepto";
   return null;
 }
 
-function deriveCoverage(task: Task, allocations: FinanceTaskBudgetAllocation[], taskSpendMinor: number, taskSpendByMonth: Record<string, number>) {
+function allocationClassificationEligibility(task: Pick<Task, "expenseCategoryId" | "expenseConceptId" | "financeSpaceId">, allocation: FinanceTaskBudgetAllocation) {
+  if ((allocation.spaceId || null) !== (task.financeSpaceId || null)) return false;
+  if (task.expenseCategoryId && allocation.categoryId !== task.expenseCategoryId) return false;
+  if (!allocationConceptMatches(task, allocation)) return false;
+  return true;
+}
+
+function deriveCoverage(task: FinancialTask, allocations: FinanceTaskBudgetAllocation[], taskSpendMinor: number, taskSpendByMonth: Record<string, number>) {
   const links = allocations.filter((item) => item.taskId === task.id && item.amountMinor > 0);
   const period = taskMonth(task.scheduledDate);
   const eligible = links.filter((item) => !allocationEligibility(task, item));
@@ -63,6 +83,19 @@ function deriveCoverage(task: Task, allocations: FinanceTaskBudgetAllocation[], 
   const assignedByMonth = new Map<string, number>();
   for (const item of eligible) assignedByMonth.set(item.month, (assignedByMonth.get(item.month) || 0) + item.amountMinor);
   const budgetRemainderMinor = [...assignedByMonth].reduce((sum, [month, assigned]) => sum + Math.max(0, assigned - spendForMonth(task.id, month, taskSpendByMonth)), 0);
+  const historicalAssignedByMonth = new Map<string, number>();
+  for (const item of links.filter((allocation) => allocationClassificationEligibility(task, allocation))) {
+    historicalAssignedByMonth.set(item.month, (historicalAssignedByMonth.get(item.month) || 0) + item.amountMinor);
+  }
+  const executionCoverageByMonth = [...new Set([...historicalAssignedByMonth.keys(), ...Object.keys(taskSpendByMonth)
+    .filter((key) => key.startsWith(`${task.id}|`)).map((key) => key.slice(task.id.length + 1))])]
+    .sort()
+    .map((month) => {
+      const executedMinor = spendForMonth(task.id, month, taskSpendByMonth);
+      const assignedMinor = historicalAssignedByMonth.get(month) || 0;
+      return { month, executedMinor, assignedMinor, uncoveredMinor: Math.max(0, executedMinor - assignedMinor) };
+    });
+  const uncoveredExecutedMinor = executionCoverageByMonth.reduce((sum, item) => sum + item.uncoveredMinor, 0);
   const estimateMinor = task.estimatedExpenseMinor;
   const executedMinor = Math.max(0, taskSpendMinor || 0);
   const estimatedRemainderMinor = estimateMinor === null ? null : Math.max(0, estimateMinor - executedMinor);
@@ -75,8 +108,9 @@ function deriveCoverage(task: Task, allocations: FinanceTaskBudgetAllocation[], 
     .map(([key, amount]) => [key.slice(task.id.length + 1), amount]));
   const adjustmentPending = taskBudgetAdjustmentPending(task, links, { spendByMonth });
   const staleReasons = [...new Set(links.map((item) => allocationEligibility(task, item)).filter((reason) => reason !== null))];
-  const reviewReason = !adjustmentPending ? null
-    : staleReasons.length ? `Revisar asignaciones por ${staleReasons.join(", ")}.`
+  const reviewReason = !adjustmentPending && uncoveredExecutedMinor === 0 ? null
+    : uncoveredExecutedMinor > 0 ? "El gasto confirmado vinculado supera la cobertura presupuestaria de uno o más períodos. Revisa la diferencia antes de conciliar."
+      : staleReasons.length ? `Revisar asignaciones por ${staleReasons.join(", ")}.`
       : task.done || task.archived ? "La tarea está cerrada y conserva una porción superior al gasto ejecutado del período."
         : "La tarea mantiene una revisión presupuestaria pendiente.";
   const deviationMinor = estimateMinor === null ? null : executedMinor - estimateMinor;
@@ -94,13 +128,15 @@ function deriveCoverage(task: Task, allocations: FinanceTaskBudgetAllocation[], 
     budgetRemainderMinor,
     estimatedRemainderMinor,
     uncoveredEstimateMinor,
+    uncoveredExecutedMinor,
+    executionCoverageByMonth,
     deviationMinor,
     coverageStatus,
     adjustmentPending,
     reviewReason,
     allocations: links.map((item) => {
       const reason = allocationEligibility(task, item);
-      return { allocationId: item.id, budgetId: item.budgetId, month: item.month, amountMinor: item.amountMinor, eligible: !reason, reason };
+      return { allocationId: item.id, budgetId: item.budgetId, month: item.month, amountMinor: item.amountMinor, allocationType: item.allocationType || null, eligible: !reason, reason };
     }),
   };
 }
@@ -111,7 +147,7 @@ function deriveCoverage(task: Task, allocations: FinanceTaskBudgetAllocation[], 
  * the source is unavailable or no estimate exists, as indicated by status.
  */
 export function deriveTaskFinancialSummary(input: {
-  task: Task;
+  task: FinancialTask;
   allocations: FinanceTaskBudgetAllocation[];
   taskSpendMinor: number;
   taskSpendByMonth: Record<string, number>;
@@ -126,13 +162,13 @@ export function deriveTaskFinancialSummary(input: {
   if (input.authorized === false) return {
     availability: "not_authorized", reason: "La información financiera requiere acceso autorizado del propietario.", currency: "DOP", unit: "minor", period: null,
     estimateMinor: null, assignedEligibleMinor: null, effectiveCoveredMinor: null, executedMinor: null, budgetRemainderMinor: null,
-    estimatedRemainderMinor: null, uncoveredEstimateMinor: null, deviationMinor: null, coverageStatus: "unknown",
+    estimatedRemainderMinor: null, uncoveredEstimateMinor: null, uncoveredExecutedMinor: null, executionCoverageByMonth: [], deviationMinor: null, coverageStatus: "unknown",
     review: { status: "unknown", reason: null }, classification: { categoryId: null, conceptId: null, financeSpaceId: null }, allocations: [],
   };
   if (input.financeAvailable === false) return {
     availability: "unknown", reason: "El esquema de planificación financiera de tareas no está disponible.", currency: "DOP", unit: "minor", period: taskMonth(input.task.scheduledDate),
     estimateMinor: input.task.estimatedExpenseMinor, assignedEligibleMinor: null, effectiveCoveredMinor: null, executedMinor: null, budgetRemainderMinor: null,
-    estimatedRemainderMinor: null, uncoveredEstimateMinor: null, deviationMinor: null, coverageStatus: "unknown",
+    estimatedRemainderMinor: null, uncoveredEstimateMinor: null, uncoveredExecutedMinor: null, executionCoverageByMonth: [], deviationMinor: null, coverageStatus: "unknown",
     review: { status: "unknown", reason: null }, classification, allocations: [],
   };
   const derived = deriveCoverage(input.task, input.allocations, input.taskSpendMinor, input.taskSpendByMonth);
@@ -141,8 +177,9 @@ export function deriveTaskFinancialSummary(input: {
     estimateMinor: derived.estimateMinor, assignedEligibleMinor: derived.assignedEligibleMinor,
     effectiveCoveredMinor: derived.effectiveCoveredMinor, executedMinor: derived.executedMinor,
     budgetRemainderMinor: derived.budgetRemainderMinor, estimatedRemainderMinor: derived.estimatedRemainderMinor,
-    uncoveredEstimateMinor: derived.uncoveredEstimateMinor, deviationMinor: derived.deviationMinor,
-    coverageStatus: derived.coverageStatus, review: { status: derived.adjustmentPending ? "pending" : "clear", reason: derived.reviewReason },
+    uncoveredEstimateMinor: derived.uncoveredEstimateMinor, uncoveredExecutedMinor: derived.uncoveredExecutedMinor,
+    executionCoverageByMonth: derived.executionCoverageByMonth, deviationMinor: derived.deviationMinor,
+    coverageStatus: derived.coverageStatus, review: { status: derived.adjustmentPending || (derived.uncoveredExecutedMinor || 0) > 0 ? "pending" : "clear", reason: derived.reviewReason },
     classification, allocations: derived.allocations,
   };
 }
@@ -154,20 +191,19 @@ export function deriveTaskFinancialSummary(input: {
  * always out of scope for this task.
  */
 export function taskBudgetAdjustmentPending(
-  task: Pick<Task, "id" | "scheduledDate" | "estimatedExpenseMinor" | "expenseCategoryId" | "expenseConceptId" | "financeSpaceId" | "expenseAdjustmentPending"> & Partial<Pick<Task, "done" | "archived">>,
+  task: FinancialTask,
   allocations: FinanceTaskBudgetAllocation[],
   options: { spendByMonth?: ReadonlyMap<string, number> | Record<string, number>; preserveStoredFlag?: boolean; deriveFromLinks?: boolean } = {},
 ) {
   if (options.preserveStoredFlag !== false && task.expenseAdjustmentPending) return true;
   if (options.deriveFromLinks === false) return false;
   const links = allocations.filter((item) => item.taskId === task.id && item.amountMinor > 0);
-  if (!links.length || task.estimatedExpenseMinor == null) return false;
   const scheduledMonth = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(task.scheduledDate) ? task.scheduledDate.slice(0, 7) : null;
   const taskSpaceId = task.financeSpaceId || null;
   const isStale = (item: FinanceTaskBudgetAllocation) => (item.spaceId || null) !== taskSpaceId
     || (!!scheduledMonth && item.month !== scheduledMonth)
     || (!!task.expenseCategoryId && item.categoryId !== task.expenseCategoryId)
-    || (!!task.expenseConceptId && item.conceptId !== task.expenseConceptId);
+    || !allocationConceptMatches(task, item);
   const staleMonths = new Set(links.filter(isStale).map((item) => item.month));
   const spendForMonth = (month: string) => {
     const values = options.spendByMonth;
@@ -177,6 +213,7 @@ export function taskBudgetAdjustmentPending(
       : (values as Record<string, number>)[month];
     return Math.max(0, value || 0);
   };
+  if (!links.length) return false;
   // A stale link is actionable only while it leaves an actual shortfall or
   // unspent amount in its historical month. Once that month's linked amount
   // matches confirmed execution, it is settled history rather than a forecast.
@@ -184,7 +221,7 @@ export function taskBudgetAdjustmentPending(
     const assignedMinor = links.filter((item) => item.month === month).reduce((sum, item) => sum + item.amountMinor, 0);
     if (assignedMinor !== spendForMonth(month)) return true;
   }
-  if (task.done || task.archived) {
+  if ((task.done || task.archived) && task.estimatedExpenseMinor !== null) {
     const byMonth = new Map<string, number>();
     for (const link of links) byMonth.set(link.month, (byMonth.get(link.month) || 0) + link.amountMinor);
     for (const [month, assignedMinor] of byMonth) if (assignedMinor > spendForMonth(month)) return true;
@@ -204,18 +241,20 @@ export function deriveTaskForecasts(input: {
     const links = input.allocations.filter((item) => item.taskId === task.id);
     const derived = deriveCoverage(task, links, input.taskSpend[task.id] || 0, input.taskSpendByMonth);
     const adjustmentPending = derived.adjustmentPending;
-    if (((task.archived || task.done) && !adjustmentPending) || task.estimatedExpenseMinor == null) continue;
     const estimateMinor = task.estimatedExpenseMinor;
     const spentMinor = Math.max(0, input.taskSpend[task.id] || 0);
-    const remainingMinor = task.archived || task.done ? 0 : (derived.estimatedRemainderMinor || 0);
-    if (remainingMinor === 0 && !adjustmentPending) continue;
+    const remainingMinor = estimateMinor === null ? null : task.archived || task.done ? 0 : (derived.estimatedRemainderMinor || 0);
+    const uncoveredExecutionByMonth = derived.executionCoverageByMonth.filter((item) => item.uncoveredMinor > 0);
+    if (((task.archived || task.done) && !adjustmentPending && !uncoveredExecutionByMonth.length) || (remainingMinor === 0 && !adjustmentPending && !uncoveredExecutionByMonth.length)) continue;
     const scheduledMonth = derived.period;
-    if (input.month && scheduledMonth !== input.month) continue;
-    const covered = Math.min(remainingMinor, derived.budgetRemainderMinor);
-    const unbudgetedMinor = Math.max(0, remainingMinor - covered);
-    if (unbudgetedMinor > 0 || adjustmentPending) forecasts.push({
+    if (input.month && scheduledMonth !== input.month && !uncoveredExecutionByMonth.some((item) => item.month === input.month)) continue;
+    const covered = Math.min(remainingMinor || 0, derived.budgetRemainderMinor);
+    const unbudgetedMinor = Math.max(0, (remainingMinor || 0) - covered);
+    if (unbudgetedMinor > 0 || adjustmentPending || uncoveredExecutionByMonth.length) forecasts.push({
       taskId: task.id, month: scheduledMonth, categoryId: task.expenseCategoryId, conceptId: task.expenseConceptId,
       estimateMinor, spentMinor, remainingMinor, coveredRemainingMinor: covered, unbudgetedMinor, adjustmentPending,
+      uncoveredExecutedMinor: uncoveredExecutionByMonth.reduce((sum, item) => sum + item.uncoveredMinor, 0),
+      executionCoverageByMonth: derived.executionCoverageByMonth,
     });
   }
   const totalUnbudgetedMinor = forecasts.reduce((sum, item) => sum + item.unbudgetedMinor, 0);

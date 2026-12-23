@@ -300,3 +300,13 @@ Este es el changelog canónico del repositorio. `docs/CHANGELOG.md` se conserva 
 ## Nota de alcance
 
 La mejora de infraestructura y portabilidad no completa ni adelanta la fase 3 del MCP.
+# Publicación v116 — integridad presupuestaria y paridad MCP #68/#73 · 2026-12-23
+
+- v116 quedó publicada; v115 se conserva para reversión. D1/manifiesto permanece en v32 sin DDL, migraciones ni cambios de registros productivos.
+- UI y MCP comparten el resumen de cobertura de tareas. El gasto por encima del estimado no implica por sí solo insuficiencia; las asignaciones base solo se atribuyen mediante un vínculo explícito.
+- La conciliación de cobertura existente conserva el total presupuestado y las porciones de otras tareas. Los errores de referencia se validan antes de escribir y las operaciones combinadas conservan atomicidad, idempotencia, auditoría y el flujo de propuestas/aprobaciones.
+- Las consultas de ejecución agrupan por tarea y mes en SQL y mantienen acotados los bindings D1. Los contratos MCP identifican executionCoverageByMonth y allocationType; los filtros financieros validan el propietario y el alcance solicitado.
+- El artefacto fue construido con es-toolkit 1.54.0 y Recharts 3.8.0; no hubo otras actualizaciones de dependencias. La suite de candidata incluyó 289/289 MCP y regresiones focales; la sincronización pública queda sujeta a la CI de PR.
+- Un diagnóstico productivo de solo lectura detectó casos que necesitan revisión humana. No se cambiaron asignaciones ni otros registros financieros. #68/#73 permanecen abiertos para aceptación y conciliación selectiva.
+
+# Cierre técnico de v115 y sincronización de #83 · 2026-12-22

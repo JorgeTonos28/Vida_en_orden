@@ -2,11 +2,25 @@
 
 ## Alcance y base
 
-Esta candidata Sites-first se trabaja sobre la fuente privada posterior a v108. Conserva #66 y las correcciones financieras #68–#70. GitHub `main` no es fuente de implementación para esta iteración. No se usa una base productiva para pruebas, no se despliega y no se ejecuta DDL real.
+Este documento conserva antecedentes del trabajo de organización, aprobaciones y paridad financiera desde v108. El estado vigente de #68/#73 corresponde a la publicación v116 y se resume aquí; las notas históricas que siguen describen sus ciclos originales.
 
 ## #73 — paridad financiera entre UI y MCP
 
-`get_task` y `search_tasks` exponen `taskFinancialSummary` mediante el mismo `deriveTaskFinancialSummary` utilizado por la planificación de la UI. La respuesta informa moneda/unidad, período, estimado, asignación vinculada elegible, cobertura efectiva, gasto distribuido ejecutado, remanente presupuestario, remanente estimado, importe sin cobertura, desviación, clasificación/espacio y estado/razón de revisión. Las asignaciones de otro período, espacio, partida o concepto no se atribuyen a la tarea. Los movimientos anulados y las porciones de otras tareas se excluyen.
+## Estado de #68/#73 tras v116 · 23 de diciembre de 2026
+
+- v116 quedó publicada desde la candidata verificada; v115 permanece disponible para reversión. D1/manifiesto sigue en v32 y no se aplicó DDL, migración ni escritura de negocio.
+- UI y MCP usan el resumen financiero compartido; la lectura separa desviación del estimado, ejecución y cobertura por período. Las asignaciones se atribuyen solo mediante relaciones explícitas.
+- Las pruebas sintéticas cubren conciliación idempotente, capacidad de base, preservación de porciones ajenas, permisos, aislamiento y volumen. La sincronización pública debe validar el árbol reconciliado con CI.
+- El diagnóstico productivo posterior fue de solo lectura. Casos que requieren revisión humana permanecen sin cambios.
+- Para v116, el pin coincide y el esquema está listo; R1/R2 requiere renovación WebAuthn del propietario antes de habilitar escrituras de negocio.
+- #68 y #73 permanecen abiertos hasta aceptación y resolución selectiva de los casos históricos que correspondan.
+
+
+`get_task` y `search_tasks` exponen `taskFinancialSummary` mediante el mismo `deriveTaskFinancialSummary` utilizado por la planificación de la UI. La respuesta informa moneda/unidad, período, estimado, asignación vinculada elegible, cobertura efectiva, gasto distribuido ejecutado, remanente presupuestario, remanente estimado, estimado sin cobertura, gasto efectivamente ejecutado sin cobertura (`uncoveredExecutedMinor`), desviación, clasificación/espacio y estado/razón de revisión. El gasto sin cobertura se calcula por tarea y período usando sus asignaciones explícitas; compartir partida o concepto no crea una relación. Las asignaciones de otro período, espacio, partida o concepto no cubren la previsión actual; se mantienen como historial y solo cuentan frente a ejecución en su propio período cuando su clasificación y espacio coinciden. Los movimientos anulados y las porciones de otras tareas se excluyen.
+
+Una desviación positiva (`deviationMinor`) significa que el gasto superó la estimación original; no significa por sí sola que falte presupuesto. La lectura separa el remanente del estimado de la ejecución sin cobertura. La consulta MCP agrupa el gasto confirmado por tarea y mes en SQL con un conjunto de IDs paginado por `json_each(?)`; no materializa una fila por cada movimiento o por cada línea de distribución en la respuesta de lectura.
+
+`finance.task_budget.incorporate` valida las referencias presupuestarias por ID y propietario; una ID ausente o de otro propietario no puede convertirse en una fila nueva. La porción solo se incorpora al mes elegido y no supera la capacidad de la partida ya asignada. Puede reutilizar una asignación base de categoría (sin concepto) solo mediante el vínculo explícito a la tarea; la suma de porciones vinculadas sigue limitada al total presupuestado y otras tareas conservan sus porciones. `taskFinancialSummary.allocations[].allocationType` identifica `base` o `additional`; el valor `null` se reserva para entradas de dominio sintéticas/legadas que no aportan ese metadato. Si la tarea ya tiene espacio financiero, la incorporación exige ese mismo espacio; si procede de una previsión heredada sin espacio, la selección explícita vincula la tarea y la cobertura al espacio elegido en la misma operación. El detalle UI conserva la lectura de cobertura histórica de tareas sin estimado y permanece detrás del bloqueo financiero.
 
 Todos los importes expuestos son enteros en unidades menores (centavos DOP). `0` permanece como cero medido; `null` significa que el dato no se conoce o no aplica y se acompaña del estado. Sin columnas de planificación, `availability` es `unknown`; la variante de dominio `not_authorized` no expone clasificación ni importes. MCP sigue limitado al propietario autenticado.
 
@@ -34,6 +48,6 @@ La suite completa `npm run test:mcp` terminó con **286/286**. Incluye 102 opera
 
 El gate estricto `verify:hosting` sigue reportando DML histórico legítimo en 0008/0010 y permanece sin cambios; para esta app existente corresponde el gate complementario `existing-site-code-only`, que requiere el TAR y evidencia oficial exactos de la candidata. No hay uso de D1 productiva, POST del instalador, migración productiva ni operación financiera de prueba.
 
-## Límites del cierre
+## Estado de publicación vigente
 
-No se publican cambios ni se instalan migraciones productivas en esta etapa. La preparación de candidato requiere fuente privada y paquete con SHA exacto; el gate de publicación además requiere una prueba vigente de correspondencia `MCP_SITE_PROJECT_ID` en la revisión actual del entorno. La última prueba guardada se hizo en revisión 55 y Sites informa ahora revisión 56, por lo que no se reutiliza como evidencia. No se cambia configuración de producción para forzar el gate. Tras autorización separada, los pasos productivos serán superar el gate con evidencia actual, publicar el release exacto, instalar v32 mediante el flujo oficial y realizar la aceptación funcional en móvil y escritorio. Los issues se mantienen abiertos hasta la revisión posterior y el criterio de aceptación que dependa del uso del propietario.
+La publicación v116 no instaló migraciones ni modificó registros de negocio. La verificación de D1 y del release se realizó con mecanismos oficiales. El diagnóstico histórico usó lecturas MCP autorizadas y no ejecutó propuestas, conciliaciones ni escrituras. Las reparaciones de asignaciones, si fueran necesarias, requieren análisis y autorización independientes. La aceptación funcional cotidiana de #68/#73 sigue pendiente; el release nuevo también requiere que el propietario renueve R1/R2 mediante WebAuthn.

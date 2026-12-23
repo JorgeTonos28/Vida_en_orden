@@ -212,10 +212,21 @@ test("gasto por tarea consulta distribuciones históricas sin listas de binds y 
       .run(actor.userId, date, stamp, stamp);
     f.sqlite.prepare("INSERT INTO finance_transaction_distributions(id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,created_at,updated_at) VALUES('header-task-line',?,'header-task','category-2','concept-2',1000,'Synthetic different task',0,'task-2',?,?)")
       .run(actor.userId, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,description,task_id,recharge_tax_minor,created_at,updated_at) VALUES('direct-task',?,'expense','account',700,?,'confirmed','Synthetic direct task spend','task-1',25,?,?)")
+      .run(actor.userId, date, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,description,task_id,recharge_tax_minor,created_at,updated_at) VALUES('future-task',?,'expense','account',300,'2027-01-05','confirmed','Synthetic future dated confirmed spend','task-1',0,?,?)")
+      .run(actor.userId, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,description,task_id,recharge_tax_minor,created_at,updated_at) VALUES('void-task',?,'expense','account',900,?,'voided','Synthetic voided task spend','task-1',0,?,?)")
+      .run(actor.userId, date, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,concept_id,description,recharge_tax_minor,created_at,updated_at) VALUES('independent-category',?,'expense','account',900,?,'confirmed','category-1','concept-1','Synthetic same-classification independent spend',0,?,?)")
+      .run(actor.userId, date, stamp, stamp);
     f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,description,task_id,recharge_tax_minor,created_at,updated_at) VALUES('foreign-task','another-owner','expense','account',9000,?,'confirmed','Synthetic foreign-owner spend','task-1',0,?,?)")
       .run(date, stamp, stamp);
     const spend = await taskBudgetSpendByMonth(f.database, actor.userId, "task-1");
-    assert.equal(spend.get("2026-12"), 120 * 250 + 20, "distribution principal and task-owned tax are counted once");
+    assert.equal(spend.get("2026-12"), 120 * 250 + 20 + 700 + 25, "distribution principal and task-owned tax are counted once");
+    assert.equal(spend.get("2027-01"), 300, "confirmed future-dated spend follows the UI's same task-spend rule");
+    assert.equal(spend.size, 2, "voided, independent same-classification, and foreign-owner expenses are excluded");
+    assert.deepEqual([...await taskBudgetSpendByMonth(f.database, actor.userId, "task-1")], [...spend], "repeated reads do not add or mutate spend");
   } finally { f.close(); }
 });
 
@@ -318,7 +329,14 @@ test("search_tasks pagina tareas con 120 gastos distribuidos sin superar el máx
       f.sqlite.prepare("INSERT INTO finance_transaction_distributions(id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,task_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,?,?,?)")
         .run(`${transactionId}-two`, actor.userId, transactionId, "category-2", "concept-2", 750, "Synthetic task two", "task-2", stamp, stamp);
     }
-    const reads = createMcpReadService(f.database, actor, () => new Date(stamp));
+    const spendAggregationQueries: string[] = [];
+    const observedDatabase = {
+      prepare(sql: string) {
+        if (sql.includes("SUM(amount_minor) spent_minor") && sql.includes("finance_transaction_distributions")) spendAggregationQueries.push(sql);
+        return f.database.prepare(sql);
+      },
+    } as unknown as D1Database;
+    const reads = createMcpReadService(observedDatabase, actor, () => new Date(stamp));
     const all: Array<{ id: string; taskFinancialSummary?: { executedMinor: number } }> = [];
     let cursor: string | undefined;
     do {
@@ -331,5 +349,7 @@ test("search_tasks pagina tareas con 120 gastos distribuidos sin superar el máx
     assert.equal(all.length, 105);
     assert.equal(new Set(all.map((item) => item.id)).size, 105);
     assert.equal(all.find((item) => item.id === "task-1")?.taskFinancialSummary?.executedMinor, 120 * 250);
+    assert.equal(spendAggregationQueries.length, 3, "one grouped spend query runs per bounded task page, not per historical expense");
+    assert.ok(spendAggregationQueries.every((sql) => sql.includes("json_each(?)") && sql.includes("GROUP BY task_id")));
   } finally { f.close(); }
 });

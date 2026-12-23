@@ -6,7 +6,7 @@ import { assertRestorableLogicalBackupReferences } from "../backup/logical.ts";
 import { effectiveTransactionDistributions, inspectTransactionDistribution, validateExpenseDistribution, type TransactionDistributionLine } from "./transaction-distribution.ts";
 import { domainHomeScope } from "./context.ts";
 import { calculateSafetyBuffer } from "../finance-safety-buffer.ts";
-import { taskBudgetAdjustmentPending } from "../task-financial-planning.ts";
+import { deriveTaskFinancialSummary, taskBudgetAdjustmentPending } from "../task-financial-planning.ts";
 import { taskBudgetPlanLinks, taskBudgetSpendByMonth } from "./home-service.ts";
 import {
   calculateAccountBalance,
@@ -785,7 +785,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       budgetAllocations: budgets.results.map((r) => ({ id: String(r.id), month: String(r.month), categoryId: String(r.category_id), assignedMinor: Number(r.assigned_minor), concept: String(r.concept || "Asignación base"), allocationDetail: String(r.allocation_detail || ""), allocationType: String(r.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: r.concept_id ? String(r.concept_id) : null, sourceTaskId: r.source_task_id ? String(r.source_task_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || ""), spaceId: r.space_id ? String(r.space_id) : null })),
       taskBudgetAllocations: taskAllocations.results.map((r) => {
         const budget = allSpaceBudgetRows.find((candidate) => String(candidate.id) === String(r.budget_id));
-        return { id: String(r.id), taskId: String(r.task_id), budgetId: String(r.budget_id), amountMinor: Number(r.amount_minor), month: String(budget?.month || ""), categoryId: String(budget?.category_id || ""), conceptId: budget?.concept_id ? String(budget.concept_id) : null, spaceId: budget?.space_id ? String(budget.space_id) : null };
+        return { id: String(r.id), taskId: String(r.task_id), budgetId: String(r.budget_id), amountMinor: Number(r.amount_minor), month: String(budget?.month || ""), categoryId: String(budget?.category_id || ""), conceptId: budget?.concept_id ? String(budget.concept_id) : null, allocationType: String(budget?.allocation_type || "base") === "additional" ? "additional" as const : "base" as const, spaceId: budget?.space_id ? String(budget.space_id) : null };
       }),
       incomeBudgets: incomeBudgetRows,
       obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
@@ -1041,43 +1041,33 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     const workspaceReady=await financeWorkspaceSchemaReady(database);
     const task=await database.prepare(`SELECT id,user_id,scheduled_date,estimated_expense_minor,expense_category_id,expense_concept_id,expense_adjustment_pending,${workspaceReady ? "finance_space_id" : "NULL AS finance_space_id"} FROM home_tasks WHERE id=? AND user_id=?`).bind(taskId,domainHomeScope()).first<Row>();
     if(!task) throw new DomainReferenceError("La tarea no existe o no está disponible");
-    if(task.estimated_expense_minor==null) throw new DomainValidationError("task_estimate_required","La tarea necesita un estimado total para incorporar o ajustar su cobertura presupuestaria.");
-    const [spentRows,links,budgetRows]=await Promise.all([
-      database.prepare("SELECT id,occurred_on,amount_minor,recharge_tax_minor,task_id FROM finance_transactions WHERE owner_id=? AND type='expense' AND status='confirmed'").bind(ownerId).all<Row>(),
-      database.prepare("SELECT * FROM finance_task_budget_allocations WHERE owner_id=? AND task_id=?").bind(ownerId,taskId).all<Row>(),
-      database.prepare("SELECT * FROM finance_budgets WHERE owner_id=?").bind(ownerId).all<Row>(),
+    const financialTask={
+      id:taskId,scheduledDate:String(task.scheduled_date||""),estimatedExpenseMinor:task.estimated_expense_minor==null?null:Number(task.estimated_expense_minor),
+      expenseCategoryId:task.expense_category_id?String(task.expense_category_id):null,
+      expenseConceptId:task.expense_concept_id?String(task.expense_concept_id):null,
+      financeSpaceId:task.finance_space_id?String(task.finance_space_id):null,
+      expenseAdjustmentPending:Number(task.expense_adjustment_pending)===1,
+    };
+    const [allocationsForTask,linkRows,spendByMonth]=await Promise.all([
+      taskBudgetPlanLinks(database,ownerId,taskId),
+      database.prepare("SELECT id,task_id,budget_id,amount_minor FROM finance_task_budget_allocations WHERE owner_id=? AND task_id=?").bind(ownerId,taskId).all<Row>(),
+      taskBudgetSpendByMonth(database,ownerId,taskId),
     ]);
-    const transactionIds=spentRows.results.map((row)=>String(row.id));
-    const distributionRows=distributionSchemaReady&&transactionIds.length
-      ? await database.prepare("SELECT d.transaction_id,d.amount_minor,d.task_id,d.position FROM finance_transaction_distributions d JOIN finance_transactions t ON t.owner_id=d.owner_id AND t.id=d.transaction_id WHERE d.owner_id=? AND t.type='expense' AND t.status='confirmed' ORDER BY d.transaction_id,d.position,d.id").bind(ownerId).all<Row>()
+    if(linkRows.results.length!==allocationsForTask.length)throw new DomainReferenceError("Una asignación presupuestaria vinculada ya no tiene una partida disponible");
+    const budgetIds=[...new Set(allocationsForTask.map((link)=>link.budgetId))];
+    const budgetRows=budgetIds.length
+      ? await database.prepare("SELECT * FROM finance_budgets WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))").bind(ownerId,JSON.stringify(budgetIds)).all<Row>()
       : {results:[] as Row[]};
-    const distributionsByTransaction=new Map<string,Row[]>();
-    for(const row of distributionRows.results){const key=String(row.transaction_id),lines=distributionsByTransaction.get(key)||[];lines.push(row);distributionsByTransaction.set(key,lines);}
-    const spendByMonth=new Map<string,number>();let spentMinor=0;
-    for(const row of spentRows.results){
-      const lines=distributionsByTransaction.get(String(row.id))||[];
-      const principal=lines.length
-        ? lines.filter((line)=>String(line.task_id||"")===taskId).reduce((sum,line)=>sum+Number(line.amount_minor||0),0)
-        : String(row.task_id||"")===taskId?Number(row.amount_minor||0):0;
-      const taxOwnerTask=String(row.task_id||"");
-      const amount=principal+(taxOwnerTask===taskId?Number(row.recharge_tax_minor||0):0);
-      if(!amount)continue;
-      const month=String(row.occurred_on).slice(0,7);spentMinor+=amount;spendByMonth.set(month,(spendByMonth.get(month)||0)+amount);
-    }
     const budgetMap=new Map(budgetRows.results.map((row)=>[String(row.id),row]));
-    const mappedLinks=links.results.map((row)=>({row,budget:budgetMap.get(String(row.budget_id))})).filter((item)=>item.budget);
-    const categoryId=task.expense_category_id?String(task.expense_category_id):null,conceptId=task.expense_concept_id?String(task.expense_concept_id):null;
-    const scheduledMonth=/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(String(task.scheduled_date||""))?String(task.scheduled_date).slice(0,7):null;
-    const financeSpaceId=task.finance_space_id?String(task.finance_space_id):null;
-    const allocationsForTask=mappedLinks.map(({row,budget})=>({id:String(row.id),taskId:String(row.task_id),budgetId:String(row.budget_id),amountMinor:Number(row.amount_minor||0),month:String(budget!.month),categoryId:String(budget!.category_id),conceptId:budget!.concept_id?String(budget!.concept_id):null,spaceId:workspaceReady&&budget!.space_id?String(budget!.space_id):null}));
-    const adjustmentPending=taskBudgetAdjustmentPending({id:taskId,scheduledDate:String(task.scheduled_date||""),estimatedExpenseMinor:Number(task.estimated_expense_minor),expenseCategoryId:categoryId,expenseConceptId:conceptId,financeSpaceId,expenseAdjustmentPending:Number(task.expense_adjustment_pending)===1},allocationsForTask,{spendByMonth,deriveFromLinks:false});
-    const eligible=mappedLinks.filter(({budget})=>(!scheduledMonth||String(budget!.month)===scheduledMonth)&&(!categoryId||String(budget!.category_id)===categoryId)&&(!conceptId||String(budget!.concept_id||"")===conceptId)&&(!workspaceReady||String(budget!.space_id||"")===String(financeSpaceId||"")));
-    const byMonth=new Map<string,number>();
-    for(const {row,budget} of eligible){const month=String(budget!.month),key=month;byMonth.set(key,(byMonth.get(key)||0)+Number(row.amount_minor||0));}
-    let covered=0;for(const [month,amount] of byMonth)covered+=Math.max(0,amount-(spendByMonth.get(month)||0));
-    const estimateMinor=Number(task.estimated_expense_minor),remainingMinor=Math.max(0,estimateMinor-spentMinor);
-    const coveredMinor=Math.min(remainingMinor,covered);
-    return {task,adjustmentPending,spentMinor,spendByMonth,links:links.results,budgets:budgetMap,estimateMinor,remainingMinor,coveredMinor,unbudgetedMinor:Math.max(0,remainingMinor-coveredMinor)};
+    if(budgetMap.size!==budgetIds.length)throw new DomainReferenceError("Una asignación presupuestaria vinculada ya no existe");
+    const spendByMonthRecord=Object.fromEntries([...spendByMonth].map(([month,amount])=>[`${taskId}|${month}`,amount]));
+    const spentMinor=[...spendByMonth.values()].reduce((sum,amount)=>sum+amount,0);
+    const summary=deriveTaskFinancialSummary({task:financialTask,allocations:allocationsForTask,taskSpendMinor:spentMinor,taskSpendByMonth:spendByMonthRecord});
+    const adjustmentPending=taskBudgetAdjustmentPending(financialTask,allocationsForTask,{deriveFromLinks:false});
+    const unbudgetedByMonth=new Map<string,number>();
+    if(summary.period&&(summary.uncoveredEstimateMinor||0)>0)unbudgetedByMonth.set(summary.period,summary.uncoveredEstimateMinor||0);
+    for(const item of summary.executionCoverageByMonth)if(item.uncoveredMinor>0)unbudgetedByMonth.set(item.month,(unbudgetedByMonth.get(item.month)||0)+item.uncoveredMinor);
+    return {task,adjustmentPending,spentMinor,spendByMonth,links:linkRows.results,budgets:budgetMap,estimateMinor:task.estimated_expense_minor==null?null:Number(task.estimated_expense_minor),remainingMinor:summary.estimatedRemainderMinor,coveredMinor:summary.effectiveCoveredMinor,unbudgetedByMonth};
   };
 
   if (action === "finance.task_budget.incorporate") {
@@ -1090,27 +1080,32 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     const requestedConcept=snapshot.task.expense_concept_id?String(snapshot.task.expense_concept_id):conceptId;
     if(requestedCategory!==categoryId||requestedConcept!==conceptId)throw new Error("La partida o concepto no coincide con la planificación actual de la tarea; guarda y revisa primero ese cambio");
     await validateConceptForCategory(categoryId,conceptId);
-    const suppliedBudget=body.budgetId?await database.prepare("SELECT space_id FROM finance_budgets WHERE id=? AND owner_id=?").bind(String(body.budgetId),ownerId).first<Row>():null;
+    const suppliedBudgetId=body.budgetId?text(body.budgetId,"La asignación",true):null;
+    const suppliedBudget=suppliedBudgetId?await database.prepare("SELECT space_id FROM finance_budgets WHERE id=? AND owner_id=?").bind(suppliedBudgetId,ownerId).first<Row>():null;
+    if(suppliedBudgetId&&!suppliedBudget)throw new DomainReferenceError("La asignación presupuestaria no existe o no está disponible");
     const targetSpaceId=(await financeWorkspaceSchemaReady(database))?await financeBudgetSpaceId(database,ownerId,body.spaceId,suppliedBudget?.space_id??undefined):null;
+    const existingTaskSpaceId=snapshot.task.finance_space_id?String(snapshot.task.finance_space_id):null;
+    const workspaceReady=await financeWorkspaceSchemaReady(database);
+    if(workspaceReady&&existingTaskSpaceId&&existingTaskSpaceId!==targetSpaceId)throw new DomainValidationError("task_budget_space_mismatch","La asignación seleccionada pertenece a otro espacio financiero. Conserva el espacio configurado en la tarea o revisa sus relaciones explícitamente.");
+    if(workspaceReady&&!existingTaskSpaceId&&snapshot.links.length&&snapshot.links.some((link)=>String(snapshot.budgets.get(String(link.budget_id))?.space_id||"")!==String(targetSpaceId||"")))throw new DomainValidationError("task_budget_historical_space_mismatch","La tarea conserva asignaciones de otro espacio o sin espacio. Revísalas explícitamente antes de incorporar cobertura.");
     const legacyBudgetId=await deterministicTaskBudgetId(ownerId,taskId,month,categoryId,conceptId);
     const legacyBudget=targetSpaceId?await database.prepare("SELECT space_id FROM finance_budgets WHERE id=? AND owner_id=?").bind(legacyBudgetId,ownerId).first<Row>():null;
-    const budgetId=body.budgetId?text(body.budgetId,"La asignación",true):legacyBudget && String(legacyBudget.space_id)===String(targetSpaceId)?legacyBudgetId:await deterministicTaskBudgetId(ownerId,taskId,month,categoryId,conceptId,targetSpaceId);
+    const budgetId=suppliedBudgetId|| (legacyBudget && String(legacyBudget.space_id)===String(targetSpaceId)?legacyBudgetId:await deterministicTaskBudgetId(ownerId,taskId,month,categoryId,conceptId,targetSpaceId));
     const existingBudget=await database.prepare("SELECT * FROM finance_budgets WHERE id=? AND owner_id=?").bind(budgetId,ownerId).first<Row>();
-    const workspaceReady=await financeWorkspaceSchemaReady(database);
     if(existingBudget && workspaceReady && String(existingBudget.space_id||"")!==String(targetSpaceId||"")) throw new Error("La asignación pertenece a otro espacio financiero");
     const link=snapshot.links.find((row)=>String(row.budget_id)===budgetId);
     const priorPortion=Number(link?.amount_minor||0);
     if(portion<priorPortion)throw new Error("La incorporación no puede reducir una porción ya presupuestada; usa la revisión explícita de la tarea");
     const additional=Math.max(0,portion-priorPortion);
-    if(additional>snapshot.unbudgetedMinor)throw new Error("La porción supera el saldo estimado todavía no cubierto de la tarea");
+    const availableForMonth=snapshot.unbudgetedByMonth.get(month)||0;
+    if(additional>availableForMonth)throw new DomainValidationError("task_budget_coverage_exceeds_shortfall","La porción supera el gasto ejecutado sin cobertura y el saldo estimado pendiente de ese período.");
     const statements:D1PreparedStatement[]=[];
     if(existingBudget){
-      if(String(existingBudget.month)!==month||String(existingBudget.category_id)!==categoryId||String(existingBudget.concept_id||"")!==conceptId)throw new Error("La asignación existente no coincide por ID con el mes, partida y concepto elegidos");
+      const categoryWideBase=String(existingBudget.allocation_type||"base")==="base"&&existingBudget.concept_id==null;
+      if(String(existingBudget.month)!==month||String(existingBudget.category_id)!==categoryId||(!categoryWideBase&&String(existingBudget.concept_id||"")!==conceptId))throw new Error("La asignación existente no coincide por ID con el mes, partida y clasificación elegidos");
       const budgetLinks=await database.prepare("SELECT task_id,amount_minor FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id=?").bind(ownerId,budgetId).all<Row>();
-      const linkedTotal=budgetLinks.results.reduce((sum,row)=>sum+Number(row.amount_minor||0),0),base=Number(existingBudget.assigned_minor)-linkedTotal;
-      if(base<0)throw new Error("La asignación compartida es inconsistente; no se modificó");
       const otherPortions=budgetLinks.results.filter((row)=>String(row.task_id)!==taskId).reduce((sum,row)=>sum+Number(row.amount_minor||0),0);
-      statements.push(database.prepare("UPDATE finance_budgets SET assigned_minor=?,updated_at=? WHERE id=? AND owner_id=?").bind(base+otherPortions+portion,stamp,budgetId,ownerId));
+      if(otherPortions+portion>Number(existingBudget.assigned_minor||0))throw new DomainValidationError("task_budget_existing_coverage_insufficient","La porción supera el importe que ya está asignado en esa partida. No se aumentó el presupuesto; amplía la partida mediante una operación explícita si corresponde.");
       if(link)statements.push(database.prepare("UPDATE finance_task_budget_allocations SET amount_minor=?,updated_at=? WHERE id=? AND owner_id=? AND task_id=? AND budget_id=?").bind(portion,stamp,link.id,ownerId,taskId,budgetId));
       else statements.push(database.prepare("INSERT INTO finance_task_budget_allocations (id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,taskId,budgetId,portion,stamp,stamp));
     }else{
@@ -1121,8 +1116,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       statements.push(database.prepare("INSERT INTO finance_task_budget_allocations (id,owner_id,task_id,budget_id,amount_minor,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,taskId,budgetId,portion,stamp,stamp));
     }
     if(!snapshot.task.expense_category_id||!snapshot.task.expense_concept_id){statements.push(database.prepare("UPDATE home_tasks SET expense_category_id=?,expense_concept_id=?,updated_at=? WHERE id=? AND user_id=?").bind(categoryId,conceptId,stamp,taskId,domainHomeScope()));}
+    if(workspaceReady&&!existingTaskSpaceId)statements.push(database.prepare("UPDATE home_tasks SET finance_space_id=?,updated_at=? WHERE id=? AND user_id=? AND finance_space_id IS NULL").bind(targetSpaceId,stamp,taskId,domainHomeScope()));
     if(link&&portion===priorPortion&&snapshot.task.expense_category_id&&snapshot.task.expense_concept_id)return {id:budgetId};
-    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"task_budget_allocation",budgetId,"incorporated",JSON.stringify({taskId,budgetId,month,categoryId,conceptId,portionMinor:portion,estimateMinor:snapshot.estimateMinor,spentMinor:snapshot.spentMinor,priorPortionMinor:priorPortion,idBound:true}),stamp));
+    statements.push(database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"task_budget_allocation",budgetId,"incorporated",JSON.stringify({taskId,budgetId,month,categoryId,conceptId,spaceId:targetSpaceId,portionMinor:portion,estimateMinor:snapshot.estimateMinor,spentMinor:snapshot.spentMinor,priorPortionMinor:priorPortion,idBound:true}),stamp));
     await database.batch(statements);
     return {id:budgetId};
   }

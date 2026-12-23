@@ -58,7 +58,7 @@ export type FinanceCategory = { id: string; name: string; kind: string; color: s
 export type FinanceConcept = { id: string; concept: string; active: boolean };
 export type FinanceConceptCategory = { id: string; conceptId: string; categoryId: string; active: boolean };
 export type FinanceDistributionLine = { id: string; categoryId: string; conceptId: string; amountMinor: number; detail: string; taskId: string | null; projectId: string | null; position?: number };
-export type FinanceTaskBudgetAllocation = { id: string; taskId: string; budgetId: string; amountMinor: number; month: string; categoryId: string; conceptId: string | null; spaceId?: string | null };
+export type FinanceTaskBudgetAllocation = { id: string; taskId: string; budgetId: string; amountMinor: number; month: string; categoryId: string; conceptId: string | null; allocationType?: "base" | "additional"; spaceId?: string | null };
 export type FinanceTransaction = {
   id: string; type: string; accountId: string; destinationAccountId: string | null; amountMinor: number;
   transferMode: string | null; feeMinor: number; rechargeTaxMinor?: number; paymentMethod: string; counterpartyBank: string; feeCategoryId: string | null;

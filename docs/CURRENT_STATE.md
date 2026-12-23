@@ -1,3 +1,19 @@
+# Estado actual reproducible
+
+## v116 publicada; aceptación #68/#73 pendiente · 2026-12-23
+
+- v116 se publicó desde la candidata verificada. La v115 permanece disponible como referencia de reversión. D1 conserva el manifiesto v32; no se ejecutaron DDL, migraciones ni escrituras de negocio.
+- El release MCP coincide con el artefacto publicado y el esquema está listo. La autorización R1/R2 anterior no cubre v116: renewalRequired=true y businessWritesEnabled=false hasta la renovación WebAuthn personal del propietario.
+- La UI y MCP comparten el resumen de cobertura de tareas. La ejecución confirmada, la asignación explícita, la desviación del estimado y la falta real de cobertura se calculan por período; compartir partida o concepto no crea una relación con una tarea.
+- Las conciliaciones de asignaciones existentes conservan el presupuesto total y las porciones de otras tareas. Las reprogramaciones no liberan fondos ni eliminan vínculos históricos automáticamente.
+- get_task y search_tasks exponen ejecución y cobertura efectiva; los filtros financieros MCP respetan espacio, cuenta y período según el contrato de cada herramienta. Los importes protegidos siguen sujetos al bloqueo financiero y los permisos de propietario.
+- executionCoverageByMonth distingue ejecución, asignación vinculada e importe descubierto. allocationType identifica asignaciones base y additional. Los gastos previstos sin vínculo presupuestario no reducen el disponible.
+- D1 mantiene límites de parámetros: las consultas de gasto se agrupan por tarea y mes en SQL y las colecciones grandes se pasan mediante JSON y json_each(?). No se modificó el esquema.
+- La instalación limpia con npm ci resolvió Recharts 3.8.0 y es-toolkit 1.54.0; la auditoría de dependencias no encontró vulnerabilidades. El lockfile de GitHub ya contenía esa resolución y no se generó una actualización redundante.
+- Las regresiones focales actuales pasaron 52/52 y el registro de verificación de la candidata documenta la suite MCP completa 289/289, más pruebas de volumen y D1/Workerd sintéticos. La CI de sincronización debe validar ahora el árbol proyectado sobre main.
+- El diagnóstico productivo fue de solo lectura. Identificó revisiones de cobertura que requieren comprobación humana, incluidas insuficiencias y casos ambiguos por alcance o porciones reservadas. No se reparó, liberó ni reasignó ningún fondo. La auditoría disponible no conserva fechas anteriores suficientes para clasificar de forma independiente todas las reprogramaciones históricas.
+- #68 y #73 siguen abiertos para aceptación funcional y revisión selectiva de los casos históricos; #51 y #54 conservan sus pendientes externos. #82 y #83 permanecen cerrados.
+
 ## Producción v115 — cierre de #83 y sincronización GitHub · 2026-12-22
 
 - v115 permanece como la última versión publicada y su deployment verificado sigue exitoso. D1/manifiesto está en v32; este cierre no ejecutó DDL, migraciones, escrituras de negocio ni otra publicación.

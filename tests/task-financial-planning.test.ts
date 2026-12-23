@@ -133,6 +133,20 @@ test("the shared task finance summary attributes only allocations linked to the 
   assert.equal(result.allocations.length, 1);
 });
 
+test("an explicitly linked category-wide base budget covers a task concept without concept-based false mismatch", () => {
+  const result = deriveTaskFinancialSummary({
+    task: task({ estimatedExpenseMinor: 6000, expenseCategoryId: "cat-a", expenseConceptId: "concept-a" }),
+    allocations: [{ id: "base-link", taskId: "task-1", budgetId: "category-base", amountMinor: 6500, month: "2026-12", categoryId: "cat-a", conceptId: null, allocationType: "base" }],
+    taskSpendMinor: 6500,
+    taskSpendByMonth: { "task-1|2026-12": 6500 },
+  });
+  assert.equal(result.assignedEligibleMinor, 6500);
+  assert.equal(result.deviationMinor, 500, "the confirmed expense exceeded the estimate");
+  assert.equal(result.uncoveredExecutedMinor, 0, "the base allocation fully covers the actual expense");
+  assert.equal(result.review.status, "clear", "an estimate variance does not imply a coverage shortfall");
+  assert.deepEqual(result.allocations, [{ allocationId: "base-link", budgetId: "category-base", month: "2026-12", amountMinor: 6500, allocationType: "base", eligible: true, reason: null }]);
+});
+
 test("the shared task finance summary distinguishes unknown, explicit zero, partial, complete and over-estimate cases", () => {
   const link = { id: "link-1", taskId: "task-1", budgetId: "budget-1", amountMinor: 4_000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a", spaceId: null };
   const partial = deriveTaskFinancialSummary({ task: task({ estimatedExpenseMinor: 10_000 }), allocations: [link], taskSpendMinor: 2_000, taskSpendByMonth: { "task-1|2026-12": 2_000 } });
@@ -157,6 +171,27 @@ test("the shared task finance summary distinguishes unknown, explicit zero, part
   assert.equal(over.coverageStatus, "over_estimate");
   assert.equal(over.estimatedRemainderMinor, 0);
   assert.equal(over.uncoveredEstimateMinor, 0);
+  assert.equal(over.uncoveredExecutedMinor, 4_000, "the positive estimate deviation is separated from the actual 4,000 uncovered spend");
+  assert.equal(over.review.status, "pending");
+
+  const overButCovered = deriveTaskFinancialSummary({
+    task: task({ estimatedExpenseMinor: 7_000 }),
+    allocations: [{ ...link, amountMinor: 8_000 }],
+    taskSpendMinor: 8_000,
+    taskSpendByMonth: { "task-1|2026-12": 8_000 },
+  });
+  assert.equal(overButCovered.deviationMinor, 1_000);
+  assert.equal(overButCovered.uncoveredExecutedMinor, 0);
+  assert.equal(overButCovered.review.status, "clear", "an estimate overrun with full actual coverage does not request more budget");
+
+  const noEstimateWithUncoveredSpend = deriveTaskFinancialSummary({
+    task: task({ estimatedExpenseMinor: null }), allocations: [], taskSpendMinor: 3_000,
+    taskSpendByMonth: { "task-1|2026-12": 3_000 },
+  });
+  assert.equal(noEstimateWithUncoveredSpend.estimateMinor, null);
+  assert.equal(noEstimateWithUncoveredSpend.uncoveredEstimateMinor, null);
+  assert.equal(noEstimateWithUncoveredSpend.uncoveredExecutedMinor, 3_000);
+  assert.equal(noEstimateWithUncoveredSpend.review.status, "pending");
 });
 
 test("the shared task finance summary excludes mismatched periods and keeps unknown distinct from zero", () => {
@@ -178,4 +213,39 @@ test("the shared task finance summary excludes mismatched periods and keeps unkn
   const denied = deriveTaskFinancialSummary({ task: task(), allocations: [], taskSpendMinor: 0, taskSpendByMonth: {}, authorized: false });
   assert.equal(denied.availability, "not_authorized");
   assert.equal(denied.estimateMinor, null);
+});
+
+test("execution coverage is historical by month and remains separate from estimate deviation", () => {
+  const historical = { id: "history-link", taskId: "task-1", budgetId: "history-budget", amountMinor: 4_000, month: "2026-11", categoryId: "cat-a", conceptId: "concept-a", spaceId: null };
+  const result = deriveTaskFinancialSummary({
+    task: task({ scheduledDate: "2026-12-10", estimatedExpenseMinor: 7_000 }),
+    allocations: [historical], taskSpendMinor: 12_000,
+    taskSpendByMonth: { "task-1|2026-11": 5_000, "task-1|2026-12": 7_000 },
+  });
+  assert.equal(result.deviationMinor, 5_000);
+  assert.equal(result.uncoveredExecutedMinor, 8_000);
+  assert.deepEqual(result.executionCoverageByMonth, [
+    { month: "2026-11", executedMinor: 5_000, assignedMinor: 4_000, uncoveredMinor: 1_000 },
+    { month: "2026-12", executedMinor: 7_000, assignedMinor: 0, uncoveredMinor: 7_000 },
+  ]);
+});
+
+test("a zero estimate keeps its zero meaning when confirmed spend has no coverage", () => {
+  const result = deriveTaskFinancialSummary({ task: task({ estimatedExpenseMinor: 0 }), allocations: [], taskSpendMinor: 1_500, taskSpendByMonth: { "task-1|2026-12": 1_500 } });
+  assert.equal(result.estimateMinor, 0);
+  assert.equal(result.deviationMinor, 1_500);
+  assert.equal(result.uncoveredExecutedMinor, 1_500);
+  assert.equal(result.review.status, "pending");
+});
+
+test("actual-only task coverage appears in its historical budget month, outside forecast totals", () => {
+  const result = deriveTaskForecasts({
+    tasks: [task({ estimatedExpenseMinor: null, scheduledDate: "2027-01-05" })],
+    taskSpend: { "task-1": 3_000 }, taskSpendByMonth: { "task-1|2026-12": 3_000 }, allocations: [], month: "2026-12",
+  });
+  assert.equal(result.forecasts.length, 1);
+  assert.equal(result.forecasts[0]?.month, "2027-01");
+  assert.equal(result.forecasts[0]?.estimateMinor, null);
+  assert.equal(result.forecasts[0]?.uncoveredExecutedMinor, 3_000);
+  assert.equal(result.totalUnbudgetedMinor, 0);
 });
