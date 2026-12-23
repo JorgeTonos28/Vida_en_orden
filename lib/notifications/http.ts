@@ -228,9 +228,17 @@ export async function handleNotificationRequest(request: Request, dependencies: 
           : Promise.resolve(null),
         listNotificationRules(dependencies.database, ownerId).catch(error => { failureStage = "configuration"; throw error; }),
       ]);
+      let generationStatus: "complete" | "partial" | "skipped" = settings.internalEnabled ? "complete" : "skipped";
+      let partialErrors: Array<{ domain: "finance"; stage: string }> = [];
       if (data) {
         failureStage = "generation";
-        await sweepDueNotifications(dependencies.database, ownerId, data, settings, now, { financeUnlocked: privacy.financeUnlocked, rules });
+        const generation = await sweepDueNotifications(dependencies.database, ownerId, data, settings, now, {
+          financeUnlocked: privacy.financeUnlocked,
+          rules,
+          onStage: stage => { failureStage = `generation_${stage}`; },
+        });
+        generationStatus = generation.status;
+        partialErrors = generation.partialErrors;
       }
       const params = new URL(request.url).searchParams;
       const moduleFilter = params.get("module") || "all", type = params.get("type") || "all", state = params.get("state") || "unread";
@@ -249,7 +257,7 @@ export async function handleNotificationRequest(request: Request, dependencies: 
       const visibleRules = rules.filter(rule => privacy.financeUnlocked || !isFinancialRule(rule)).map(publicRule);
       const csrf = cookieValue(request, csrfCookie), csrfToken = csrfTokenSchema.safeParse(csrf).success ? csrf : randomToken();
       const defaults = { modules: notificationModules, timeZone: settings.timezone, internalEnabledByDefault: true };
-      return json({ settings, rules: visibleRules, defaults, notifications: history.notifications, total: history.total, unreadCount: unread, csrfToken }, 200,
+      return json({ settings, rules: visibleRules, defaults, notifications: history.notifications, total: history.total, unreadCount: unread, csrfToken, generationStatus, partialErrors }, 200,
         [`${csrfCookie}=${csrfToken}; Path=/; Secure; SameSite=Strict; Max-Age=600`]);
     }
 

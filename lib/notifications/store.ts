@@ -71,9 +71,16 @@ function budgetThresholds(rules: ReminderRule[], categoryId: string, month: stri
     .map(rule => ({ rule, threshold: thresholdValue(rule) }))
     .filter((value): value is { rule: ReminderRule; threshold: number } => value.threshold !== null);
 }
-async function cancelBudgetNotice(database: D1Database, ownerId: string, period: string, entityId: string, threshold: number, now: number) {
-  await database.prepare("UPDATE notifications SET cancelled_at=? WHERE owner_id=? AND module='budgets' AND notice_type='threshold' AND entity_id=? AND occurrence_key=? AND event_key LIKE ? AND cancelled_at IS NULL")
-    .bind(now, ownerId, entityId, period, `budgets:threshold:${entityId}:${period}:${threshold}:%`).run();
+async function runStatementGroups(database: D1Database, groups: Array<ReturnType<D1Database["prepare"]>[]>) {
+  let batch: ReturnType<D1Database["prepare"]>[] = [];
+  for (const group of groups) {
+    if (batch.length && batch.length + group.length > 100) {
+      await database.batch(batch);
+      batch = [];
+    }
+    batch.push(...group);
+  }
+  if (batch.length) await database.batch(batch);
 }
 
 /** Budget threshold state is advanced with a compare-and-set update so concurrent tabs create one notice. */
@@ -90,54 +97,78 @@ async function sweepBudgetThresholds(database: D1Database, ownerId: string, data
   }
   const activeTargets = new Set(targets.map(item => `${item.period}\u0000${item.categoryId}\u0000${item.conceptId}`));
   const states = await database.prepare("SELECT period_key,category_id,concept_id,threshold_pct,last_percent,triggered_at FROM notification_budget_threshold_states WHERE owner_id=?").bind(ownerId).all<Record<string, unknown>>();
+  const stateKey = (period: string, categoryId: string, conceptId: string, threshold: number) => `${period}\u0000${categoryId}\u0000${conceptId}\u0000${threshold}`;
+  const stateByKey = new Map(states.results.map(state => [stateKey(String(state.period_key), String(state.category_id), String(state.concept_id || ""), Number(state.threshold_pct)), state]));
+  const staleStateGroups: Array<ReturnType<D1Database["prepare"]>[]> = [];
   for (const state of states.results) {
     const period = String(state.period_key), categoryId = String(state.category_id), conceptId = String(state.concept_id || ""), threshold = Number(state.threshold_pct);
     const entityId = conceptId ? budgetTargetId(categoryId, conceptId) : categoryId;
     const stillConfigured = activeTargets.has(`${period}\u0000${categoryId}\u0000${conceptId}`)
       && budgetThresholds(rules, categoryId, period, conceptId).some(item => item.threshold === threshold);
     if (!stillConfigured) {
-      await cancelBudgetNotice(database, ownerId, period, entityId, threshold, now);
-      await database.prepare("DELETE FROM notification_budget_threshold_states WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
-        .bind(ownerId, period, categoryId, conceptId, threshold).run();
+      staleStateGroups.push([
+        database.prepare("UPDATE notifications SET cancelled_at=? WHERE owner_id=? AND module='budgets' AND notice_type='threshold' AND entity_id=? AND occurrence_key=? AND event_key LIKE ? AND cancelled_at IS NULL")
+          .bind(now, ownerId, entityId, period, `budgets:threshold:${entityId}:${period}:${threshold}:%`),
+        database.prepare("DELETE FROM notification_budget_threshold_states WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
+          .bind(ownerId, period, categoryId, conceptId, threshold),
+      ]);
     }
   }
+  await runStatementGroups(database, staleStateGroups);
 
+  const triggeredEventKeys = states.results.filter(state => state.triggered_at !== null).map(state => {
+    const period = String(state.period_key), categoryId = String(state.category_id), conceptId = String(state.concept_id || ""), threshold = Number(state.threshold_pct);
+    const entityId = conceptId ? budgetTargetId(categoryId, conceptId) : categoryId;
+    return `budgets:threshold:${entityId}:${period}:${threshold}:${Number(state.triggered_at)}`;
+  });
+  const existingTriggeredEventKeys = new Set<string>();
+  for (let index = 0; index < triggeredEventKeys.length; index += D1_EVENT_KEY_JSON_CHUNK_SIZE) {
+    const keys = triggeredEventKeys.slice(index, index + D1_EVENT_KEY_JSON_CHUNK_SIZE);
+    const rows = await database.prepare("SELECT event_key FROM notifications WHERE owner_id=? AND event_key IN (SELECT value FROM json_each(?))")
+      .bind(ownerId, JSON.stringify(keys)).all<{ event_key: string }>();
+    for (const row of rows.results) existingTriggeredEventKeys.add(String(row.event_key));
+  }
+
+  const writeGroups: Array<ReturnType<D1Database["prepare"]>[]> = [];
   for (const target of targets) {
     if (target.assigned <= 0) continue;
     const percent = boundedPercent(target.spent, target.assigned);
     for (const { rule, threshold } of budgetThresholds(rules, target.categoryId, target.period, target.conceptId)) {
-      const existing = await database.prepare("SELECT last_percent,triggered_at FROM notification_budget_threshold_states WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
-        .bind(ownerId, target.period, target.categoryId, target.conceptId, threshold).first<{ last_percent: number; triggered_at: number | null }>();
+      const existing = stateByKey.get(stateKey(target.period, target.categoryId, target.conceptId, threshold)) as { last_percent: number; triggered_at: number | null } | undefined;
       if (!existing) {
         // First observation establishes a baseline and never backfills an old threshold crossing.
-        await database.prepare("INSERT INTO notification_budget_threshold_states(owner_id,period_key,category_id,concept_id,threshold_pct,last_percent,triggered_at,updated_at) VALUES(?,?,?,?,?,?,NULL,?) ON CONFLICT(owner_id,period_key,category_id,concept_id,threshold_pct) DO NOTHING")
-          .bind(ownerId, target.period, target.categoryId, target.conceptId, threshold, percent, now).run();
+        writeGroups.push([database.prepare("INSERT INTO notification_budget_threshold_states(owner_id,period_key,category_id,concept_id,threshold_pct,last_percent,triggered_at,updated_at) VALUES(?,?,?,?,?,?,NULL,?) ON CONFLICT(owner_id,period_key,category_id,concept_id,threshold_pct) DO NOTHING")
+          .bind(ownerId, target.period, target.categoryId, target.conceptId, threshold, percent, now)]);
         continue;
       }
       if (percent < threshold) {
-        await database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,triggered_at=NULL,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
-          .bind(percent, now, ownerId, target.period, target.categoryId, target.conceptId, threshold).run();
-        await cancelBudgetNotice(database, ownerId, target.period, target.entityId, threshold, now);
+        writeGroups.push([
+          database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,triggered_at=NULL,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
+            .bind(percent, now, ownerId, target.period, target.categoryId, target.conceptId, threshold),
+          database.prepare("UPDATE notifications SET cancelled_at=? WHERE owner_id=? AND module='budgets' AND notice_type='threshold' AND entity_id=? AND occurrence_key=? AND event_key LIKE ? AND cancelled_at IS NULL")
+            .bind(now, ownerId, target.entityId, target.period, `budgets:threshold:${target.entityId}:${target.period}:${threshold}:%`),
+        ]);
         continue;
       }
       if (existing.triggered_at !== null) {
         const crossedAt = Number(existing.triggered_at);
         const eventKey = `budgets:threshold:${target.entityId}:${target.period}:${threshold}:${crossedAt}`;
-        const alreadyCreated = await database.prepare("SELECT id FROM notifications WHERE owner_id=? AND event_key=?").bind(ownerId, eventKey).first<{ id: string }>();
-        if (!alreadyCreated && applyQuietHours(crossedAt, settings.timezone, settings.quietStart, settings.quietEnd) <= now) {
+        const statements: ReturnType<D1Database["prepare"]>[] = [];
+        if (!existingTriggeredEventKeys.has(eventKey) && applyQuietHours(crossedAt, settings.timezone, settings.quietStart, settings.quietEnd) <= now) {
           if (rule) {
             const notice = budgetNotice(data, target.categoryId, target.conceptId, target.period, target.spent, target.assigned, threshold);
-            await database.prepare("INSERT INTO notifications(id,owner_id,event_key,module,notice_type,entity_type,entity_id,occurrence_key,rule_key,title,body,scheduled_at,generated_at) VALUES(?,?,?,'budgets','threshold',?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,event_key) DO NOTHING")
-              .bind(crypto.randomUUID(), ownerId, eventKey, target.entityType, target.entityId, target.period, rule.ruleKey, notice.title, notice.body, crossedAt, now).run();
+            statements.push(database.prepare("INSERT INTO notifications(id,owner_id,event_key,module,notice_type,entity_type,entity_id,occurrence_key,rule_key,title,body,scheduled_at,generated_at) VALUES(?,?,?,'budgets','threshold',?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,event_key) DO NOTHING")
+              .bind(crypto.randomUUID(), ownerId, eventKey, target.entityType, target.entityId, target.period, rule.ruleKey, notice.title, notice.body, crossedAt, now));
           }
         }
-        await database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
-          .bind(percent, now, ownerId, target.period, target.categoryId, target.conceptId, threshold).run();
+        statements.push(database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
+          .bind(percent, now, ownerId, target.period, target.categoryId, target.conceptId, threshold));
+        writeGroups.push(statements);
         continue;
       }
       if (Number(existing.last_percent) >= threshold) {
-        await database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
-          .bind(percent, now, ownerId, target.period, target.categoryId, target.conceptId, threshold).run();
+        writeGroups.push([database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=?")
+          .bind(percent, now, ownerId, target.period, target.categoryId, target.conceptId, threshold)]);
         continue;
       }
       const crossedAt = now;
@@ -145,23 +176,23 @@ async function sweepBudgetThresholds(database: D1Database, ownerId: string, data
       const eligibleAt = applyQuietHours(now, settings.timezone, settings.quietStart, settings.quietEnd);
       const id = crypto.randomUUID();
       const notice = budgetNotice(data, target.categoryId, target.conceptId, target.period, target.spent, target.assigned, threshold);
-      const results = await database.batch([
+      writeGroups.push([
         database.prepare("UPDATE notification_budget_threshold_states SET last_percent=?,triggered_at=?,updated_at=? WHERE owner_id=? AND period_key=? AND category_id=? AND concept_id=? AND threshold_pct=? AND triggered_at IS NULL AND last_percent<? AND ?>=?")
           .bind(percent, crossedAt, now, ownerId, target.period, target.categoryId, target.conceptId, threshold, threshold, percent, threshold),
         database.prepare("INSERT INTO notifications(id,owner_id,event_key,module,notice_type,entity_type,entity_id,occurrence_key,rule_key,title,body,scheduled_at,generated_at) SELECT ?,?,?,'budgets','threshold',?,?,?,?,?,?,?,? WHERE changes()=1 AND ?>=? ON CONFLICT(owner_id,event_key) DO NOTHING")
           .bind(id, ownerId, eventKey, target.entityType, target.entityId, target.period, rule.ruleKey, notice.title, notice.body, crossedAt, now, now, eligibleAt),
       ]);
-      void results;
     }
   }
+  await runStatementGroups(database, writeGroups);
 }
 
-async function reconcileObsolete(database: D1Database, ownerId: string, candidates: { eventKey: string; module: string; entityType: string; entityId: string }[], financeUnlocked: boolean, now: number) {
+async function reconcileObsolete(database: D1Database, ownerId: string, candidates: { eventKey: string; module: string; entityType: string; entityId: string }[], domain: "non_financial" | "obligations", now: number) {
   const liveKeys = new Set(candidates.map(item => item.eventKey));
-  const financialVisibility = financeUnlocked ? "module<>'budgets'" : "module NOT IN ('obligations','budgets')";
+  const domainFilter = domain === "obligations" ? "module='obligations'" : "module NOT IN ('obligations','budgets')";
   let cursor = "";
   while (true) {
-    const rows = await database.prepare(`SELECT id,event_key FROM notifications WHERE owner_id=? AND cancelled_at IS NULL AND ${financialVisibility} AND id>? ORDER BY id LIMIT 100`)
+    const rows = await database.prepare(`SELECT id,event_key FROM notifications WHERE owner_id=? AND cancelled_at IS NULL AND ${domainFilter} AND id>? ORDER BY id LIMIT 100`)
       .bind(ownerId, cursor).all<{ id: string; event_key: string }>();
     if (!rows.results.length) break;
     cursor = String(rows.results[rows.results.length - 1].id);
@@ -174,18 +205,22 @@ async function reconcileObsolete(database: D1Database, ownerId: string, candidat
   }
 }
 
-export async function sweepDueNotifications(database: D1Database, ownerId: string, data: AppData, settings: NotificationSettings, now: number, options: { financeUnlocked?: boolean; rules?: ReminderRule[] } = {}) {
-  if (!settings.internalEnabled) return;
-  const financeUnlocked = options.financeUnlocked !== false;
-  const rules = options.rules ?? await listNotificationRules(database, ownerId);
-  const candidates = dueNotifications(data, rules, settings, now, { financeUnlocked });
+export type NotificationSweepStage = "candidate_selection" | "existing_key_lookup" | "notice_materialization" | "budget_thresholds" | "stale_notice_reconciliation";
+export type NotificationSweepPartialError = { domain: "finance"; stage: NotificationSweepStage };
+export type NotificationSweepResult = { status: "complete" | "partial"; partialErrors: NotificationSweepPartialError[] };
+
+// Keep the JSON payload bounded while avoiding one D1 bind parameter per candidate.
+const D1_EVENT_KEY_JSON_CHUNK_SIZE = 500;
+
+async function materializeCandidates(database: D1Database, ownerId: string, candidates: ReturnType<typeof dueNotifications>, now: number, onStage?: (stage: NotificationSweepStage) => void) {
   const materialized = new Set<string>();
-  for (let index = 0; index < candidates.length; index += 100) {
-    const chunk = candidates.slice(index, index + 100);
+  onStage?.("existing_key_lookup");
+  for (let index = 0; index < candidates.length; index += D1_EVENT_KEY_JSON_CHUNK_SIZE) {
+    const chunk = candidates.slice(index, index + D1_EVENT_KEY_JSON_CHUNK_SIZE);
     if (!chunk.length) continue;
-    const placeholders = chunk.map(() => "?").join(",");
-    const rows = await database.prepare(`SELECT event_key FROM notifications WHERE owner_id=? AND event_key IN (${placeholders})`)
-      .bind(ownerId, ...chunk.map(item => item.eventKey)).all<{ event_key: string }>();
+    const eventKeysJson = JSON.stringify(chunk.map(item => item.eventKey));
+    const rows = await database.prepare("SELECT event_key FROM notifications WHERE owner_id=? AND event_key IN (SELECT value FROM json_each(?))")
+      .bind(ownerId, eventKeysJson).all<{ event_key: string }>();
     for (const row of rows.results) materialized.add(String(row.event_key));
   }
   const latestPending = new Map<string, typeof candidates[number]>();
@@ -197,10 +232,50 @@ export async function sweepDueNotifications(database: D1Database, ownerId: strin
   }
   const toMaterialize = [...latestPending.values()].filter(item => !materialized.has(item.eventKey))
     .sort((a, b) => a.scheduledAt - b.scheduledAt || a.eventKey.localeCompare(b.eventKey));
+  onStage?.("notice_materialization");
   for (let index = 0; index < toMaterialize.length; index += 100) {
     await database.batch(toMaterialize.slice(index, index + 100).map(item => database.prepare("INSERT INTO notifications(id,owner_id,event_key,module,notice_type,entity_type,entity_id,occurrence_key,rule_key,title,body,scheduled_at,generated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,event_key) DO NOTHING")
       .bind(crypto.randomUUID(), ownerId, item.eventKey, item.module, item.noticeType, item.entityType, item.entityId, item.occurrenceKey, item.ruleKey, item.title, item.body, item.scheduledAt, now)));
   }
-  if (financeUnlocked) await sweepBudgetThresholds(database, ownerId, data, rules, settings, now);
-  await reconcileObsolete(database, ownerId, candidates, financeUnlocked, now);
+}
+
+export async function sweepDueNotifications(database: D1Database, ownerId: string, data: AppData, settings: NotificationSettings, now: number, options: { financeUnlocked?: boolean; rules?: ReminderRule[]; onStage?: (stage: NotificationSweepStage) => void } = {}) {
+  if (!settings.internalEnabled) return { status: "complete", partialErrors: [] } satisfies NotificationSweepResult;
+  const financeUnlocked = options.financeUnlocked !== false;
+  const rules = options.rules ?? await listNotificationRules(database, ownerId);
+  const partialErrors: NotificationSweepPartialError[] = [];
+  options.onStage?.("candidate_selection");
+  const nonFinancialCandidates = dueNotifications(data, rules, settings, now, { financeUnlocked: false, candidateScope: "non_financial" });
+  let financialCandidates: ReturnType<typeof dueNotifications> = [];
+  let financialCandidatesReady = !financeUnlocked;
+  if (financeUnlocked) {
+    try {
+      financialCandidates = dueNotifications(data, rules, settings, now, { financeUnlocked: true, candidateScope: "financial" });
+      financialCandidatesReady = true;
+    } catch {
+      partialErrors.push({ domain: "finance", stage: "candidate_selection" });
+    }
+  }
+  await materializeCandidates(database, ownerId, nonFinancialCandidates, now, options.onStage);
+  if (financeUnlocked && financialCandidatesReady) {
+    let currentStage: NotificationSweepStage = "existing_key_lookup";
+    try {
+      await materializeCandidates(database, ownerId, financialCandidates, now, stage => { currentStage = stage; options.onStage?.(stage); });
+    } catch {
+      partialErrors.push({ domain: "finance", stage: currentStage });
+      financialCandidatesReady = false;
+    }
+  }
+  options.onStage?.("budget_thresholds");
+  if (financeUnlocked) {
+    try { await sweepBudgetThresholds(database, ownerId, data, rules, settings, now); }
+    catch { partialErrors.push({ domain: "finance", stage: "budget_thresholds" }); }
+  }
+  options.onStage?.("stale_notice_reconciliation");
+  await reconcileObsolete(database, ownerId, nonFinancialCandidates, "non_financial", now);
+  if (financeUnlocked && financialCandidatesReady) {
+    try { await reconcileObsolete(database, ownerId, financialCandidates, "obligations", now); }
+    catch { partialErrors.push({ domain: "finance", stage: "stale_notice_reconciliation" }); }
+  }
+  return { status: partialErrors.length ? "partial" : "complete", partialErrors } satisfies NotificationSweepResult;
 }
