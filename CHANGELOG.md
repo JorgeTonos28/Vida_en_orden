@@ -1,3 +1,14 @@
+# Cierre técnico de v115 y sincronización de #83 · 2026-12-22
+
+- v115 sigue siendo la versión productiva; el propietario aceptó el centro interno de avisos en su dispositivo. D1 continúa en v32, sin DDL, migraciones ni escrituras de negocio.
+- La generación de avisos consulta claves con JSON y `json_each(?)`, mantiene dos parámetros D1 por consulta y agrupa el trabajo presupuestario. Las escrituras se agrupan hasta 100 sentencias por lote y conservan compare-and-set.
+- Los fallos financieros aislados devuelven estado parcial sanitizado; el historial y los avisos ordinarios continúan disponibles. La reejecución conserva la deduplicación y no convierte errores en éxito.
+- El propietario renovó R1/R2. MCP confirmó `releaseMatches=true`, `renewalRequired=false` y `businessWritesEnabled=true`.
+- La PR #87 corrigió GHSA-mc5p-3gj7-h877 solo en `package-lock.json`, resolviendo `es-toolkit` 1.50.0 a 1.54.0; Recharts 3.8.0 no cambió. CI #143 y CI posterior al merge #144 pasaron las 20 comprobaciones cada una, sin omisiones. Merge: `7721244eee05b08e52bce6ef64d0f7662dfb5c65`.
+- La PR #86 sincronizó seis archivos de funcionalidad y pruebas. CI #145 encontró un fixture sintético sin `frequency`; el fixture se completó sin reducir aserciones. CI #146 y CI posterior al merge #147 pasaron 20/20, sin omisiones. Merge: `21220a65eb22129506db724e78cc2900c58abda4`.
+- La revisión estática del código y build de v115 no encontró imports de `es-toolkit/compat` ni la ruta vulnerable de plantillas. El lockfile corregido no forma parte del artefacto v115 y no hubo nuevo build, versión ni deployment de Sites.
+- #83 quedó cerrado tras la aceptación. #82 continúa cerrado; #51, #54, #68 y #73 permanecen abiertos.
+
 # Cierre técnico y sincronización v114 · 2026-12-22
 
 - v114 quedó guardada y publicada desde la fuente privada de Sites. D1/manifiesto continúa en v32; no hubo DDL ni cambios en registros de negocio.
