@@ -34,6 +34,32 @@ function settings(now: number): NotificationSettings {
   return { internalEnabled: true, timezone: "America/Santo_Domingo", allDayAlertTime: "09:00", quietStart: null, quietEnd: null,
     dailySummaryEnabled: false, dailySummaryTime: "08:00", weeklySummaryEnabled: false, weeklySummaryWeekday: 1, weeklySummaryTime: "08:00", activatedAt: now - 30 * DAY, updatedAt: now };
 }
+function trackD1Requests(database: D1Database) {
+  let requests = 0;
+  const wrapStatement = (statement: D1PreparedStatement): D1PreparedStatement => new Proxy(statement, {
+    get(target, property) {
+      if (property === "bind") return (...values: unknown[]) => wrapStatement(target.bind(...values));
+      if (["first", "all", "run", "raw"].includes(String(property))) return (...args: unknown[]) => {
+        requests += 1;
+        return (target[property as keyof D1PreparedStatement] as (...values: unknown[]) => unknown)(...args);
+      };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as D1PreparedStatement;
+  const tracked = new Proxy(database, {
+    get(target, property) {
+      if (property === "prepare") return (sql: string) => wrapStatement(target.prepare(sql));
+      if (property === "batch") return (statements: D1PreparedStatement[]) => {
+        requests += 1;
+        return target.batch(statements);
+      };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as D1Database;
+  return { database: tracked, requests: () => requests };
+}
 function reminder(offsetMinutes: number, overrides: Partial<ReminderRule> = {}): ReminderRule {
   const scopeKey = "record:task:task-1:scheduled::";
   return { id: `rule-${offsetMinutes}`, ruleKey: `${scopeKey}:scheduled:${offsetMinutes}:{}`, scopeType: "record", scopeKey, module: "tasks", noticeType: "scheduled",
@@ -233,6 +259,24 @@ test("budget thresholds bootstrap without history, fire once per crossing, and c
     await sweepDueNotifications(db.database, owner.userId, cross(9_000), settingsRow, now + 4000);
     const history = await db.database.prepare("SELECT event_key,cancelled_at FROM notifications WHERE owner_id=? ORDER BY generated_at").bind(owner.userId).all<{ event_key: string; cancelled_at: number | null }>();
     assert.equal(history.results.length, 2); assert.ok(history.results[0].cancelled_at); assert.equal(history.results[1].cancelled_at, null);
+  } finally { db.close(); }
+});
+
+test("budget threshold state reads are bulk loaded and initial baselines are batched for large synthetic portfolios", async () => {
+  const db = testDatabase(), now = at("2026-12-10T15:00:00Z");
+  try {
+    const configured = await ensureNotificationSettings(db.database, owner.userId, now);
+    const tracked = trackD1Requests(db.database);
+    const portfolio = { ...structuredClone(emptyData), finance: { ...structuredClone(emptyData.finance), budgets: Array.from({ length: 120 }, (_, index) => ({
+      id: `budget-${index + 1}`, month: "2026-12", categoryId: `category-${index + 1}`, manualAssignedMinor: 10_000, manualBaseMinor: 10_000,
+      manualAdditionalMinor: 0, obligationPlannedMinor: 0, effectiveAssignedMinor: 10_000, spentMinor: 5_000,
+      goalAllocatedMinor: 0, remainingMinor: 5_000,
+    })) as never } } as AppData;
+
+    await sweepDueNotifications(tracked.database, owner.userId, portfolio, { ...configured, dailySummaryEnabled: false, weeklySummaryEnabled: false }, now);
+    const states = await db.database.prepare("SELECT COUNT(*) AS total FROM notification_budget_threshold_states WHERE owner_id=?").bind(owner.userId).first<{ total: number }>();
+    assert.equal(Number(states?.total), 240);
+    assert.ok(tracked.requests() <= 10, `Expected bulk/batched D1 work, observed ${tracked.requests()} requests.`);
   } finally { db.close(); }
 });
 

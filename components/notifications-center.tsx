@@ -14,10 +14,11 @@ export type NotificationButtonRenderer = (module: NotificationModuleKey, record?
 type Rule = NotificationRecord & { id: string; scopeType: "module" | "record" | "occurrence" | "period"; module: NotificationModuleKey; noticeType: string; anchor: string; offsetMinutes: number; alertTime: string | null; internalMode: "inherit" | "on" | "off"; enabled: boolean; condition: Record<string, unknown> };
 type Notice = NotificationTarget & { id: string; noticeType: string; title: string; body: string; scheduledAt: number; generatedAt: number; readAt: number | null; cancelledAt: number | null };
 type Settings = { internalEnabled: boolean; timezone: string; allDayAlertTime: string; quietStart: string | null; quietEnd: string | null; dailySummaryEnabled: boolean; dailySummaryTime: string; weeklySummaryEnabled: boolean; weeklySummaryWeekday: number; weeklySummaryTime: string };
-type Center = { settings: Settings; rules: Rule[]; notifications: Notice[]; total: number; unreadCount: number; csrfToken: string };
+type Center = { settings: Settings; rules: Rule[]; notifications: Notice[]; total: number; unreadCount: number; csrfToken: string;
+  generationStatus?: "complete" | "partial" | "skipped"; partialErrors?: Array<{ domain: "finance"; stage: string }> };
 type ModuleKey = NotificationModuleKey;
 type Scope = "module" | "record" | "occurrence" | "period";
-type NotificationFailureStage = "identity" | "privacy" | "settings" | "source_data" | "configuration" | "generation" | "history" | "operation";
+type NotificationFailureStage = "identity" | "privacy" | "settings" | "source_data" | "configuration" | "generation" | "generation_candidate_selection" | "generation_existing_key_lookup" | "generation_notice_materialization" | "generation_budget_thresholds" | "generation_stale_notice_reconciliation" | "history" | "operation";
 const failureMessages: Record<NotificationFailureStage, string> = {
   identity: "No se pudo validar la identidad para cargar los avisos.",
   privacy: "No se pudo comprobar el estado de privacidad. Vuelve a comprobar la sesión.",
@@ -25,6 +26,11 @@ const failureMessages: Record<NotificationFailureStage, string> = {
   source_data: "No se pudieron cargar las tareas y registros que alimentan los avisos.",
   configuration: "No se pudieron leer las reglas guardadas del centro interno.",
   generation: "No se pudieron evaluar o guardar los avisos internos.",
+  generation_candidate_selection: "No se pudieron evaluar las reglas de avisos internos.",
+  generation_existing_key_lookup: "No se pudo comprobar si los avisos ya existían.",
+  generation_notice_materialization: "No se pudieron guardar los avisos internos.",
+  generation_budget_thresholds: "No se pudieron evaluar los avisos de presupuesto.",
+  generation_stale_notice_reconciliation: "No se pudo reconciliar el historial de avisos.",
   history: "No se pudo recuperar el historial de avisos.",
   operation: "No se pudo completar la operación del centro interno.",
 };
@@ -203,6 +209,7 @@ export function NotificationsCenterButton({ data, module = "tasks", record, modu
         {error && <div className="notificationError" role="alert">{error}</div>}
         {!displayPayload && !error && <div className="empty compactEmpty">Cargando avisos internos…</div>}
         {displayPayload && tab === "inbox" && <section className="notificationPanel">
+          {displayPayload.generationStatus === "partial" && <div className="infoBox" role="alert">El historial y los avisos no financieros se cargaron. Algunos avisos de Finanzas no se pudieron actualizar; vuelve a abrir el centro para reintentarlo.</div>}
           <div className="notificationFilters"><label>Módulo<select value={filterModule} onChange={event => { setFilterModule(event.target.value); setFilterType("all"); setOffset(0); }}><option value="all">Todos</option>{Object.entries(moduleLabels).filter(([id]) => showFinanceModule || !["obligations", "budgets"].includes(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
             <label>Tipo<select value={filterType} onChange={event => { setFilterType(event.target.value); setOffset(0); }}><option value="all">Todos</option>{visibleTypes.map(value => <option key={value}>{value}</option>)}</select></label>
             <label>Estado<select value={filterState} onChange={event => { setFilterState(event.target.value); setOffset(0); }}><option value="unread">Sin leer</option><option value="read">Leídos</option><option value="cancelled">Cancelados</option><option value="all">Todos</option></select></label>

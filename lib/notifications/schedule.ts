@@ -122,10 +122,7 @@ function eventNotice(event: CalendarEvent, date: string) {
   return { title: event.title || "Actividad", body: details.join(" · ") };
 }
 
-function obligationNotice(data: AppData, occurrenceId: string) {
-  const occurrence = data.finance.occurrences.find(item => item.id === occurrenceId);
-  const obligation = occurrence && data.finance.obligations.find(item => item.id === occurrence.obligationId);
-  if (!occurrence || !obligation) return { title: "Obligación próxima", body: "Abre Vida en Orden para revisar el detalle." };
+function obligationNotice(data: AppData, occurrence: AppData["finance"]["occurrences"][number], obligation: AppData["finance"]["obligations"][number]) {
   const kind = obligation.kind === "income" ? "Ingreso" : "Pago";
   const currency = data.finance.settings.currency || "DOP";
   return {
@@ -155,12 +152,13 @@ function localDateAt(epoch: number, timezone: string) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export function dueNotifications(data: AppData, rules: ReminderRule[], settings: NotificationSettings, now: number, options: { financeUnlocked?: boolean } = {}) {
+export function dueNotifications(data: AppData, rules: ReminderRule[], settings: NotificationSettings, now: number, options: { financeUnlocked?: boolean; candidateScope?: "all" | "non_financial" | "financial" } = {}) {
   if (!settings.internalEnabled) return [];
   const financeUnlocked = options.financeUnlocked !== false;
+  const candidateScope = options.candidateScope || "all";
   const startLimit = Math.max(settings.activatedAt, now - CATCH_UP_MS);
   const due: NoticeCandidate[] = [];
-  const add = (module: NotificationModule, noticeType: string, entityType: string, entityId: string, occurrenceKey: string, date: string, sourceTime: string, anchor: string, periodKey = "", inherited: Array<{ entityType: string; entityId: string }> = []) => {
+  const add = (module: NotificationModule, noticeType: string, entityType: string, entityId: string, occurrenceKey: string, date: string, sourceTime: string, anchor: string, periodKey = "", inherited: Array<{ entityType: string; entityId: string }> = [], displayOverride?: { title: string; body: string }) => {
     if (!validDate(date)) return;
     const candidates = effectiveRules(module, noticeType, entityType, entityId, occurrenceKey, rules, periodKey, inherited).filter(rule => rule.anchor === anchor);
     for (const rule of candidates) {
@@ -180,10 +178,10 @@ export function dueNotifications(data: AppData, rules: ReminderRule[], settings:
       const event = module === "agenda" ? data.events.find(item => item.id === entityId) : undefined;
       const display = task ? taskNotice(task, noticeType, date)
         : event ? eventNotice(event, date)
-          : module === "obligations" ? obligationNotice(data, entityId)
+      : module === "obligations" ? undefined
             : module === "shopping" ? shoppingNotice(data, entityId, date)
               : undefined;
-      due.push(makeCandidate(module, noticeType, entityType, entityId, occurrenceKey, scheduledAt, rule, date, display));
+      due.push(makeCandidate(module, noticeType, entityType, entityId, occurrenceKey, scheduledAt, rule, date, displayOverride || display));
     }
   };
   const today = localDateAt(now, settings.timezone);
@@ -197,13 +195,13 @@ export function dueNotifications(data: AppData, rules: ReminderRule[], settings:
       if (scheduledAt >= startLimit && eligibleAt <= now) due.push(makeCandidate("summaries", kind, "summary", entityId, date, scheduledAt, rule, date, { title: kind === "daily" ? "Resumen diario" : "Resumen semanal", body: "Abre Vida en Orden para revisar tu actividad." }));
     }
   };
-  if (settings.dailySummaryEnabled) addSummary("daily", today, settings.dailySummaryTime);
-  if (settings.weeklySummaryEnabled) {
+  if (candidateScope !== "financial" && settings.dailySummaryEnabled) addSummary("daily", today, settings.dailySummaryTime);
+  if (candidateScope !== "financial" && settings.weeklySummaryEnabled) {
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
     if (weekday === settings.weeklySummaryWeekday) addSummary("weekly", today, settings.weeklySummaryTime);
   }
 
-  for (const task of data.tasks) {
+  if (candidateScope !== "financial") for (const task of data.tasks) {
     if (task.done || task.archived) continue;
     const addTask = (noticeType: string, date: string, sourceTime: string, anchor: string) => {
       add("tasks", noticeType, "task", task.id, "", date, sourceTime, anchor);
@@ -213,13 +211,13 @@ export function dueNotifications(data: AppData, rules: ReminderRule[], settings:
     if (task.dueDate) addTask("due", task.dueDate, "", "due");
   }
   const horizon = datePlusDays(today, 370);
-  for (const event of data.events) {
+  if (candidateScope !== "financial") for (const event of data.events) {
     if (["cancelled", "completed"].includes(event.status)) continue;
     for (const date of eventOccurrences(event, today, horizon)) {
       add("agenda", "start", "event", event.id, date, date, event.startTime, "start");
     }
   }
-  if (financeUnlocked) {
+  if (financeUnlocked && candidateScope !== "non_financial") {
     const obligations = new Map(data.finance.obligations.map(item => [item.id, item]));
     for (const occurrence of data.finance.occurrences) {
       if (["paid", "cancelled"].includes(occurrence.status)) continue;
@@ -227,10 +225,10 @@ export function dueNotifications(data: AppData, rules: ReminderRule[], settings:
       if (!obligation || !obligationActiveForMonth(obligation, occurrence.dueDate.slice(0, 7))) continue;
       add("obligations", "due", "obligation_occurrence", occurrence.id, occurrence.dueDate, occurrence.dueDate, "", "payment", "", [
         { entityType: "obligation", entityId: occurrence.obligationId },
-      ]);
+      ], obligationNotice(data, occurrence, obligation));
     }
   }
-  for (const list of data.shopping.lists) {
+  if (candidateScope !== "financial") for (const list of data.shopping.lists) {
     const plannedFor = String(list.plannedFor || "");
     if (list.status !== "open" || Number(list.isTemplate) === 1 || !plannedFor) continue;
     add("shopping", "pending", "shopping_list", String(list.id), "", plannedFor, "", "due");
