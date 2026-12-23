@@ -155,37 +155,35 @@ const scheduleMonth = (value: string) => /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(va
 
 export async function taskBudgetPlanLinks(database: DomainDatabase, ownerId: string, taskId: string) {
   const spaceReady = await taskFinanceSpaceSchemaReady(database);
-  const rows = await database.prepare(`SELECT a.id,a.task_id,a.budget_id,a.amount_minor,b.month,b.category_id,b.concept_id,${spaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations a JOIN finance_budgets b ON b.id=a.budget_id AND b.owner_id=a.owner_id WHERE a.owner_id=? AND a.task_id=?`)
+  const rows = await database.prepare(`SELECT a.id,a.task_id,a.budget_id,a.amount_minor,b.month,b.category_id,b.concept_id,b.allocation_type,${spaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations a JOIN finance_budgets b ON b.id=a.budget_id AND b.owner_id=a.owner_id WHERE a.owner_id=? AND a.task_id=?`)
     .bind(ownerId, taskId).all<Record<string, unknown>>();
-  return rows.results.map((row) => ({ id: String(row.id), taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0), month: String(row.month), categoryId: String(row.category_id), conceptId: row.concept_id ? String(row.concept_id) : null, spaceId: row.space_id ? String(row.space_id) : null }));
+  return rows.results.map((row) => ({ id: String(row.id), taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0), month: String(row.month), categoryId: String(row.category_id), conceptId: row.concept_id ? String(row.concept_id) : null, allocationType: String(row.allocation_type || "base") === "additional" ? "additional" as const : "base" as const, spaceId: row.space_id ? String(row.space_id) : null }));
 }
 
 export async function taskBudgetSpendByMonth(database: DomainDatabase, ownerId: string, taskId: string) {
   const transactionColumns = await database.prepare("PRAGMA table_info(finance_transactions)").all<Record<string, unknown>>();
   const hasTax = transactionColumns.results.some((row) => String(row.name) === "recharge_tax_minor");
   const distributionColumns = await database.prepare("PRAGMA table_info(finance_transaction_distributions)").all<Record<string, unknown>>();
-  const hasDistributions = ["transaction_id", "amount_minor", "task_id"].every((name) => distributionColumns.results.some((row) => String(row.name) === name));
-  const transactions = await database.prepare(`SELECT id,occurred_on,amount_minor,${hasTax ? "recharge_tax_minor" : "0 AS recharge_tax_minor"},task_id FROM finance_transactions WHERE owner_id=? AND type='expense' AND status='confirmed' AND (task_id=?${hasDistributions ? " OR EXISTS (SELECT 1 FROM finance_transaction_distributions d WHERE d.owner_id=finance_transactions.owner_id AND d.transaction_id=finance_transactions.id AND d.task_id=?)" : ""})`)
-    .bind(ownerId, taskId, ...(hasDistributions ? [taskId] : [])).all<Record<string, unknown>>();
-  const distributions = hasDistributions
-    ? await database.prepare(`SELECT d.transaction_id,d.amount_minor,d.task_id FROM finance_transaction_distributions d JOIN finance_transactions t ON t.owner_id=d.owner_id AND t.id=d.transaction_id WHERE d.owner_id=? AND t.type='expense' AND t.status='confirmed' AND (t.task_id=? OR d.task_id=?) ORDER BY d.transaction_id,d.position,d.id`).bind(ownerId, taskId, taskId).all<Record<string, unknown>>()
-    : { results: [] as Record<string, unknown>[] };
-  const linesByTransaction = new Map<string, Record<string, unknown>[]>();
-  for (const line of distributions.results) {
-    const key = String(line.transaction_id), lines = linesByTransaction.get(key) || [];
-    lines.push(line); linesByTransaction.set(key, lines);
-  }
+  const hasDistributions = ["owner_id", "transaction_id", "amount_minor", "task_id"].every((name) => distributionColumns.results.some((row) => String(row.name) === name));
   const spend = new Map<string, number>();
-  for (const transaction of transactions.results) {
-    const lines = linesByTransaction.get(String(transaction.id)) || [];
-    const principal = lines.length
-      ? lines.filter((line) => String(line.task_id || "") === taskId).reduce((sum, line) => sum + Number(line.amount_minor || 0), 0)
-      : String(transaction.task_id || "") === taskId ? Number(transaction.amount_minor || 0) : 0;
-    const tax = String(transaction.task_id || "") === taskId ? Number(transaction.recharge_tax_minor || 0) : 0;
-    const amount = principal + tax;
-    if (amount <= 0) continue;
-    const month = String(transaction.occurred_on).slice(0, 7);
-    spend.set(month, (spend.get(month) || 0) + amount);
+  const tax = hasTax ? "COALESCE(t.recharge_tax_minor,0)" : "0";
+  const principal = hasDistributions
+    ? `CASE WHEN EXISTS (SELECT 1 FROM finance_transaction_distributions any_line WHERE any_line.owner_id=t.owner_id AND any_line.transaction_id=t.id)
+        THEN COALESCE((SELECT SUM(d.amount_minor) FROM finance_transaction_distributions d WHERE d.owner_id=t.owner_id AND d.transaction_id=t.id AND d.task_id=?),0)
+        WHEN t.task_id=? THEN t.amount_minor ELSE 0 END`
+    : `CASE WHEN t.task_id=? THEN t.amount_minor ELSE 0 END`;
+  const related = hasDistributions ? "(t.task_id=? OR EXISTS (SELECT 1 FROM finance_transaction_distributions d WHERE d.owner_id=t.owner_id AND d.transaction_id=t.id AND d.task_id=?))" : "t.task_id=?";
+  const bindings = hasDistributions
+    ? [taskId, taskId, taskId, ownerId, taskId, taskId]
+    : [taskId, taskId, ownerId, taskId];
+  const rows = await database.prepare(`SELECT substr(t.occurred_on,1,7) month,
+      SUM((${principal}) + CASE WHEN t.task_id=? THEN ${tax} ELSE 0 END) spent_minor
+    FROM finance_transactions t
+    WHERE t.owner_id=? AND t.type='expense' AND t.status='confirmed' AND ${related}
+    GROUP BY substr(t.occurred_on,1,7)`).bind(...bindings).all<Record<string, unknown>>();
+  for (const row of rows.results) {
+    const amount = Number(row.spent_minor || 0);
+    if (amount > 0) spend.set(String(row.month), amount);
   }
   return spend;
 }
@@ -208,7 +206,10 @@ async function taskFinanceFields(database: DomainDatabase, ownerId: string, task
     return {estimatedExpenseMinor:existing?.estimatedExpenseMinor??null,expenseCategoryId:existing?.expenseCategoryId??null,expenseConceptId:existing?.expenseConceptId??null,financeSpaceId,expenseAdjustmentPending:existing?.expenseAdjustmentPending??false,financialChanged:false,warning:undefined,schemaReady:false};
   }
   let estimatedExpenseMinor = plannedMinor(body.estimatedExpenseMinor, existing?.estimatedExpenseMinor ?? null);
-  if (spaceReady && estimatedExpenseMinor !== null && !financeSpaceId) {
+  // A schedule-only edit must preserve a legacy unscoped forecast and its
+  // historical budget links. Choose the preferred space only for a new task
+  // or when the caller explicitly submits the space field.
+  if (spaceReady && estimatedExpenseMinor !== null && !financeSpaceId && (!existing || body.financeSpaceId !== undefined || existing.estimatedExpenseMinor !== estimatedExpenseMinor)) {
     if (body.financeSpaceId !== undefined) throw new Error("Selecciona un espacio para la previsión de esta tarea.");
     const preferences = await database.prepare("SELECT selected_space_id,default_space_id FROM finance_space_preferences WHERE owner_id=?").bind(ownerId).first<Record<string, unknown>>();
     const preferred = preferences?.selected_space_id || preferences?.default_space_id;

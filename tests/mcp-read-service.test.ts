@@ -6,6 +6,7 @@ import { domainFixture, planAction as a, localReference as ref } from "./helpers
 import { dateInTimeZone } from "../lib/finance-math.ts";
 import { HOUSEHOLD_SCOPE } from "../lib/data-scopes.ts";
 import { defaultTaskOrganizationConfig } from "../lib/task-organization.ts";
+import { deriveTaskFinancialSummary } from "../lib/task-financial-planning.ts";
 
 class RecordingStatement implements ReadPreparedStatement {
   values: unknown[] = [];
@@ -87,6 +88,45 @@ test("calcula el presupuesto con el mismo líquido y colchón que Finanzas", asy
   assert.equal(result.comparison.sameDayPreviousMonth.reason,"sin base comparable");
 });
 
+test("presupuesto, asignaciones e informe MCP respetan el espacio y la cuenta seleccionados", async () => {
+  const f = domainFixture();
+  try {
+    const ownerId = "synthetic-owner";
+    const spaceA = seedFinanceSpace(f.sqlite, ownerId, ["space-account-a"]);
+    const spaceB = "synthetic-finance-space-b";
+    const stamp = "2026-12-01T12:00:00.000Z";
+    f.sqlite.prepare("INSERT INTO finance_spaces(id,owner_id,name,active,created_at,updated_at) VALUES(?,?,?,1,?,?)").run(spaceB, ownerId, "Synthetic second space", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_space_accounts(id,owner_id,space_id,account_id,created_at) VALUES(?,?,?,?,?)").run("space-assignment-b", ownerId, spaceB, "space-account-b", stamp);
+    for (const [id, spaceId, opening, categoryId, assigned] of [
+      ["space-account-a", spaceA, 10_000, "space-category-a", 5_000],
+      ["space-account-b", spaceB, 100_000, "space-category-b", 20_000],
+    ] as const) {
+      f.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at,bank_name) VALUES(?,?,?,'bank','DOP',?,'2026-01-01',0,?,?,'Synthetic bank')").run(id, ownerId, `Synthetic ${id}`, opening, stamp, stamp);
+      f.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,color,created_at,updated_at) VALUES(?,?,?,'expense','#2463eb',?,?)").run(categoryId, ownerId, categoryId, stamp, stamp);
+      f.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,space_id,concept,allocation_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'base',?,?)").run(`budget-${id}`, ownerId, "2026-12", categoryId, assigned, spaceId, `Synthetic ${id}`, stamp, stamp);
+    }
+    for (const [id, accountId, categoryId, amount] of [["space-expense-a", "space-account-a", "space-category-a", 1_000], ["space-expense-b", "space-account-b", "space-category-b", 4_000]] as const) {
+      f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,payment_method,counterparty_bank,created_at,updated_at) VALUES(?,?,'expense',?,?, '2026-12-10','confirmed',?,?,'standard','',?,?)").run(id, ownerId, accountId, amount, categoryId, `Synthetic ${id}`, stamp, stamp);
+    }
+    const reads = createMcpReadService(f.database, { userId: ownerId, email: "owner@example.test", fullName: "Synthetic owner" }, () => new Date("2026-12-21T12:00:00.000Z"));
+    const budget = await reads.getBudget({ month: "2026-12", finance_space_id: spaceA }) as { financeSpaceId: string; summary: Record<string, number>; items: Array<{ categoryId: string }> };
+    assert.equal(budget.financeSpaceId, spaceA);
+    assert.equal(budget.summary.liquidMinor, 9_000);
+    assert.equal(budget.summary.expenseBudgetedMinor, 5_000);
+    assert.equal(budget.summary.expenseActualMinor, 1_000);
+    assert.deepEqual(budget.items.map((row) => row.categoryId), ["space-category-a"]);
+    const allocations = await reads.listBudgetAllocations({ month: "2026-12", finance_space_id: spaceA }) as { items: Array<{ id: string }> };
+    assert.deepEqual(allocations.items.map((row) => row.id), ["budget-space-account-a"]);
+    const report = await reads.getFinanceReport({ group_by: "category", finance_space_id: spaceA, account_id: "space-account-a", date_from: "2026-12-01", date_to: "2026-12-31" }) as { summary: { transactionCount: number; grossMinor: number } };
+    assert.deepEqual(report.summary, { transactionCount: 1, grossMinor: 1_000, rechargeTaxMinor: 0, feesMinor: 0, netCashImpactMinor: -1_000 });
+    const projection = await reads.getFinancialDayProjection({ date: "2026-12-21", finance_space_id: spaceA }) as { financeSpaceId: string; metrics?: { liquidConfirmedMinor: number } };
+    assert.equal(projection.financeSpaceId, spaceA);
+    assert.equal(projection.metrics?.liquidConfirmedMinor, 9_000);
+    await assert.rejects(() => reads.getBudget({ month: "2026-12", finance_space_id: "foreign-space" }), (error) => error instanceof McpReadError && error.code === "not_found");
+    await assert.rejects(() => reads.getFinanceReport({ account_id: "foreign-account" }), (error) => error instanceof McpReadError && error.code === "not_found");
+  } finally { f.close(); }
+});
+
 test("get_task devuelve ancestros, herencia de área/proyecto, estados y discrepancias estructuradas",async()=>{
  const f=domainFixture();try{
   const made=await f.run([a("area","area.create",{name:"Synthetic read area"}),a("project","project.create",{name:"Synthetic read project",areaId:ref("area")}),a("parent","task.create",{title:"Synthetic read parent",areaId:ref("area"),projectId:ref("project"),startDate:"2026-11-20",scheduledDate:"2026-11-22",dueDate:"2026-11-24"}),a("child","task.create",{title:"Synthetic read child",parentId:ref("parent"),startDate:"2026-11-21",scheduledDate:"2026-11-22",dueDate:"2026-11-24"}),a("grandchild","task.create",{title:"Synthetic read grandchild",parentId:ref("child")})]);
@@ -137,12 +177,26 @@ test("get_task y search_tasks exponen cobertura de tarea desde la misma distribu
     assert.equal(summary.budgetRemainderMinor, 500_000);
     assert.equal(summary.effectiveCoveredMinor, 500_000);
     assert.equal(summary.uncoveredEstimateMinor, 0);
+    assert.equal(summary.uncoveredExecutedMinor, 0);
     assert.equal(summary.period, "2026-12");
     assert.equal((summary.classification as Record<string, unknown>).categoryName, "Synthetic task category");
     assert.equal((summary.classification as Record<string, unknown>).conceptName, "Synthetic task concept");
     assert.equal((summary.classification as Record<string, unknown>).financeSpaceId, spaceId);
     assert.equal(search.items[0]?.taskFinancialSummary.estimateMinor, 700_000);
     assert.equal(search.items[0]?.taskFinancialSummary.executedMinor, 200_000);
+
+    f.sqlite.prepare("UPDATE finance_task_budget_allocations SET amount_minor=100000 WHERE id='synthetic-task-finance-link'").run();
+    const undercovered = (await reads.getTask({ task_id: taskId }) as { task: { taskFinancialSummary: { uncoveredExecutedMinor: number; deviationMinor: number; review: { status: string; reason: string | null }; classification: Record<string, unknown>; [key: string]: unknown } } }).task.taskFinancialSummary;
+    assert.equal(undercovered.uncoveredExecutedMinor, 100_000, "actual uncovered spend is distinct from estimate variance");
+    assert.equal(undercovered.deviationMinor, -500_000);
+    assert.equal(undercovered.review.status, "pending");
+    const uiSummary = deriveTaskFinancialSummary({
+      task: { id: taskId, scheduledDate: "2026-12-15", estimatedExpenseMinor: 700_000, expenseCategoryId: categoryId, expenseConceptId: conceptId, financeSpaceId: spaceId, expenseAdjustmentPending: false },
+      allocations: [{ id: "synthetic-task-finance-link", taskId, budgetId, amountMinor: 100_000, month: "2026-12", categoryId, conceptId, allocationType: "additional", spaceId }],
+      taskSpendMinor: 200_000, taskSpendByMonth: { [`${taskId}|2026-12`]: 200_000 },
+    });
+    const mcpCore = { ...undercovered, classification: { categoryId, conceptId, financeSpaceId: spaceId } };
+    assert.deepEqual(mcpCore, uiSummary, "MCP and UI call the same summary rules and return identical financial fields");
   } finally {
     f.close();
   }
