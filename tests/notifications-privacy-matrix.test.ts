@@ -232,7 +232,7 @@ function syntheticFinanceData(now: number, occurrenceCount: number, withTask = f
     finance: {
       ...base.finance,
       obligations: occurrenceCount ? [{ id: obligationId, title: "Synthetic obligation", concept: "", kind: "expense", expectedAmountMinor: 10_000,
-        reservedMinor: 0, accountId: null, categoryId: null, coveredByBudget: false, reserveMonth: "", incomePaymentMode: "fixed" as const,
+        reservedMinor: 0, accountId: null, categoryId: null, frequency: "monthly", coveredByBudget: false, reserveMonth: "", incomePaymentMode: "fixed" as const,
         expensePaymentMode: "fixed" as const, incomeReliable: null, nextDueDate: syntheticDateDaysAgo(now, 1), active: true, stoppedFromMonth: null }] : [],
       occurrences: Array.from({ length: occurrenceCount }, (_, index) => ({ id: `synthetic-occurrence-${index + 1}`, obligationId,
         dueDate: syntheticDateDaysAgo(now, index + 1), expectedMinor: 10_000, paidMinor: 0, status: "pending", transactionId: null })),
