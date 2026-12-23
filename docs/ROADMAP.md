@@ -1,3 +1,10 @@
+## Producción v115 y cierre de #83 · 22 de diciembre de 2026
+
+- v115 permanece publicada con D1/manifiesto v32. La aceptación funcional del propietario y la renovación de R1/R2 están verificadas; MCP reportó release alineado y ejecución preparada.
+- La corrección de avisos usa `json_each(?)` para limitar binds D1, procesa lecturas y persistencia presupuestaria en grupos acotados, y reporta fallos financieros parciales sin bloquear el historial ni los avisos ordinarios. #83 quedó cerrado después de la aceptación y las pruebas.
+- La PR #87 corrigió el advisory GHSA-mc5p-3gj7-h877 en el lockfile de GitHub; `es-toolkit` quedó en 1.54.0 y Recharts continuó en 3.8.0. No se desplegó esa dependencia en Sites; v115 no cambió.
+- Las PR #87 y #86 y sus CI posteriores al merge pasaron 20/20 comprobaciones sin omisiones. #82 permanece cerrado; #51, #54, #68 y #73 conservan sus pendientes separados.
+
 ## Producción v114 y sincronización Sites-first · 22 de diciembre de 2026
 
 - La candidata quedó publicada como v114 con D1/manifiesto v32 sin cambios. No se ejecutaron migraciones ni se modificaron registros de negocio.
