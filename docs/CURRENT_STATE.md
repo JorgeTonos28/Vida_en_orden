@@ -1,3 +1,13 @@
+## Producción v115 — cierre de #83 y sincronización GitHub · 2026-12-22
+
+- v115 permanece como la última versión publicada y su deployment verificado sigue exitoso. D1/manifiesto está en v32; este cierre no ejecutó DDL, migraciones, escrituras de negocio ni otra publicación.
+- El propietario confirmó la aceptación funcional de los avisos en su dispositivo. Renovó R1/R2; MCP confirmó `releaseMatches=true`, `renewalRequired=false` y `businessWritesEnabled=true`.
+- La búsqueda de claves de avisos con JSON y `json_each(?)` evita crecer por encima del límite de parámetros D1. Las evaluaciones presupuestarias cargan estados por lotes y agrupan hasta 100 escrituras conservando compare-and-set. Los fallos financieros por subetapa se muestran como estado parcial sanitizado sin ocultar historial ni avisos ordinarios.
+- PR #87 corrigió solo la resolución del lockfile a `es-toolkit` 1.54.0; Recharts quedó en 3.8.0. Sus CI #143/#144 pasaron las 20 comprobaciones, sin omisiones. El merge fue `7721244eee05b08e52bce6ef64d0f7662dfb5c65`.
+- PR #86 sincronizó seis archivos funcionales y de pruebas y se fusionó como `21220a65eb22129506db724e78cc2900c58abda4`. CI #146 de la PR y #147 posterior al merge pasaron las 20 comprobaciones, sin omisiones. El primer intento #145 detectó un campo obligatorio faltante en un fixture; se corrigió el fixture sin tocar la lógica ni debilitar las pruebas.
+- La comprobación estática de la fuente/build de v115 no encontró imports de `es-toolkit/compat` ni símbolos de la ruta de plantillas afectada. La remediación del lockfile es GitHub-only y no se incorporó al artefacto productivo; no se hizo un nuevo build o deployment.
+- #83 está cerrado tras aceptación funcional y verificación técnica. #82 sigue cerrado; #51, #54, #68 y #73 siguen abiertos.
+
 ## Producción v114 — cierre técnico y sincronización GitHub · 2026-12-22
 
 - v114 quedó guardada y publicada desde la fuente privada de Sites. D1/manifiesto sigue en v32; no se ejecutaron DDL ni escrituras de negocio.
