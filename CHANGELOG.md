@@ -1,4 +1,14 @@
-# Cierre técnico de v115 y sincronización de #83 · 2026-12-22
+# Publicación v116 y sincronización de #68/#73 · 2026-12-23
+
+- La candidata privada autorizada se publicó como v116; v115 se conserva para reversión. D1 mantiene manifiesto v32, sin DDL, migraciones ni escrituras productivas de negocio.
+- UI y MCP comparten el resumen financiero de tareas. La corrección separa desviación del estimado, gasto ejecutado y cobertura; conserva la asignación histórica, no duplica cobertura existente y no libera fondos al cerrar tareas.
+- Se verificaron reprogramación en el mismo período, exceso de gasto con cobertura suficiente, ratificación idempotente, preservación de porciones de otras tareas, anulaciones/correcciones, atomicidad, consultas agrupadas y límites D1.
+- El artefacto validado contiene es-toolkit 1.54.0 y Recharts 3.8.0. No se cambió ninguna otra dependencia para esta candidata.
+- La PR #89 se fusionó como a234fdf1e5dced9445adc4c539b391ffa22d5eb2. CI #150 y CI posterior al merge #151 terminaron correctamente, con todos los pasos ejecutados y sin omisiones.
+- El diagnóstico productivo posterior fue de solo lectura. Los casos ambiguos y las insuficiencias reales siguen para revisión humana; no se modificaron registros ni se repararon asignaciones.
+- #68 y #73 permanecen abiertos hasta la aceptación funcional del propietario y la revisión histórica selectiva. El pin está alineado; se requiere una nueva autorización R1/R2 para habilitar escrituras MCP.
+
+## Cierre técnico de v115 y sincronización de #83 · 2026-12-22
 
 - v115 sigue siendo la versión productiva; el propietario aceptó el centro interno de avisos en su dispositivo. D1 continúa en v32, sin DDL, migraciones ni escrituras de negocio.
 - La generación de avisos consulta claves con JSON y `json_each(?)`, mantiene dos parámetros D1 por consulta y agrupa el trabajo presupuestario. Las escrituras se agrupan hasta 100 sentencias por lote y conservan compare-and-set.
