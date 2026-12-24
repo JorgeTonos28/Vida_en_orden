@@ -320,3 +320,15 @@ test("agenda separa cuadrícula pendiente del historial y conserva pagos, ACH y 
   const homeAudit=await reads.listAuditLog({domain:"home",limit:50}) as {items:Array<{entityType:string}>};const financeAudit=await reads.listAuditLog({domain:"finance",limit:50}) as {items:Array<{entityType:string}>};assert.ok(homeAudit.items.some(item=>item.entityType==="task"));assert.ok(!homeAudit.items.some(item=>item.entityType==="transaction"));assert.ok(financeAudit.items.some(item=>item.entityType==="transaction"||item.entityType==="obligation"));assert.ok(!financeAudit.items.some(item=>item.entityType==="task"));
  }finally{f.close();}
 });
+
+test("la proyección diaria admite un esquema anterior a las porciones de tareas", async () => {
+  const fixture = domainFixture();
+  try {
+    fixture.sqlite.exec("DROP TABLE finance_task_budget_allocations");
+    const reads = createMcpReadService(fixture.database, { userId: "synthetic-owner", email: "owner@example.test", fullName: null });
+    const projection = await reads.getFinancialDayProjection({ date: "2026-11-15" }) as { methodology: string };
+    assert.equal(projection.methodology, "financial-day-v1");
+  } finally {
+    fixture.close();
+  }
+});
