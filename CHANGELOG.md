@@ -1,5 +1,7 @@
 # Publicación v117 · transición presupuestaria v33
 
+- El manifiesto MCP se genera desde las migraciones revisadas y se verifica con `npm run verify:schema`.
+
 - Se corrige la compensación entre obligaciones y asignaciones por concepto, espacio y período. Las porciones reservadas para tareas permanecen protegidas.
 - D1 v33 añade seis columnas opcionales sin backfill. Las obligaciones históricas sin clasificación mantienen una retención conservadora hasta su revisión.
 - La publicación Sites-first conserva es-toolkit 1.54.0 y Recharts 3.8.0. La renovación WebAuthn del nuevo release es independiente. #68, #73 y #91 siguen abiertos.
