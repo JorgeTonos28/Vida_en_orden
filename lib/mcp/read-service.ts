@@ -1054,7 +1054,10 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       if (rows.length > maxRows) throw new McpReadError(`La consulta de ${label} excede el límite seguro de ${maxRows} filas; no se truncó ni aproximó el cálculo.`, "database_unavailable");
       return rows;
     };
-    const distributionSchemaReady = await hasColumn("finance_transaction_distributions", "transaction_id");
+    const [distributionSchemaReady, taskAllocationSchemaReady] = await Promise.all([
+      hasColumn("finance_transaction_distributions", "transaction_id"),
+      hasColumn("finance_task_budget_allocations", "id"),
+    ]);
     const [accountRows, transactionRows, distributionRows, budgetRows, obligationsRows, occurrenceRows, goalRows, goalEntryRows, settingRow, auditRows, taskAllocationRows] = await Promise.all([
       boundedRows("SELECT * FROM finance_accounts WHERE owner_id=? ORDER BY id", [ownerId], "cuentas"),
       boundedRows("SELECT * FROM finance_transactions WHERE owner_id=? ORDER BY occurred_on,id", [ownerId], "movimientos"),
@@ -1068,7 +1071,9 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       boundedRows("SELECT * FROM finance_goal_entries WHERE owner_id=? ORDER BY occurred_on,id", [ownerId], "aportes de metas"),
       query("SELECT * FROM finance_settings WHERE owner_id=?").bind(ownerId).first<Row>(),
       boundedRows("SELECT id,entity_type,entity_id,action,occurred_at FROM audit_log WHERE owner_id=? ORDER BY occurred_at,id", [ownerId], "auditoría financiera"),
-      boundedRows("SELECT l.id,l.task_id,l.budget_id,l.amount_minor,b.month FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=? AND b.month=? ORDER BY l.id", [ownerId, month], "asignaciones de tareas"),
+      taskAllocationSchemaReady
+        ? boundedRows("SELECT l.id,l.task_id,l.budget_id,l.amount_minor,b.month FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=? AND b.month=? ORDER BY l.id", [ownerId, month], "asignaciones de tareas")
+        : Promise.resolve([] as Row[]),
     ]);
     const distributionsByTransaction = new Map<string, Array<{ id: string; categoryId: string; conceptId: string; amountMinor: number; detail: string; taskId: string | null; projectId: string | null; position: number }>>();
     for (const row of distributionRows) {
