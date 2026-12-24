@@ -1,0 +1,30 @@
+name: Generate v117 schema manifest
+on:
+  push:
+    branches: [sites-v117-budget-coverage-v33]
+    paths: ['.github/workflows/generate-v117-manifest.yml']
+permissions:
+  contents: write
+jobs:
+  generate:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Generate and verify exact private-source blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run generate:mcp-schema-manifest
+          test "$(git hash-object lib/mcp/schema/manifest.generated.ts)" = 40ebecd67ce24e4303d5cd07804022281c8b2317
+          git rm .github/workflows/generate-v117-manifest.yml
+          git add lib/mcp/schema/manifest.generated.ts
+          git diff --cached --name-only
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Generate verified v117 schema manifest"
+          git push origin HEAD:refs/heads/sites-v117-budget-coverage-v33
