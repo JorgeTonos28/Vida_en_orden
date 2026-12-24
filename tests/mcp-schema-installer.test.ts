@@ -45,7 +45,7 @@ function siteV18Database() {
   return fixture;
 }
 
-test("el inspector D1 v31 reutiliza las columnas por tabla y prepara solo home_user_preferences", async () => {
+test("el inspector D1 reutiliza las columnas por tabla y prepara las adiciones pendientes", async () => {
   const fixture = testDatabase(31);
   try {
     let pragmaCount = 0;
@@ -66,9 +66,56 @@ test("el inspector D1 v31 reutiliza las columnas por tabla y prepara solo home_u
     assert.equal(pragmaCount, expectedTables.size, "Each existing table must be inspected once, not once per manifest rule.");
     assert.equal(plan.compatible, true, JSON.stringify(plan.conflicts));
     assert.equal(plan.ready, false);
-    assert.equal(plan.manifestVersion, 32);
-    assert.deepEqual(plan.missing, [{ kind: "create", name: "home_user_preferences" }]);
+    assert.equal(plan.manifestVersion, 33);
+    assert.deepEqual(plan.missing, [
+      { kind: "create", name: "home_user_preferences" },
+      { kind: "add_column", name: "finance_obligations.concept_id" },
+      { kind: "add_column", name: "finance_obligations.budget_coverage_scope" },
+      { kind: "add_column", name: "mcp_stage_finance_obligations.concept_id" },
+      { kind: "add_column", name: "mcp_stage_finance_obligations.budget_coverage_scope" },
+      { kind: "add_column", name: "finance_transactions.obligation_coverage_snapshot" },
+      { kind: "add_column", name: "mcp_stage_finance_transactions.obligation_coverage_snapshot" },
+    ]);
     assert.deepEqual(plan.conflicts, []);
+  } finally { fixture.close(); }
+});
+
+test("v32 conserva lecturas presupuestarias y declara no disponible el vínculo por concepto hasta v33", async () => {
+  const fixture = testDatabase(32);
+  try {
+    const stamp = "2026-12-10T12:00:00.000Z";
+    fixture.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run("synthetic-v32-account", actor.userId, "Synthetic account", "bank", 100_000, "2026-12-01", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run("synthetic-v32-category", actor.userId, "Synthetic category", "expense", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_obligations(id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,next_due_date,active,covered_by_budget,reserve_month,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("synthetic-v32-obligation", actor.userId, "Synthetic legacy obligation", "Unclassified label", "expense", 3_000, 0, "synthetic-v32-account", "synthetic-v32-category", "once", "2026-12-20", 1, 1, "", stamp, stamp);
+    fixture.sqlite.prepare("INSERT INTO finance_obligation_occurrences(id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run("synthetic-v32-occurrence", actor.userId, "synthetic-v32-obligation", "2026-12-20", 3_000, 0, "pending", stamp, stamp);
+    const state = await runWithDomainDatabase(fixture.database, () => v2StateFor(actor.userId));
+    assert.equal(state.finance.settings.obligationConceptSchemaReady, false);
+    const service = createMcpReadService(fixture.database, actor);
+    const budget = await service.getBudget({ month: "2026-12", limit: 20 }) as { summary: Record<string, unknown> };
+    assert.equal(typeof budget.summary.committedMinor, "number");
+    assert.equal(budget.summary.obligationCoverageUnknownMinor, 3_000);
+    const initial = await inspectMcpSchema(fixture.database);
+    assert.equal(initial.marker?.manifest_version, 32);
+    assert.ok(initial.missing.some(step => step.name === "finance_obligations.concept_id"));
+    assert.ok(initial.missing.some(step => step.name === "finance_obligations.budget_coverage_scope"));
+    assert.ok(initial.missing.some(step => step.name === "mcp_stage_finance_obligations.concept_id"));
+    assert.ok(initial.missing.some(step => step.name === "mcp_stage_finance_obligations.budget_coverage_scope"));
+    const installed = await installMcpSchema(fixture.database, actor, 1_800_000_000_000, initial.schemaDigest);
+    assert.equal(installed.status, "installed");
+    assert.equal(installed.inspection.marker?.manifest_version, 33);
+    const row = fixture.sqlite.prepare("SELECT concept_id,budget_coverage_scope FROM finance_obligations WHERE id=? AND owner_id=?")
+      .get("synthetic-v32-obligation", actor.userId);
+    assert.deepEqual({ ...row }, { concept_id: null, budget_coverage_scope: null });
+    const afterState = await runWithDomainDatabase(fixture.database, () => v2StateFor(actor.userId));
+    assert.equal(afterState.finance.settings.obligationConceptSchemaReady, true);
+    const after = await service.getBudget({ month: "2026-12", limit: 20 }) as { summary: Record<string, unknown> };
+    assert.equal(after.summary.obligationCoverageUnknownMinor, 3_000);
+    assert.equal(after.summary.committedMinor, budget.summary.committedMinor);
+    assert.equal(fixture.sqlite.prepare("PRAGMA foreign_key_check").all().length, 0);
   } finally { fixture.close(); }
 });
 
@@ -182,13 +229,15 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
   } finally { fixture.close(); }
 });
 
-test("the authenticated additive installer upgrades synthetic v21 through v32 atomically and preserves finance", async () => {
+test("the authenticated additive installer upgrades synthetic v21 through v33 atomically and preserves finance", async () => {
   const fixture = testDatabase(21);
   try {
     fixture.sqlite.prepare("UPDATE mcp_schema_installation SET manifest_version=21,manifest_digest=? WHERE id=1").run("98dab0a324a2ffbcc027b7b9f04fca8333b5c4a90b8816c6bbb2cbbba7b5277f");
     const createdAt = "2026-12-10T12:00:00.000Z";
     fixture.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,opening_balance_minor,opening_balance_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run("synthetic-v21-account", actor.userId, "Synthetic v21 account", "bank", 250_000, "2026-12-01", createdAt, createdAt);
     fixture.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)").run("synthetic-v21-category", actor.userId, "Synthetic v21 category", "expense", createdAt, createdAt);
+    fixture.sqlite.prepare("INSERT INTO finance_obligations(id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,next_due_date,active,covered_by_budget,reserve_month,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("synthetic-v21-obligation", actor.userId, "Synthetic legacy obligation", "Unclassified legacy obligation", "expense", 3000, 0, "synthetic-v21-account", "synthetic-v21-category", "once", "2026-12-20", 1, 1, "", createdAt, createdAt);
     fixture.sqlite.prepare("INSERT INTO finance_budgets(id,owner_id,month,category_id,assigned_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run("synthetic-v21-budget", actor.userId, "2026-12", "synthetic-v21-category", 7_500, createdAt, createdAt);
     fixture.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run("synthetic-v21-transaction", actor.userId, "expense", "synthetic-v21-account", 1_250, "2026-12-10", "confirmed", "synthetic-v21-category", "Synthetic v21 expense", createdAt, createdAt);
     const beforeRows = await businessSnapshot(fixture);
@@ -210,7 +259,7 @@ test("the authenticated additive installer upgrades synthetic v21 through v32 at
     const installed = await installMcpSchema(fixture.database, actor, 1_800_000_000_001, (await inspectMcpSchema(fixture.database)).schemaDigest);
     assert.equal(installed.status, "installed");
     assert.equal(installed.inspection.ready, true);
-    assert.deepEqual([installed.inspection.marker?.manifest_version, installed.inspection.marker?.manifest_digest], [32, MCP_SCHEMA_MANIFEST.digest]);
+    assert.deepEqual([installed.inspection.marker?.manifest_version, installed.inspection.marker?.manifest_digest], [33, MCP_SCHEMA_MANIFEST.digest]);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name LIKE 'privacy_%'").get()?.total, 7);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND (name GLOB 'notification_*' OR name='notifications')").get()?.total, 4);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ('app_users','app_user_invites','app_access_audit')").get()?.total, 3);
@@ -225,6 +274,14 @@ test("the authenticated additive installer upgrades synthetic v21 through v32 at
     assert.ok(fixture.sqlite.prepare("PRAGMA table_info(shopping_lists)").all().some(column => column.name === "planned_for"));
     assert.ok(fixture.sqlite.prepare("PRAGMA table_info(mcp_stage_shopping_lists)").all().some(column => column.name === "planned_for"));
     assert.ok(fixture.sqlite.prepare("PRAGMA table_info(privacy_authenticators)").all().some(column => column["name"] === "sign_count"));
+    assert.ok(fixture.sqlite.prepare("PRAGMA table_info(finance_obligations)").all().some(column => column["name"] === "concept_id"));
+    assert.ok(fixture.sqlite.prepare("PRAGMA table_info(finance_obligations)").all().some(column => column["name"] === "budget_coverage_scope"));
+    assert.ok(fixture.sqlite.prepare("PRAGMA table_info(mcp_stage_finance_obligations)").all().some(column => column["name"] === "concept_id"));
+    assert.ok(fixture.sqlite.prepare("PRAGMA table_info(mcp_stage_finance_obligations)").all().some(column => column["name"] === "budget_coverage_scope"));
+    assert.equal(fixture.sqlite.prepare("SELECT concept_id FROM finance_obligations WHERE id='synthetic-v21-obligation'").get()?.concept_id ?? null, null,
+      "The additive schema must not infer links for historical obligations.");
+    assert.equal(fixture.sqlite.prepare("SELECT budget_coverage_scope FROM finance_obligations WHERE id='synthetic-v21-obligation'").get()?.budget_coverage_scope ?? null, null,
+      "The additive schema must not infer a general coverage scope for historical obligations.");
     assert.equal(await businessSnapshot(fixture), beforeRows);
     assert.equal(await financialViews(fixture), beforeViews);
     assert.equal(fixture.sqlite.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
@@ -365,8 +422,8 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     const response = await post(headers, { action: "install", manifestVersion: refreshedPlan.manifestVersion, manifestDigest: refreshedPlan.manifestDigest, schemaDigest: refreshedPlan.schemaDigest });
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     assert.equal((await response.json() as { ready: boolean }).ready, true);
-    assert.equal(MCP_SCHEMA_MANIFEST.version, 32);
-    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 513);
+    assert.equal(MCP_SCHEMA_MANIFEST.version, 33);
+    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 519);
     assert.equal(MCP_BUSINESS_WRITES_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID, null);

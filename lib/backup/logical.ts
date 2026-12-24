@@ -50,6 +50,8 @@ export function assertRestorableLogicalBackupReferences(value: unknown): asserts
   const spaceIds = ids(spaces, "Los espacios financieros");
   const categories = ids(finance.categories, "Las categorías");
   const concepts = ids(finance.concepts, "Los conceptos");
+  const conceptCategoryPairs = new Set(rows(finance.conceptCategories, "Las relaciones concepto–categoría")
+    .map((relation) => `${String(relation.conceptId || "")}\u0000${String(relation.categoryId || "")}`));
   const obligations = ids(finance.obligations, "Las obligaciones");
   const goals = ids(finance.goals, "Las metas");
   const occurrences = ids(finance.occurrences, "Los vencimientos");
@@ -121,6 +123,11 @@ export function assertRestorableLogicalBackupReferences(value: unknown): asserts
   for (const obligation of rows(finance.obligations, "Las obligaciones")) {
     requireRef(obligation.accountId, accounts, "Una obligación referencia una cuenta que no pertenece a este respaldo.");
     requireRef(obligation.categoryId, categories, "Una obligación referencia una categoría que no pertenece a este respaldo.");
+    requireRef(obligation.conceptId, concepts, "Una obligación referencia un concepto que no pertenece a este respaldo.");
+    if (obligation.conceptId && obligation.categoryId && !conceptCategoryPairs.has(`${String(obligation.conceptId)}\u0000${String(obligation.categoryId)}`)) {
+      throw new Error("Una obligación referencia un concepto que no está relacionado con su categoría.");
+    }
+    if (obligation.conceptId && (!obligation.categoryId || String(obligation.kind) !== "expense")) throw new Error("El concepto presupuestario de una obligación requiere una categoría de gasto.");
   }
   for (const goal of rows(finance.goals, "Las metas")) {
     requireRef(goal.accountId, accounts, "Una meta referencia una cuenta que no pertenece a este respaldo.");

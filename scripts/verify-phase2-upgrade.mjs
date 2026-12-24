@@ -37,8 +37,8 @@ async function business(db) {
     // Compare the schema/data shared across the legacy v17 and candidate v18+ layouts.
     // v18 fields are intentionally excluded: this rehearsal proves older business rows survive
     // additive upgrades, while dedicated v17→v18 fixtures assert the new fields separately.
-    const excludedTables = new Set(['finance_banks', 'finance_spaces', 'finance_space_accounts', 'finance_space_preferences', 'finance_concept_categories', 'finance_task_budget_allocations', 'finance_transaction_distributions']);
-    const excludedColumns = new Set(['bank_id', 'holder_name', 'holder_identification', 'account_number', 'account_type', 'space_id', 'income_reliable', 'recharge_tax_rate_bps', 'recharge_tax_minor', 'distribution_revision', 'concept_id', 'detail', 'concept_review_status', 'source_task_id', 'active', 'estimated_expense_minor', 'expense_category_id', 'expense_concept_id', 'expense_adjustment_pending']);
+    const excludedTables = new Set(['finance_banks', 'finance_spaces', 'finance_space_accounts', 'finance_space_preferences', 'finance_concept_categories', 'finance_task_budget_allocations', 'finance_transaction_distributions', 'home_user_preferences']);
+    const excludedColumns = new Set(['bank_id', 'holder_name', 'holder_identification', 'account_number', 'account_type', 'safety_buffer_minor', 'space_id', 'finance_space_id', 'income_reliable', 'recharge_tax_rate_bps', 'recharge_tax_minor', 'distribution_revision', 'concept_id', 'budget_coverage_scope', 'obligation_coverage_snapshot', 'source_account_name_snapshot', 'source_bank_name_snapshot', 'source_bank_id_snapshot', 'destination_account_name_snapshot', 'destination_bank_name_snapshot', 'destination_bank_id_snapshot', 'transfer_fee_rate_bps_snapshot', 'transfer_fee_surcharge_minor_snapshot', 'allocation_detail', 'detail', 'concept_review_status', 'source_task_id', 'active', 'estimated_expense_minor', 'expense_category_id', 'expense_concept_id', 'expense_adjustment_pending']);
     const existingTables = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(row => String(row.name)));
     const tables = [];
     for (const t of BUSINESS_TABLES.filter(t => !excludedTables.has(t.name) && !t.name.startsWith('shopping_') && existingTables.has(t.name))) {
@@ -100,6 +100,18 @@ try {
     assert.equal(legacyPlan.appliesSql, false);
     assert.equal(legacyPlan.modifiesLedger, false);
     assert.deepEqual(legacyPlan.skippedColumns.map(item => item.table + '.' + item.column).sort(), ['finance_obligations.expense_payment_mode','finance_obligations.income_payment_mode','finance_obligations.stopped_from_month']);
+    const partiallyPresentPlan = planSitesUpgrade({
+        directory: join(root, 'drizzle'), lineage: 'sites-phase2',
+        ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })),
+        columns: { finance_obligations: [...obligationColumns, 'concept_id'], mcp_stage_finance_obligations: ['concept_id'] },
+    });
+    const partiallyPresentCoverageMigration = partiallyPresentPlan.migrations.at(-1);
+    assert.ok(partiallyPresentCoverageMigration?.basedOn === '0033_steady_nighthawk.sql');
+    assert.match(partiallyPresentCoverageMigration.sql, /finance_obligations` ADD `budget_coverage_scope`/);
+    assert.doesNotMatch(partiallyPresentCoverageMigration.sql, /finance_obligations` ADD `concept_id`/);
+    assert.match(partiallyPresentCoverageMigration.sql, /mcp_stage_finance_obligations` ADD `budget_coverage_scope`/);
+    assert.doesNotMatch(partiallyPresentCoverageMigration.sql, /mcp_stage_finance_obligations` ADD `concept_id`/);
+    assert.deepEqual(partiallyPresentPlan.skippedColumns.filter(item => item.migration === '0033_steady_nighthawk.sql').map(item => `${item.table}.${item.column}`).sort(), ['finance_obligations.concept_id','mcp_stage_finance_obligations.concept_id']);
     assert.equal(beforeViews.references.valid, true);
     await live.dispose();
     live = undefined;
@@ -400,8 +412,10 @@ try {
     assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     const multiuserMigration = legacyPlan.migrations[19];
     const financeWorkspaceMigration = legacyPlan.migrations[20];
+    const obligationCoverageMigration = legacyPlan.migrations.at(-1);
     assert.ok(multiuserMigration?.file.endsWith('_issue43_invited_memberships.sql') && multiuserMigration.basedOn === '0027_issue43_invited_memberships.sql');
     assert.ok(financeWorkspaceMigration?.file.endsWith('_daffy_carmella_unuscione.sql') && financeWorkspaceMigration.basedOn === '0028_daffy_carmella_unuscione.sql');
+    assert.ok(obligationCoverageMigration?.file.endsWith('_steady_nighthawk.sql') && obligationCoverageMigration.basedOn === '0033_steady_nighthawk.sql');
     for (const migration of [multiuserMigration, financeWorkspaceMigration]) writeFileSync(join(restored.migrationDir, migration.file), migration.sql);
     await live.dispose();
     live = undefined;
@@ -425,10 +439,36 @@ try {
     assert.ok(existingAccountDefaults.every(row => row.bank_id == null && row.holder_name === '' && row.holder_identification === '' && row.account_number === '' && row.account_type === ''), 'existing accounts gain only neutral empty detail defaults');
     assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    assert.equal(workspaceLedger.length, financeWorkspaceMigration.id);
+    await live.dispose();
+    live = undefined;
+    const remainingMigrations = legacyPlan.migrations.slice(financeWorkspaceMigration.id - legacyPlan.startsAt + 1);
+    assert.equal(remainingMigrations.at(-1)?.file, obligationCoverageMigration.file);
+    for (const migration of remainingMigrations) writeFileSync(join(restored.migrationDir, migration.file), migration.sql);
+    cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
+    live = await proxy(restored);
+    upgraded = live.env.DB;
+    const coverageLedger = await ledger(upgraded);
+    assert.equal(coverageLedger.length, obligationCoverageMigration.id);
+    assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM home_user_preferences').first()).total, 0);
+    assert.ok((await upgraded.prepare('SELECT safety_buffer_minor FROM finance_accounts WHERE id IN (?,?)').bind(a,b).all()).results.every(row => row.safety_buffer_minor == null));
+    assert.ok((await upgraded.prepare('SELECT source_account_name_snapshot,source_bank_name_snapshot,source_bank_id_snapshot,destination_account_name_snapshot,destination_bank_name_snapshot,destination_bank_id_snapshot,transfer_fee_rate_bps_snapshot,transfer_fee_surcharge_minor_snapshot FROM finance_transactions WHERE id IN (?,?)').bind('synthetic-preserved-transfer','synthetic-preserved-expense').all()).results.every(row => Object.values(row).every(value => value == null)));
+    assert.equal((await upgraded.prepare('SELECT finance_space_id FROM home_tasks WHERE id=?').bind(task).first()).finance_space_id, null);
+    assert.equal((await upgraded.prepare("SELECT allocation_detail FROM finance_budgets WHERE id='synthetic-preserved-budget'").first()).allocation_detail, '');
+    for (const table of ['finance_obligations','mcp_stage_finance_obligations']) {
+      const columns = new Set((await upgraded.prepare(`PRAGMA table_info(${table})`).all()).results.map(row => String(row.name)));
+      assert.ok(columns.has('concept_id'), `${table}.concept_id missing after v33`);
+      assert.ok(columns.has('budget_coverage_scope'), `${table}.budget_coverage_scope missing after v33`);
+    }
+    const preservedObligation = await upgraded.prepare('SELECT concept_id,budget_coverage_scope FROM finance_obligations WHERE id=?').bind(obligationId).first();
+    assert.equal(preservedObligation.concept_id, null, 'v33 does not infer a historical concept');
+    assert.equal(preservedObligation.budget_coverage_scope, null, 'v33 does not infer a historical coverage scope');
+    assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
+    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
     await upgraded.prepare('UPDATE mcp_schema_installation SET manifest_version=?,manifest_digest=?,installed_at=?,installed_by=? WHERE id=1').bind(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest, Date.now(), owner.userId).run();
     const currentSchemaEngine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
     await assert.rejects(() => currentSchemaEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });
-    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, sitesLegacyMigrations: 3, githubMigrationsAliased: 20, migrationsBefore: 11, migrationsPlanned: legacyPlan.migrations.length, migrationsApplied: workspaceLedger.length, historicalTransactions: 2100, historicalAudits: 5000, v17RowsPreservedOnIssueMigration: true, oldConceptsLeftPendingReview: true, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreservedThroughV17: true, issue39And44MigrationAppliedSynthetic: true, shoppingSchemaAppliedSynthetic: true, financeDistributionSchemaAppliedSynthetic: true, privacySchemaAppliedSynthetic: true, notificationsSchemaAppliedSynthetic: true, invitedMembershipSchemaAppliedSynthetic: true, financeWorkspaceSchemaAppliedSynthetic: true, privacyTables: installedPrivacyTables.length, notificationTables: installedNotificationTables.length, privacyDefaultsDisabled: true, workspaceDefaultsNeutral: true, shoppingBusinessTables: businessShoppingTables.length, shoppingStagingTables: stagedShoppingTables.length, shoppingRevisionTriggers: 63, noBusinessSeeded: true, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, snapshotLimitFailsClosedAfterFullSchema: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
+    console.log(JSON.stringify({ status: 'passed', localOnly: true, synthetic: true, nativeWranglerExport: true, ledgerRestored: true, migrationPlanCandidateV33PartialResume: true, migrationsBefore: 11, migrationsPlanned: legacyPlan.migrations.length, migrationsApplied: coverageLedger.length, historicalTransactions: 2100, historicalAudits: 5000, v17RowsPreservedOnIssueMigration: true, oldConceptsLeftPendingReview: true, failedMigrationRolledBack: true, upgradeIncludesFailureRehearsal: true, repeatApplyNoChange: true, businessPreserved: true, viewsPreservedThroughV17: true, issue39And44MigrationAppliedSynthetic: true, shoppingSchemaAppliedSynthetic: true, financeDistributionSchemaAppliedSynthetic: true, privacySchemaAppliedSynthetic: true, notificationsSchemaAppliedSynthetic: true, invitedMembershipSchemaAppliedSynthetic: true, financeWorkspaceSchemaAppliedSynthetic: true, obligationCoverageSchemaAppliedSynthetic: true, historicalObligationsRemainUnclassified: true, privacyTables: installedPrivacyTables.length, notificationTables: installedNotificationTables.length, privacyDefaultsDisabled: true, workspaceDefaultsNeutral: true, shoppingBusinessTables: businessShoppingTables.length, shoppingStagingTables: stagedShoppingTables.length, shoppingRevisionTriggers: 63, noBusinessSeeded: true, indexVerified: true, domainParityColumnsVerified: true, authorizationTablesVerified: true, snapshotLimitFailsClosedAfterFullSchema: true, backupBytes: backupBytes.length, backupSha256: hash(backupBytes), backupMs, restoreMs, upgradeMs, d1IntegrityPragmaAvailable, exportedSqliteIntegrityVerified: true, sitesLedgerVerified: false, sitesUpgradeVerified: false, sitesMigrationPlanSynthetic: true }));
 }
 finally {
     await live?.dispose();

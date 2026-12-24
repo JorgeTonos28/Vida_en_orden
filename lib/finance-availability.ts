@@ -14,6 +14,16 @@ export type FinanceAvailabilityBudgetRow = {
   spentMinor: number;
   goalAllocatedMinor: number;
   remainingMinor: number;
+  netRemainingMinor: number;
+  excessMinor: number;
+  taskAllocatedMinor: number;
+  taskRemainderMinor: number;
+  obligationCoveredRemainingMinor: number;
+  obligationUncoveredRemainingMinor: number;
+  obligationCoverageUnknownMinor: number;
+  obligationCoverageUnknownRemainingMinor: number;
+  freeRemainderMinor: number;
+  conceptBreakdown: Array<Record<string, unknown>>;
 };
 export type FinanceAvailabilityExpenseObligation = {
   occurrenceId: string;
@@ -45,6 +55,9 @@ export type FinanceAvailabilityAtDate = {
   confirmedExpenseDebitMinor: number | null;
   budgetMonth: string;
   coveredByBudgetMinor: number | null;
+  obligationCoverageMinor: number | null;
+  obligationUncoveredMinor: number | null;
+  obligationCoverageUnknownMinor: number | null;
   budgetBreakdown: FinanceAvailabilityBudgetRow[];
   expenseObligations: FinanceAvailabilityExpenseObligation[];
   expectedIncome: ExpectedIncomeItem[];
@@ -156,7 +169,8 @@ export function calculateFinanceAvailabilityAtDate(
     status: "insufficient_history", asOfDate, includeUncertain, liquidMinor: null, committedMinor: null,
     uncommittedMinor: null, afterIncomeMinor: null, excludedIncomeMinor: 0,
     budgetRemainingMinor: null, obligationReservedMinor: null, goalReservedMinor: null, safetyMinor: null,
-    flowMinor: null, confirmedIncomeMinor: null, confirmedExpenseDebitMinor: null, budgetMonth: asOfDate.slice(0, 7), coveredByBudgetMinor: null, budgetBreakdown: [], expenseObligations: [],
+    flowMinor: null, confirmedIncomeMinor: null, confirmedExpenseDebitMinor: null, budgetMonth: asOfDate.slice(0, 7), coveredByBudgetMinor: null,
+    obligationCoverageMinor: null, obligationUncoveredMinor: null, obligationCoverageUnknownMinor: null, budgetBreakdown: [], expenseObligations: [],
     expectedIncome: [], excludedIncome: [], closedIncome: [], cashflowMode: null, cashflowProjectedMinor: null,
     cashflowChangeMinor: null, cashflowEvents: [], cashflowDetailsTruncated: false, reason,
   });
@@ -210,31 +224,60 @@ export function calculateFinanceAvailabilityAtDate(
   const periodTransactions = allTransactions.filter((transaction) => transaction.occurredOn.startsWith(month));
   const spend = new Map<string, number>();
   const goalSpend = new Map<string, number>();
+  const expenseSpends: Array<{ categoryId: string; amountMinor: number; conceptId?: string | null; spaceId?: string | null; taskId?: string | null; obligationOccurrenceId?: string | null; goalSpendMinor?: number }> = [];
+  const spaceByAccount = new Map<string, string>();
+  for (const space of finance.spaces) for (const accountId of space.accountIds) spaceByAccount.set(accountId, space.id);
   const addSpend = (id: string | null, amount: number) => {
     if (id === null) return;
     spend.set(id, (spend.get(id) || 0) + amount);
   };
   for (const transaction of periodTransactions) {
     if (transaction.type === "expense") {
-      for (const line of effectiveTransactionDistributions(transaction, transaction.distributions)) addSpend(line.categoryId, line.amountMinor);
-      addSpend(transaction.categoryId, transaction.rechargeTaxMinor || 0);
+      const lines = effectiveTransactionDistributions(transaction, transaction.distributions);
+      const taxMinor = Math.max(0, transaction.rechargeTaxMinor || 0);
+      let goalLeft = transaction.goalReservationConsumedMinor || 0;
+      for (const line of lines) {
+        addSpend(line.categoryId, line.amountMinor);
+        const goalSpendMinor = transaction.categoryId === line.categoryId ? Math.min(goalLeft, line.amountMinor) : 0;
+        goalLeft -= goalSpendMinor;
+        if (line.categoryId) expenseSpends.push({ categoryId: line.categoryId, conceptId: line.conceptId, amountMinor: line.amountMinor,
+          spaceId: spaceByAccount.get(transaction.accountId) || null, taskId: line.taskId,
+          obligationOccurrenceId: transaction.obligationOccurrenceId, goalSpendMinor });
+      }
+      if (lines.length === 0 && transaction.categoryId) {
+        expenseSpends.push({ categoryId: transaction.categoryId, conceptId: transaction.conceptId, amountMinor: transaction.amountMinor,
+          spaceId: spaceByAccount.get(transaction.accountId) || null, taskId: transaction.taskId,
+          obligationOccurrenceId: transaction.obligationOccurrenceId,
+          goalSpendMinor: Math.min(transaction.amountMinor, transaction.goalReservationConsumedMinor || 0) });
+      }
+      addSpend(transaction.categoryId, taxMinor);
       addSpend(transaction.feeCategoryId, transaction.feeMinor);
+      if (transaction.categoryId && taxMinor > 0) expenseSpends.push({ categoryId: transaction.categoryId,
+        conceptId: transaction.conceptId, amountMinor: taxMinor, spaceId: spaceByAccount.get(transaction.accountId) || null,
+        taskId: transaction.taskId, obligationOccurrenceId: transaction.obligationOccurrenceId });
+      if (transaction.feeCategoryId && transaction.feeMinor > 0) expenseSpends.push({ categoryId: transaction.feeCategoryId,
+        amountMinor: transaction.feeMinor, spaceId: spaceByAccount.get(transaction.accountId) || null });
       if (transaction.goalReservationConsumedMinor > 0 && transaction.categoryId) {
         goalSpend.set(transaction.categoryId, (goalSpend.get(transaction.categoryId) || 0) + transaction.goalReservationConsumedMinor);
       }
     } else if (transaction.type === "transfer") {
       addSpend(transaction.feeCategoryId || transaction.categoryId, transaction.feeMinor);
+      const feeCategoryId = transaction.feeCategoryId || transaction.categoryId;
+      if (feeCategoryId && transaction.feeMinor > 0) expenseSpends.push({ categoryId: feeCategoryId, amountMinor: transaction.feeMinor,
+        spaceId: spaceByAccount.get(transaction.accountId) || null });
     }
   }
 
   const obligations = finance.obligations.filter((obligation) => !obligation.createdAt || day(obligation.createdAt) <= asOfDate);
   const obligationById = new Map(obligations.map((obligation) => [obligation.id, obligation]));
   const obligationPayments = periodTransactions.filter((transaction) => transaction.obligationOccurrenceId)
-    .map((transaction) => ({ occurrenceId: transaction.obligationOccurrenceId!, amountMinor: transaction.amountMinor, occurredOn: transaction.occurredOn, status: "confirmed" }));
+    .map((transaction) => ({ occurrenceId: transaction.obligationOccurrenceId!, amountMinor: transaction.amountMinor,
+      occurredOn: transaction.occurredOn, status: "confirmed", categoryId: transaction.categoryId, conceptId: transaction.conceptId,
+      spaceId: spaceByAccount.get(transaction.accountId) || null, taskId: transaction.taskId, coverageSnapshot: transaction.obligationCoverageSnapshot }));
 
   // Unpaid prior-month expense occurrences remain real liabilities. Add their
   // portion to this snapshot's commitment calculation without creating a budget row.
-  const arrearsByCategory = new Map<string, number>();
+  const arrearsByBucket = new Map<string, { categoryId: string; conceptId: string | null; spaceId: string | null; amountMinor: number }>();
   for (const occurrence of occurrencesAtCutoff) {
     if (occurrence.dueDate >= `${month}-01` || occurrence.dueDate > asOfDate || occurrence.status === "cancelled") continue;
     const obligation = obligationById.get(occurrence.obligationId);
@@ -243,11 +286,18 @@ export function calculateFinanceAvailabilityAtDate(
       && transaction.type === "expense" && transaction.occurredOn < `${month}-01`).reduce((sum, transaction) => sum + transaction.amountMinor, 0);
     const amountToCoverInCurrentMonth = Math.max(0, occurrence.expectedMinor - paidBeforeMonth);
     const categoryId = obligation.categoryId || "";
-    if (amountToCoverInCurrentMonth > 0) arrearsByCategory.set(categoryId, (arrearsByCategory.get(categoryId) || 0) + amountToCoverInCurrentMonth);
+    const conceptId = obligation.conceptId || null;
+    const spaceId = obligation.effectiveSpaceId || obligation.spaceId || null;
+    const key = JSON.stringify([categoryId, spaceId, conceptId]);
+    const bucket = arrearsByBucket.get(key) || { categoryId, conceptId, spaceId, amountMinor: 0 };
+    bucket.amountMinor += amountToCoverInCurrentMonth;
+    arrearsByBucket.set(key, bucket);
   }
   const budgets = finance.budgetAllocations.filter((allocation) => allocation.month === month)
-    .map((allocation) => ({ categoryId: allocation.categoryId, assignedMinor: allocation.assignedMinor, allocationType: allocation.allocationType }));
-  for (const [categoryId, assignedMinor] of arrearsByCategory) budgets.push({ categoryId, assignedMinor, allocationType: "additional" as const });
+    .map((allocation) => ({ id: allocation.id, categoryId: allocation.categoryId, assignedMinor: allocation.assignedMinor,
+      allocationType: allocation.allocationType, conceptId: allocation.conceptId, spaceId: allocation.spaceId }));
+  for (const [index, bucket] of [...arrearsByBucket.values()].entries()) budgets.push({ id: `arrears-${index}`, categoryId: bucket.categoryId,
+    assignedMinor: bucket.amountMinor, allocationType: "additional" as const, conceptId: bucket.conceptId, spaceId: bucket.spaceId });
 
   const goalReservedById = new Map<string, number>();
   for (const entry of finance.goalEntries) {
@@ -262,17 +312,19 @@ export function calculateFinanceAvailabilityAtDate(
   }
   const goals = finance.goals.filter((goal) => !goal.createdAt || day(goal.createdAt) <= asOfDate).map((goal) => {
     const reservedMinor = goalReservedById.get(goal.id) || 0;
-    return { id: goal.id, status: reservedMinor > 0 ? "active" : goal.status, reservedMinor, categoryId: goal.categoryId, coveredByBudget: goal.coveredByBudget };
+    return { id: goal.id, status: reservedMinor > 0 ? "active" : goal.status, reservedMinor, categoryId: goal.categoryId, spaceId: goal.effectiveSpaceId || goal.spaceId, coveredByBudget: goal.coveredByBudget };
   });
+  const goalSpaceById = new Map(goals.map((goal) => [goal.id, goal.spaceId || null]));
   const goalContributions = finance.goalEntries.filter((entry) => entry.occurredOn <= asOfDate && (!entry.voidedAt || day(entry.voidedAt) > asOfDate))
-    .map((entry) => ({ goalId: entry.goalId, amountMinor: entry.amountMinor, occurredOn: entry.occurredOn }));
+    .map((entry) => ({ goalId: entry.goalId, amountMinor: entry.amountMinor, occurredOn: entry.occurredOn, spaceId: goalSpaceById.get(entry.goalId) || null }));
   const safetyMinor = calculateSafetyBuffer({ accounts: finance.accounts, spaces: finance.spaces, selectedSpaceId: finance.selectedSpaceId, legacyMinor: finance.legacySafetyBufferMinor ?? finance.settings.safetyBufferMinor });
   const result = calculateCommitments({
     // Availability protects the selected month's full budget horizon. Due dates
     // shape cashflow, but do not make already-committed funds temporarily free.
     month, liquidMinor, safetyMinor,
-    budgets, expenseSpendByCategory: spend, goalSpendByCategory: goalSpend,
-    obligations: obligations.map((item) => ({ id: item.id, kind: item.kind, active: item.active, stoppedFromMonth: item.stoppedFromMonth, reservedMinor: item.reservedMinor, categoryId: item.categoryId, coveredByBudget: item.coveredByBudget, reserveMonth: item.reserveMonth })),
+    budgets, expenseSpendByCategory: spend, expenseSpends, goalSpendByCategory: goalSpend,
+    taskBudgetAllocations: finance.taskBudgetAllocations.filter((item) => item.month === month).map((item) => ({ taskId: item.taskId, budgetId: item.budgetId, amountMinor: item.amountMinor })),
+    obligations: obligations.map((item) => ({ id: item.id, kind: item.kind, active: item.active, stoppedFromMonth: item.stoppedFromMonth, reservedMinor: item.reservedMinor, categoryId: item.categoryId, conceptId: item.conceptId || null, budgetCoverageScope: item.budgetCoverageScope || null, spaceId: item.effectiveSpaceId || item.spaceId || null, coveredByBudget: item.coveredByBudget, reserveMonth: item.reserveMonth })),
     obligationOccurrences: occurrencesAtCutoff.map((item) => ({ id: item.id, obligationId: item.obligationId, dueDate: item.dueDate, expectedMinor: item.expectedMinor, paidMinor: item.paidMinor, status: item.status })),
     obligationPayments, goals, goalContributions,
   });
@@ -304,7 +356,8 @@ export function calculateFinanceAvailabilityAtDate(
     excludedIncomeMinor: expectedIncome.excludedMinor, budgetRemainingMinor: result.budgetRemainingMinor,
     obligationReservedMinor: result.obligationReservedMinor, goalReservedMinor: result.goalReservedMinor,
     safetyMinor, flowMinor, confirmedIncomeMinor, confirmedExpenseDebitMinor, budgetMonth: month,
-    coveredByBudgetMinor: result.coveredByBudgetMinor, budgetBreakdown: result.budgetRows, expenseObligations,
+    coveredByBudgetMinor: result.coveredByBudgetMinor, obligationCoverageMinor: result.obligationCoverageMinor,
+    obligationUncoveredMinor: result.obligationUncoveredMinor, obligationCoverageUnknownMinor: result.obligationCoverageUnknownMinor, budgetBreakdown: result.budgetRows, expenseObligations,
     expectedIncome: expectedIncome.considered, excludedIncome: expectedIncome.excluded, closedIncome: expectedIncome.closed,
     cashflowMode: cashflow.mode, cashflowProjectedMinor: cashflow.balanceMinor, cashflowChangeMinor: cashflow.changeMinor,
     cashflowEvents: cashflow.events, cashflowDetailsTruncated: cashflow.truncated,

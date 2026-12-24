@@ -67,14 +67,19 @@ export type FinanceTransaction = {
   transferFeeRateBpsSnapshot?: number | null; transferFeeSurchargeMinorSnapshot?: number | null;
   occurredOn: string; status: string; categoryId: string | null; taskId: string | null; projectId: string | null;
   description: string; voidedAt: string | null; createdAt: string; updatedAt?: string;
-  obligationOccurrenceId: string | null; reservationConsumedMinor: number; reservationMonth: string;
+  obligationOccurrenceId: string | null; obligationCoverageSnapshot?: "specific" | "general" | "additional" | "unknown" | null; reservationConsumedMinor: number; reservationMonth: string;
   goalId: string | null; goalReservationConsumedMinor: number;
   conceptId: string | null; detail: string; conceptReviewStatus: "pending" | "reviewed";
   distributions?: FinanceDistributionLine[]; distributionRevision?: string;
 };
 export type FinanceBudget = {
   id: string; month: string; categoryId: string; manualAssignedMinor: number; manualBaseMinor: number; manualAdditionalMinor: number; obligationPlannedMinor: number;
-  effectiveAssignedMinor: number; spentMinor: number; goalAllocatedMinor: number; remainingMinor: number; spaceId?: string | null;
+  effectiveAssignedMinor: number; spentMinor: number; goalAllocatedMinor: number; remainingMinor: number;
+  /** Positive bucket balance; can differ from the net when another concept/space has an excess. */
+  netRemainingMinor?: number; excessMinor?: number; assignmentRemainingMinor?: number; taskAllocatedMinor?: number;
+  taskRemainderMinor?: number; obligationCoveredRemainingMinor?: number; obligationUncoveredRemainingMinor?: number; freeRemainderMinor?: number;
+  conceptBreakdown?: Array<{ categoryId: string; spaceId: string | null; conceptId: string | null; assignedMinor: number; baseAssignedMinor: number; additionalAssignedMinor: number; obligationPlannedMinor: number; obligationCoveredMinor: number; obligationUncoveredMinor: number; obligationCoveredRemainingMinor: number; obligationUncoveredRemainingMinor: number; taskAllocatedMinor: number; taskRemainderMinor: number; freeRemainderMinor: number; assignmentRemainingMinor: number; effectiveAssignedMinor: number; spentMinor: number; goalAllocatedMinor: number; remainingMinor: number; netRemainingMinor: number; excessMinor: number }>;
+  spaceId?: string | null;
 };
 export type FinanceBudgetAllocation = {
   id: string; month: string; categoryId: string; assignedMinor: number; concept: string; conceptId: string | null; sourceTaskId: string | null; allocationType: "base" | "additional";
@@ -86,7 +91,7 @@ export type FinanceIncomeBudget = {
 };
 export type FinanceObligation = {
   id: string; title: string; concept: string; kind: string; expectedAmountMinor: number; reservedMinor: number;
-  accountId: string | null; categoryId: string | null; spaceId?: string | null; effectiveSpaceId?: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; incomeReliable: boolean | null; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
+  accountId: string | null; categoryId: string | null; conceptId?: string | null; budgetCoverageScope?: "general" | "additional" | null; spaceId?: string | null; effectiveSpaceId?: string | null; frequency: string; coveredByBudget: boolean; reserveMonth: string; incomePaymentMode: "fixed" | "variable"; expensePaymentMode: "fixed" | "variable"; incomeReliable: boolean | null; nextDueDate: string; active: boolean; stoppedFromMonth: string | null;
   createdAt?: string; updatedAt?: string;
 };
 export type FinanceOccurrence = {
@@ -134,13 +139,15 @@ export type FinanceState = {
     transferSameBankRateBps: number; transferAchRateBps: number; transferLbtrSurchargeMinor: number; rechargeTaxRateBps?: number;
     rechargeSchemaReady?: boolean;
     schemaV18Ready?: boolean;
+    obligationConceptSchemaReady?: boolean;
     updatedAt?: string;
     transferBankFees: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }>;
     bankTransferFees?: Record<string, { sameBankRateBps?: number; default?: { achRateBps: number; lbtrSurchargeMinor: number }; destinations?: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }> }>;
   };
   summary: {
     liquidMinor: number; budgetRemainingMinor: number; obligationReservedMinor: number;
-    goalReservedMinor: number; coveredByBudgetMinor: number; committedMinor: number; safetyBufferMinor: number; uncommittedMinor: number;
+    goalReservedMinor: number; coveredByBudgetMinor: number; obligationCoverageMinor: number; obligationUncoveredMinor: number; obligationCoverageUnknownMinor: number;
+    committedMinor: number; safetyBufferMinor: number; uncommittedMinor: number;
   };
   taskSpend: Record<string, number>;
   taskSpendByMonth: Record<string, number>;
@@ -185,7 +192,7 @@ export const emptyShopping: ShoppingState = {
 export const emptyFinance: FinanceState = {
   accounts: [], spaceAccounts: [], spaceBudgetAllocations: [], banks: [], spaces: [], selectedSpaceId: null, defaultSpaceId: null, spaceSchemaReady: false, unassignedSpaceCounts: { accounts: 0, budgets: 0, obligations: 0, goals: 0, taskForecasts: 0 }, categories: [], concepts: [], transactions: [], budgets: [], budgetAllocations: [], conceptCategories: [], taskBudgetAllocations: [], obligations: [], occurrences: [], incomeBudgets: [], goals: [], goalEntries: [],
   settings: { currency: "DOP", timezone: "America/Santo_Domingo", safetyBufferMinor: 0, transferSameBankRateBps: 0, transferAchRateBps: 0, transferLbtrSurchargeMinor: 0, rechargeTaxRateBps: 20, rechargeSchemaReady: false, transferBankFees: {}, bankTransferFees: {} },
-  summary: { liquidMinor: 0, budgetRemainingMinor: 0, obligationReservedMinor: 0, goalReservedMinor: 0, coveredByBudgetMinor: 0, committedMinor: 0, safetyBufferMinor: 0, uncommittedMinor: 0 },
+  summary: { liquidMinor: 0, budgetRemainingMinor: 0, obligationReservedMinor: 0, goalReservedMinor: 0, coveredByBudgetMinor: 0, obligationCoverageMinor: 0, obligationUncoveredMinor: 0, obligationCoverageUnknownMinor: 0, committedMinor: 0, safetyBufferMinor: 0, uncommittedMinor: 0 },
   taskSpend: {}, taskSpendByMonth: {}, projectSpend: {}, cashflow: [], audits: [],
 };
 

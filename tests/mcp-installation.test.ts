@@ -168,6 +168,8 @@ test("la proyección financiera diaria MCP comparte el motor, explica los import
       .run("obligation-extra", owner.userId, "Synthetic extra expense", "Synthetic", "expense", 50, 0, "account", "category", "monthly", 1, "", "fixed", "fixed", null, "2026-11-20", 1, null, syntheticStamp, syntheticStamp);
     instance.sqlite.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .run("occurrence-extra", owner.userId, "obligation-extra", "2026-11-20", 50, 0, "pending", null, syntheticStamp, syntheticStamp);
+    // This scenario explicitly uses the general envelope for both synthetic obligations.
+    instance.sqlite.prepare("UPDATE finance_obligations SET budget_coverage_scope = 'general' WHERE owner_id = ?").run(owner.userId);
     const before = instance.snapshot();
     const response = await call(instance.database, "get_financial_day_projection", { date: "2026-11-15", scenario: "complete", detail_limit: 1 });
     assert.equal(response.status, 200);

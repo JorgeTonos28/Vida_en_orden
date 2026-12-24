@@ -18,7 +18,7 @@ export async function requireRuntimeSchema(database:McpReadDatabase){
  const names=new Set(entries.results.map(row=>row.name));
  const expected=["mcp_installation","mcp_schema_installation","mcp_proposal_heads","mcp_proposals","mcp_approval_challenges","mcp_approvals","mcp_executions","mcp_execution_guards","mcp_plan_audit","mcp_registration_challenges","mcp_prepare_requests","mcp_stage_leases","mcp_approval_evidence",...BUSINESS_TABLES.flatMap(table=>[table.name,`mcp_stage_${table.name}`,...["insert","update","delete"].map(event=>`mcp_revision_${table.name}_${event}`)])];
  if([...expected,"audit_log_seed_context_idx"].some(name=>!names.has(name)))throw new PlanError("migration_required","Faltan tablas, triggers o índice de contexto de auditoría; aplicar todas las migraciones.",503);
- const obligationColumns=["income_payment_mode","expense_payment_mode","stopped_from_month","income_reliable"];
+ const obligationColumns=["income_payment_mode","expense_payment_mode","stopped_from_month","income_reliable","concept_id","budget_coverage_scope"];
  for(const table of ["finance_obligations","mcp_stage_finance_obligations"]){
   const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
   const columns=new Set(info.results.map(row=>row.name));
@@ -42,7 +42,7 @@ export async function requireRuntimeSchema(database:McpReadDatabase){
  }
  for(const table of ["finance_transactions","mcp_stage_finance_transactions"]){
   const info=await database.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
-  if(!info.results.some(row=>row.name==="distribution_revision"))throw new PlanError("migration_required","Faltan columnas de revisión de distribuciones; aplicar las migraciones MCP vigentes.",503);
+  if(!["distribution_revision","obligation_coverage_snapshot"].every(column=>info.results.some(row=>row.name===column)))throw new PlanError("migration_required","Faltan columnas de revisión de distribuciones; aplicar las migraciones MCP vigentes.",503);
  }
  await runtimeMetadata(database);
 }

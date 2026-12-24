@@ -103,7 +103,7 @@ test("monthly availability does not fall on obligation due dates; payments repla
   finance.settings.safetyBufferMinor = 0;
   finance.budgetAllocations = [{ id: "home-base", month: "2026-12", categoryId: "home", assignedMinor: 100_000,
     concept: "synthetic", conceptId: null, sourceTaskId: null, allocationType: "base", createdAt: `${opened}T10:00:00.000Z`, updatedAt: `${opened}T10:00:00.000Z` }];
-  finance.obligations = [obligation("home", "expense", { categoryId: "home" }), obligation("school", "expense", { categoryId: "children" })];
+  finance.obligations = [obligation("home", "expense", { categoryId: "home", budgetCoverageScope: "general" }), obligation("school", "expense", { categoryId: "children", budgetCoverageScope: "general" })];
   finance.occurrences = [
     occurrence("utility-a", "home", "2026-12-06", 60_000),
     occurrence("utility-b", "home", "2026-12-10", 30_000),
@@ -205,7 +205,7 @@ test("calendar availability reconciles with Finance's shared commitment formula 
   const finance = financeState();
   finance.budgetAllocations = [{ id: "dec-budget", month: "2026-12", categoryId: "cat", assignedMinor: 25_000,
     concept: "Synthetic", conceptId: null, sourceTaskId: null, allocationType: "base", createdAt: `${opened}T10:00:00.000Z`, updatedAt: `${opened}T10:00:00.000Z` }];
-  finance.obligations = [obligation("future-expense", "expense", { categoryId: "cat" })];
+  finance.obligations = [obligation("future-expense", "expense", { categoryId: "cat", budgetCoverageScope: "general" })];
   finance.occurrences = [occurrence("future-expense-occurrence", "future-expense", "2026-12-25", 40_000)];
   finance.transactions = [transaction("dec-spend", "expense", 7_000, "2026-12-02")];
   const snapshot = calculateFinanceAvailabilityAtDate(finance, "2026-12-04", true, "2026-12-04");
@@ -213,13 +213,13 @@ test("calendar availability reconciles with Finance's shared commitment formula 
     month: "2026-12", liquidMinor: snapshot.liquidMinor!, safetyMinor: 5_000,
     budgets: [{ categoryId: "cat", assignedMinor: 25_000, allocationType: "base" }],
     expenseSpendByCategory: new Map([["cat", 7_000]]),
-    obligations: [{ id: "future-expense", kind: "expense", active: true, stoppedFromMonth: null, reservedMinor: 0, categoryId: "cat", coveredByBudget: true, reserveMonth: "" }],
+    obligations: [{ id: "future-expense", kind: "expense", active: true, stoppedFromMonth: null, reservedMinor: 0, categoryId: "cat", budgetCoverageScope: "general", coveredByBudget: true, reserveMonth: "" }],
     obligationOccurrences: [{ id: "future-expense-occurrence", obligationId: "future-expense", dueDate: "2026-12-25", expectedMinor: 40_000, paidMinor: 0, status: "pending" }],
     obligationPayments: [], goals: [], goalContributions: [],
   });
   assert.equal(snapshot.committedMinor, financeFormula.committedMinor);
   assert.equal(snapshot.uncommittedMinor, financeFormula.uncommittedMinor);
-  assert.equal(snapshot.budgetRemainingMinor, 33_000, "The future obligation is protected now, but the 25,000 manual envelope is not counted a second time.");
+  assert.equal(snapshot.budgetRemainingMinor, 40_000, "The 25,000 general envelope covers 18,000 after actual spending; the remaining 22,000 obligation is added once, leaving 40,000 protected.");
 });
 
 test("date comparison separates month commitments, pending-income availability, and dated cashflow", () => {

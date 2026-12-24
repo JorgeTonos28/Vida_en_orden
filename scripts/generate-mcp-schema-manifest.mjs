@@ -11,16 +11,22 @@ const output = join(root, "lib/mcp/schema/manifest.generated.ts");
 const files = readdirSync(join(root, "drizzle")).filter(file => /^\d{4}_.+\.sql$/.test(file)).sort();
 const sourceFiles = files.filter(file => Number(file.slice(0, 4)) >= 8);
 const safeColumnAdds = new Set([
+  "finance_transactions.obligation_coverage_snapshot",
+  "mcp_stage_finance_transactions.obligation_coverage_snapshot",
   "mcp_plan_audit.metrics",
   "mcp_installation.metadata_version",
   "finance_obligations.income_payment_mode",
   "finance_obligations.expense_payment_mode",
   "finance_obligations.stopped_from_month",
   "finance_obligations.income_reliable",
+  "finance_obligations.concept_id",
+  "finance_obligations.budget_coverage_scope",
   "mcp_stage_finance_obligations.income_payment_mode",
   "mcp_stage_finance_obligations.expense_payment_mode",
   "mcp_stage_finance_obligations.stopped_from_month",
   "mcp_stage_finance_obligations.income_reliable",
+  "mcp_stage_finance_obligations.concept_id",
+  "mcp_stage_finance_obligations.budget_coverage_scope",
   "finance_settings.recharge_tax_rate_bps",
   "finance_transactions.recharge_tax_minor",
   "mcp_stage_finance_settings.recharge_tax_rate_bps",

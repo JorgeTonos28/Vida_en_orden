@@ -1,3 +1,9 @@
+## v117 publicada con D1 v33 · aceptación pendiente
+
+- La migración aditiva agregó seis columnas opcionales mediante el instalador oficial. No se realizó backfill ni se modificaron registros de negocio.
+- El release MCP está alineado. Las autorizaciones R1/R2 del nuevo release requieren renovación personal mediante WebAuthn.
+- La cobertura considera concepto, categoría, espacio y período. Las obligaciones históricas sin clasificación conservan una retención provisional. #68, #73 y #91 permanecen abiertos para aceptación.
+
 # Estado actual reproducible
 
 ## v116 publicada; aceptación #68/#73 pendiente · 2026-12-23
