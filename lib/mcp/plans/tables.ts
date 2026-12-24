@@ -205,6 +205,8 @@ export const BUSINESS_TABLES = [
       "reserved_minor",
       "account_id",
       "category_id",
+      "concept_id",
+      "budget_coverage_scope",
       "frequency",
       "next_due_date",
       "active",
@@ -305,7 +307,8 @@ export const BUSINESS_TABLES = [
       "destination_bank_name_snapshot",
       "destination_bank_id_snapshot",
       "transfer_fee_rate_bps_snapshot",
-      "transfer_fee_surcharge_minor_snapshot"
+      "transfer_fee_surcharge_minor_snapshot",
+      "obligation_coverage_snapshot"
     ],
     "primaryKey": "id",
     "scopeColumn": "owner_id",

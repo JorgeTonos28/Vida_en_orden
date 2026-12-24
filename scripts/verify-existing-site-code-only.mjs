@@ -149,19 +149,19 @@ function parseManifestSource(content, label) {
   return manifest;
 }
 
-function gitOutput(root, args, message) {
-  try { return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 }).trim(); }
+function gitOutput(root, args, message, maxBuffer = 16 * 1024 * 1024) {
+  try { return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer }).trim(); }
   catch { reject(message); }
 }
 
 function manifestFromCommit(root, commit) {
   requireCondition(/^[a-f0-9]{40}$/.test(commit || ""), "el SHA publicado no es verificable.");
-  const content = gitOutput(root, ["show", `${commit}:${manifestPath}`], "no se pudo leer el manifiesto del release publicado desde el historial privado de Sites.");
+  const content = gitOutput(root, ["show", `${commit}:${manifestPath}`], "no se pudo leer el manifiesto del release publicado desde el historial privado de Sites.", 32 * 1024 * 1024);
   return parseManifestSource(content, "el manifiesto del release publicado");
 }
 
 function manifestAtCommit(root, commit, label) {
-  const content = gitOutput(root, ["show", `${commit}:${manifestPath}`], `no se pudo leer ${label} desde el historial privado de Sites.`);
+  const content = gitOutput(root, ["show", `${commit}:${manifestPath}`], `no se pudo leer ${label} desde el historial privado de Sites.`, 32 * 1024 * 1024);
   return parseManifestSource(content, label);
 }
 

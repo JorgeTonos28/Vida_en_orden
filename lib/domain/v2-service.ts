@@ -6,6 +6,7 @@ import { assertRestorableLogicalBackupReferences } from "../backup/logical.ts";
 import { effectiveTransactionDistributions, inspectTransactionDistribution, validateExpenseDistribution, type TransactionDistributionLine } from "./transaction-distribution.ts";
 import { domainHomeScope } from "./context.ts";
 import { calculateSafetyBuffer } from "../finance-safety-buffer.ts";
+import { readBudgetCoverageScope, readPaymentCoverageSnapshot, paymentCoverageSnapshot } from "../budget-coverage.ts";
 import { deriveTaskFinancialSummary, taskBudgetAdjustmentPending } from "../task-financial-planning.ts";
 import { taskBudgetPlanLinks, taskBudgetSpendByMonth } from "./home-service.ts";
 import {
@@ -19,6 +20,7 @@ import {
   nextRecurringDate,
   transferFeeFromTerms,
   transferFeeTermsFor,
+  type BudgetExpenseCommitment,
 } from "../finance-math.ts";
 
 const now = domainNow;
@@ -67,9 +69,44 @@ function minor(value: unknown, label: string, allowZero = true) {
   return result;
 }
 
-async function tableHasColumn(database: DomainDatabase, table: "finance_transactions" | "finance_settings" | "mcp_stage_finance_transactions" | "mcp_stage_finance_settings" | "finance_accounts", column: "recharge_tax_minor" | "recharge_tax_rate_bps" | "safety_buffer_minor" | "bank_id") {
+async function tableHasColumn(database: DomainDatabase, table: "finance_transactions" | "finance_settings" | "mcp_stage_finance_transactions" | "mcp_stage_finance_settings" | "finance_accounts" | "finance_obligations", column: "recharge_tax_minor" | "recharge_tax_rate_bps" | "safety_buffer_minor" | "bank_id" | "concept_id" | "budget_coverage_scope" | "obligation_coverage_snapshot") {
   const result = await database.prepare(`PRAGMA table_info(${table})`).all<Row>();
   return result.results.some((item) => String(item.name) === column);
+}
+
+const obligationConceptSchemaCache = new WeakMap<DomainDatabase, Promise<boolean>>();
+function financeObligationConceptSchemaReady(database = db()) {
+  const cached = obligationConceptSchemaCache.get(database);
+  if (cached) return cached;
+  // A staged database rewrites the base-table PRAGMA to its proposal-owned
+  // partition. Querying mcp_stage_* directly would escape that boundary.
+  const check = Promise.all([
+    tableHasColumn(database, "finance_obligations", "concept_id"),
+    tableHasColumn(database, "finance_obligations", "budget_coverage_scope"),
+    tableHasColumn(database, "finance_transactions", "obligation_coverage_snapshot"),
+  ]).then(([conceptReady, scopeReady, snapshotReady]) => {
+    const ready = conceptReady && scopeReady && snapshotReady;
+    // A v32 Site can install v33 without restarting the Worker. Do not cache a
+    // negative schema check across that additive installation.
+    if (!ready) obligationConceptSchemaCache.delete(database);
+    return ready;
+  });
+  obligationConceptSchemaCache.set(database, check);
+  return check;
+}
+
+function obligationBudgetCoverageScope(value: unknown, kind: string, conceptId: string | null) {
+  if (kind !== "expense") {
+    if (value === "general" || value === "additional") throw new DomainValidationError("obligation_coverage_scope_invalid", "La cobertura presupuestaria solo se aplica a obligaciones de gasto.");
+    return null;
+  }
+  if (value !== undefined && value !== null && value !== "general" && value !== "additional") {
+    throw new DomainValidationError("obligation_coverage_scope_invalid", "El alcance debe ser general, adicional o quedar por clasificar.");
+  }
+  if (conceptId && value === "general") {
+    throw new DomainValidationError("obligation_coverage_scope_conflict", "Una obligación con concepto específico no puede usar cobertura general.");
+  }
+  return readBudgetCoverageScope(value);
 }
 
 async function rechargeSchemaReady(database: DomainDatabase) {
@@ -388,6 +425,7 @@ async function prepareObligationUpdate(
   body: Record<string, unknown>,
   existing: Row,
   pendingOverride?: Row | null,
+  validateConceptForCategory?: (categoryId: string, conceptId: string) => Promise<unknown>,
 ) {
   const database = db();
   const id = text(body.id, "La obligación", true);
@@ -417,6 +455,18 @@ async function prepareObligationUpdate(
   }
   if (kind === "expense" && !categoryId) throw new Error("Toda obligación de gasto necesita una categoría presupuestaria");
   const workspaceReady = await financeWorkspaceSchemaReady(database);
+  const obligationConceptReady = await financeObligationConceptSchemaReady(database);
+  const requestedConceptId = Object.prototype.hasOwnProperty.call(body, "conceptId") ? body.conceptId : existing.concept_id;
+  if (requestedConceptId && kind !== "expense") throw new DomainValidationError("obligation_concept_invalid", "El concepto presupuestario solo se aplica a obligaciones de gasto.");
+  const conceptId = kind === "expense" && requestedConceptId ? text(requestedConceptId, "El concepto presupuestario", true) : null;
+  const requestedCoverageScope = Object.prototype.hasOwnProperty.call(body, "budgetCoverageScope") ? body.budgetCoverageScope : existing.budget_coverage_scope;
+  const budgetCoverageScope = obligationBudgetCoverageScope(requestedCoverageScope, kind, conceptId);
+  if (conceptId && !obligationConceptReady) throw new DomainValidationError("obligation_concept_schema_required", "La relación explícita con conceptos requiere el esquema financiero v33; no se guardó ningún cambio.");
+  if (budgetCoverageScope && !obligationConceptReady) throw new DomainValidationError("obligation_coverage_schema_required", "El alcance explícito de cobertura requiere el esquema financiero v33; no se guardó ningún cambio.");
+  if (conceptId) {
+    if (!categoryId || !validateConceptForCategory) throw new DomainReferenceError("El concepto presupuestario requiere una categoría de gasto válida");
+    await validateConceptForCategory(categoryId, conceptId);
+  }
   const requestedSpace = Object.prototype.hasOwnProperty.call(body, "spaceId") ? body.spaceId : existing.space_id || undefined;
   const spaceId = workspaceReady ? await financeBudgetSpaceId(database, ownerId, requestedSpace) : null;
   if (String(existing.kind) !== kind) {
@@ -428,14 +478,15 @@ async function prepareObligationUpdate(
     : pendingOverride;
   const variableMode = kind === "income" ? incomeMode === "variable" : expenseMode === "variable";
   if (pending && Number(pending.paid_minor) > amount && !variableMode) throw new Error("El importe no puede ser menor que lo ya pagado o cobrado en el próximo vencimiento fijo");
-  const coveredByBudget = kind === "expense" ? 1 : 0;
+  const coveredByBudget = kind === "expense" && budgetCoverageScope !== "additional" ? 1 : 0;
   const reserveMonth = reserved ? today().slice(0, 7) : "";
-  const statements: D1PreparedStatement[] = [workspaceReady
-    ? database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,space_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
-      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, spaceId, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId)
-    : database.prepare("UPDATE finance_obligations SET title=?,concept=?,kind=?,expected_amount_minor=?,reserved_minor=?,account_id=?,category_id=?,frequency=?,covered_by_budget=?,reserve_month=?,income_payment_mode=?,expense_payment_mode=?,income_reliable=?,next_due_date=?,updated_at=? WHERE id=? AND owner_id=?")
-      .bind(text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId),
-  ];
+  const assignments = ["title=?", "concept=?", "kind=?", "expected_amount_minor=?", "reserved_minor=?", "account_id=?", "category_id=?"];
+  const values: unknown[] = [text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null];
+  if (obligationConceptReady) { assignments.push("concept_id=?", "budget_coverage_scope=?"); values.push(conceptId, budgetCoverageScope); }
+  if (workspaceReady) { assignments.push("space_id=?"); values.push(spaceId); }
+  assignments.push("frequency=?", "covered_by_budget=?", "reserve_month=?", "income_payment_mode=?", "expense_payment_mode=?", "income_reliable=?", "next_due_date=?", "updated_at=?");
+  values.push(frequency, coveredByBudget, reserveMonth, incomeMode, expenseMode, incomeReliableValue, due, stamp, id, ownerId);
+  const statements: D1PreparedStatement[] = [database.prepare(`UPDATE finance_obligations SET ${assignments.join(",")} WHERE id=? AND owner_id=?`).bind(...values)];
   if (pending) {
     const paidMinor = Number(pending.paid_minor || 0);
     statements.push(database.prepare("UPDATE finance_obligation_occurrences SET due_date=?,expected_minor=?,status=?,updated_at=? WHERE id=? AND owner_id=?")
@@ -457,15 +508,18 @@ async function prepareObligationUpdate(
     incomeReliable,
     accountId: body.accountId || null,
     categoryId: categoryId || null,
+    conceptId,
+    budgetCoverageScope,
   };
 }
 
 export async function v2StateFor(ownerId: string, options: { includeAllAuditsForBackup?: boolean; includeAllFinanceSpacesForBackup?: boolean; useDefaultFinanceSpace?: boolean } = {}) {
   const database = db();
   const month = today().slice(0, 7);
-  const [schemaV18Ready, distributionSchemaReady, spaceSchemaReady, accountBufferSchemaReady, rechargeReady, shopping] = await Promise.all([
+  const [schemaV18Ready, distributionSchemaReady, spaceSchemaReady, accountBufferSchemaReady, rechargeReady, shopping, obligationConceptSchemaReady] = await Promise.all([
     financeSchemaV18Ready(database), transactionDistributionSchemaReady(database), financeWorkspaceSchemaReady(database),
     tableHasColumn(database, "finance_accounts", "safety_buffer_minor"), rechargeSchemaReady(database), shoppingStateFor(ownerId),
+    financeObligationConceptSchemaReady(database),
   ]);
   const [areas, projects, events, accounts, categories, concepts, transactions, budgets, obligations, occurrences, goals, goalEntries, settings, audits] = await Promise.all([
     database.prepare("SELECT * FROM home_areas WHERE scope_id=? ORDER BY order_index,name").bind(domainHomeScope()).all<Row>(),
@@ -570,6 +624,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     categoryId: r.category_id ? String(r.category_id) : null, taskId: r.task_id ? String(r.task_id) : null,
     projectId: r.project_id ? String(r.project_id) : null, description: String(r.description || ""),
     obligationOccurrenceId: r.obligation_occurrence_id ? String(r.obligation_occurrence_id) : null,
+    obligationCoverageSnapshot: r.obligation_occurrence_id ? readPaymentCoverageSnapshot(r.obligation_coverage_snapshot) : null,
     reservationConsumedMinor: Number(r.reservation_consumed_minor || 0),
     reservationMonth: String(r.reservation_month || ""),
     goalId: r.goal_id ? String(r.goal_id) : null, goalReservationConsumedMinor: Number(r.goal_reservation_consumed_minor || 0),
@@ -603,23 +658,37 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   const currentBudgets = budgets.results.filter((r) => String(r.month) === month);
   const spendByCategory = new Map<string, number>();
   const spendByPeriod = new Map<string, number>();
+  const expenseSpendsByPeriod = new Map<string, BudgetExpenseCommitment[]>();
+  const spaceByAccount = new Map<string, string>();
+  for (const row of spaceAccountRows.results) if (validSpace(row.space_id)) spaceByAccount.set(String(row.account_id), String(row.space_id));
   const goalSpendByCategory = new Map<string, number>();
   const goalSpendByPeriod = new Map<string, number>();
   const taskSpend = new Map<string, number>();
   const taskSpendByMonth = new Map<string, number>();
   const projectSpend = new Map<string, number>();
-  const addSpend = (categoryId: string | null, occurredOn: string, amount: number) => {
+  const addSpend = (categoryId: string | null, occurredOn: string, amount: number, detail: Omit<BudgetExpenseCommitment, "categoryId" | "amountMinor"> = {}) => {
     if (categoryId === null || amount <= 0) return;
     if (occurredOn.startsWith(month)) spendByCategory.set(categoryId, (spendByCategory.get(categoryId) || 0) + amount);
     const key = `${occurredOn.slice(0, 7)}|${categoryId}`;
     spendByPeriod.set(key, (spendByPeriod.get(key) || 0) + amount);
+    const periodRows = expenseSpendsByPeriod.get(occurredOn.slice(0, 7)) || [];
+    periodRows.push({ categoryId, amountMinor: amount, ...detail });
+    expenseSpendsByPeriod.set(occurredOn.slice(0, 7), periodRows);
   };
   for (const t of confirmed.filter((x) => x.type === "expense" || (x.type === "transfer" && x.feeMinor > 0))) {
     if (t.type === "expense") {
-      for (const line of effectiveTransactionDistributions(t, t.distributions)) addSpend(line.categoryId, t.occurredOn, line.amountMinor);
-      addSpend(t.categoryId || (t.obligationOccurrenceId ? "" : null), t.occurredOn, t.rechargeTaxMinor || 0);
-      addSpend(t.feeCategoryId, t.occurredOn, t.feeMinor);
-    } else addSpend(t.categoryId, t.occurredOn, t.feeMinor);
+      const lines = effectiveTransactionDistributions(t, t.distributions);
+      let goalRemainingMinor = t.goalReservationConsumedMinor;
+      for (const line of lines) {
+        const goalSpendMinor = t.categoryId === line.categoryId ? Math.min(goalRemainingMinor, line.amountMinor) : 0;
+        goalRemainingMinor -= goalSpendMinor;
+        addSpend(line.categoryId, t.occurredOn, line.amountMinor, { conceptId: line.conceptId, spaceId: spaceByAccount.get(t.accountId) || null,
+          taskId: line.taskId, obligationOccurrenceId: t.obligationOccurrenceId, goalSpendMinor });
+      }
+      addSpend(t.categoryId || (t.obligationOccurrenceId ? "" : null), t.occurredOn, t.rechargeTaxMinor || 0,
+        { conceptId: t.conceptId, spaceId: spaceByAccount.get(t.accountId) || null, taskId: t.taskId, obligationOccurrenceId: t.obligationOccurrenceId });
+      addSpend(t.feeCategoryId, t.occurredOn, t.feeMinor, { spaceId: spaceByAccount.get(t.accountId) || null });
+    } else addSpend(t.categoryId, t.occurredOn, t.feeMinor, { spaceId: spaceByAccount.get(t.accountId) || null });
     if (t.type === "expense") {
       const allocations = effectiveTransactionDistributions(t, t.distributions);
       for (const line of allocations) {
@@ -655,6 +724,9 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   const obligationInputs = obligations.results.map((row) => ({
     id: String(row.id), kind: String(row.kind), active: Number(row.active) === 1,
     reservedMinor: Number(row.reserved_minor), categoryId: row.category_id ? String(row.category_id) : null,
+    conceptId: row.concept_id ? String(row.concept_id) : null,
+    budgetCoverageScope: readBudgetCoverageScope(row.budget_coverage_scope),
+    spaceId: effectiveRecordSpace(row),
     coveredByBudget: Number(row.covered_by_budget) === 1, reserveMonth: String(row.reserve_month || ""),
   }));
   const occurrenceInputs = occurrences.results.map((row) => ({
@@ -663,19 +735,24 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   }));
   const obligationPaymentInputs = tx.filter((row) => row.obligationOccurrenceId).map((row) => ({
     occurrenceId: String(row.obligationOccurrenceId), amountMinor: row.amountMinor, occurredOn: row.occurredOn, status: row.status,
+    categoryId: row.categoryId, conceptId: row.conceptId, spaceId: spaceByAccount.get(row.accountId) || null, taskId: row.taskId, coverageSnapshot: row.obligationCoverageSnapshot,
   }));
   const goalInputs = goals.results.map((row) => ({
     id: String(row.id), status: String(row.status), reservedMinor: Number(row.reserved_minor),
-    categoryId: row.category_id ? String(row.category_id) : null, coveredByBudget: Number(row.covered_by_budget) === 1,
+    categoryId: row.category_id ? String(row.category_id) : null, spaceId: effectiveRecordSpace(row), coveredByBudget: Number(row.covered_by_budget) === 1,
   }));
-  const goalContributionInputs = goalEntries.results.filter((row) => !row.voided_at).map((row) => ({ goalId: String(row.goal_id), amountMinor: Number(row.amount_minor), occurredOn: String(row.occurred_on) }));
+  const goalSpaceById = new Map(goalInputs.map((goal) => [goal.id, goal.spaceId || null]));
+  const goalContributionInputs = goalEntries.results.filter((row) => !row.voided_at).map((row) => ({ goalId: String(row.goal_id), amountMinor: Number(row.amount_minor), occurredOn: String(row.occurred_on), spaceId: goalSpaceById.get(String(row.goal_id)) || null }));
   const commitment = calculateCommitments({
     month,
     liquidMinor: liquid,
     safetyMinor: safety,
-    budgets: currentBudgets.map((row) => ({ categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor), allocationType: String(row.allocation_type || "base") === "additional" ? "additional" as const : "base" as const })),
-    expenseSpendByCategory: spendByCategory,
-    goalSpendByCategory,
+    budgets: currentBudgets.map((row) => ({ id: String(row.id), categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor),
+      allocationType: String(row.allocation_type || "base") === "additional" ? "additional" as const : "base" as const,
+      conceptId: row.concept_id ? String(row.concept_id) : null, spaceId: row.space_id ? String(row.space_id) : null })),
+    expenseSpendByCategory: spendByCategory, expenseSpends: expenseSpendsByPeriod.get(month) || [], goalSpendByCategory,
+    taskBudgetAllocations: taskAllocations.results.filter((row) => String(allSpaceBudgetRows.find((budget) => String(budget.id) === String(row.budget_id))?.month || "") === month)
+      .map((row) => ({ taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0) })),
     obligations: obligationInputs,
     obligationOccurrences: occurrenceInputs,
     obligationPayments: obligationPaymentInputs,
@@ -700,13 +777,19 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       if (period === budgetMonth) monthGoalSpend.set(categoryParts.join("|"), value);
     }
     const manualRows = budgets.results.filter((row) => String(row.month) === budgetMonth);
+    const monthlyManualRows = manualRows.map((row) => ({ id: String(row.id), categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor),
+      allocationType: String(row.allocation_type || "base") === "additional" ? "additional" as const : "base" as const,
+      conceptId: row.concept_id ? String(row.concept_id) : null, spaceId: row.space_id ? String(row.space_id) : null }));
     const result = calculateCommitments({
       month: budgetMonth,
       liquidMinor: liquid,
       safetyMinor: 0,
-      budgets: manualRows.map((row) => ({ categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor), allocationType: String(row.allocation_type || "base") === "additional" ? "additional" as const : "base" as const })),
+      budgets: monthlyManualRows,
       expenseSpendByCategory: monthSpend,
+      expenseSpends: expenseSpendsByPeriod.get(budgetMonth) || [],
       goalSpendByCategory: monthGoalSpend,
+      taskBudgetAllocations: taskAllocations.results.filter((row) => String(allSpaceBudgetRows.find((budget) => String(budget.id) === String(row.budget_id))?.month || "") === budgetMonth)
+        .map((row) => ({ taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0) })),
       obligations: obligationInputs,
       obligationOccurrences: occurrenceInputs,
       obligationPayments: obligationPaymentInputs,
@@ -768,7 +851,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       accounts: accountRows,
       accountBufferSchemaReady, legacySafetyBufferMinor: Number(settings?.safety_buffer_minor || 0),
       spaceAccounts: allSpaceAccountRows.map((row) => ({ id: String(row.id), name: String(row.name), type: String(row.type), bankName: String(row.bank_name || ""), bankId: row.bank_id ? String(row.bank_id) : null, archived: Number(row.archived) === 1, currency: String(row.currency || "DOP") })),
-      spaceObligations: allSpaceObligationRows.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      spaceObligations: allSpaceObligationRows.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), conceptId: r.concept_id ? String(r.concept_id) : null, budgetCoverageScope: readBudgetCoverageScope(r.budget_coverage_scope), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       spaceGoals: allSpaceGoalRows.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       spaceBudgetAllocations: allSpaceBudgetRows.map((row) => ({ id: String(row.id), month: String(row.month), categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor), concept: String(row.concept || "Asignación base"), allocationDetail: String(row.allocation_detail || ""), allocationType: String(row.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: row.concept_id ? String(row.concept_id) : null, sourceTaskId: row.source_task_id ? String(row.source_task_id) : null, spaceId: row.space_id ? String(row.space_id) : null })),
       banks: bankRows.results.map((row) => ({ id: String(row.id), displayName: String(row.display_name), active: Number(row.active) === 1, transferFees: transferOverrides(row) })),
@@ -788,12 +871,12 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
         return { id: String(r.id), taskId: String(r.task_id), budgetId: String(r.budget_id), amountMinor: Number(r.amount_minor), month: String(budget?.month || ""), categoryId: String(budget?.category_id || ""), conceptId: budget?.concept_id ? String(budget.concept_id) : null, allocationType: String(budget?.allocation_type || "base") === "additional" ? "additional" as const : "base" as const, spaceId: budget?.space_id ? String(budget.space_id) : null };
       }),
       incomeBudgets: incomeBudgetRows,
-      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), conceptId: r.concept_id ? String(r.concept_id) : null, budgetCoverageScope: readBudgetCoverageScope(r.budget_coverage_scope), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       occurrences: occurrences.results.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       goalEntries: goalEntries.results.map((r) => ({ id: String(r.id), goalId: String(r.goal_id), amountMinor: Number(r.amount_minor), occurredOn: String(r.occurred_on), concept: String(r.concept || ""), note: String(r.note || ""), voidedAt: r.voided_at ? String(r.voided_at) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
-      settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, distributionSchemaReady, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings), bankTransferFees: Object.fromEntries(bankRows.results.map((row) => [String(row.id), transferOverrides(row)])) },
-      summary: { liquidMinor: liquid, budgetRemainingMinor: commitment.budgetRemainingMinor, obligationReservedMinor: commitment.obligationReservedMinor, goalReservedMinor: commitment.goalReservedMinor, coveredByBudgetMinor: commitment.coveredByBudgetMinor, committedMinor: commitment.committedMinor, safetyBufferMinor: safety, uncommittedMinor: commitment.uncommittedMinor },
+      settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, obligationConceptSchemaReady, distributionSchemaReady, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings), bankTransferFees: Object.fromEntries(bankRows.results.map((row) => [String(row.id), transferOverrides(row)])) },
+      summary: { liquidMinor: liquid, budgetRemainingMinor: commitment.budgetRemainingMinor, obligationReservedMinor: commitment.obligationReservedMinor, goalReservedMinor: commitment.goalReservedMinor, coveredByBudgetMinor: commitment.coveredByBudgetMinor, obligationCoverageMinor: commitment.obligationCoverageMinor, obligationUncoveredMinor: commitment.obligationUncoveredMinor, obligationCoverageUnknownMinor: commitment.obligationCoverageUnknownMinor, committedMinor: commitment.committedMinor, safetyBufferMinor: safety, uncommittedMinor: commitment.uncommittedMinor },
       taskSpend: Object.fromEntries(taskSpend),
       taskSpendByMonth: Object.fromEntries(taskSpendByMonth),
       projectSpend: Object.fromEntries(projectSpend),
@@ -2205,7 +2288,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       expensePaymentMode: body.expensePaymentMode ?? existing.expense_payment_mode,
       nextDueDate: requestedDue,
     };
-    const update = await prepareObligationUpdate(ownerId, stamp, updateBody, existing, reusableOccurrence);
+    const update = await prepareObligationUpdate(ownerId, stamp, updateBody, existing, reusableOccurrence, validateConceptForCategory);
     const statements: D1PreparedStatement[] = [...update.statements,
       database.prepare("UPDATE finance_obligations SET active=1,stopped_from_month=NULL,updated_at=? WHERE id=? AND owner_id=?").bind(stamp, id, ownerId),
     ];
@@ -2229,6 +2312,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
   if (action === "finance.obligation.create") {
     const id = uid();
     const workspaceReady = await financeWorkspaceSchemaReady(database);
+    const obligationConceptReady = await financeObligationConceptSchemaReady(database);
     const spaceId = workspaceReady ? await financeBudgetSpaceId(database, ownerId, body.spaceId) : null;
     await requireAccountSpace(database, ownerId, body.accountId);
     const amount = minor(body.expectedAmountMinor, "El importe", false);
@@ -2255,13 +2339,21 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       if (!category || String(category.kind) !== kind) throw new Error("La categoría no corresponde al tipo de obligación");
     }
     if (kind === "expense" && !categoryId) throw new Error("Toda obligación de gasto necesita una categoría presupuestaria");
-    const coveredByBudget = kind === "expense";
+    const conceptId = kind === "expense" && body.conceptId ? text(body.conceptId, "El concepto presupuestario", true) : null;
+    if (body.conceptId && kind !== "expense") throw new DomainValidationError("obligation_concept_invalid", "El concepto presupuestario solo se aplica a obligaciones de gasto.");
+    const budgetCoverageScope = obligationBudgetCoverageScope(body.budgetCoverageScope, kind, conceptId);
+    if (conceptId && !obligationConceptReady) throw new DomainValidationError("obligation_concept_schema_required", "La relación explícita con conceptos requiere el esquema financiero v33; no se guardó ningún cambio.");
+    if (budgetCoverageScope && !obligationConceptReady) throw new DomainValidationError("obligation_coverage_schema_required", "El alcance explícito de cobertura requiere el esquema financiero v33; no se guardó ningún cambio.");
+    if (conceptId) { await requireV18(); await validateConceptForCategory(categoryId, conceptId); }
+    const coveredByBudget = kind === "expense" && budgetCoverageScope !== "additional";
+    const obligationColumns = ["id", "owner_id", "title", "concept", "kind", "expected_amount_minor", "reserved_minor", "account_id", "category_id"];
+    const obligationValues: unknown[] = [id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null];
+    if (obligationConceptReady) { obligationColumns.push("concept_id", "budget_coverage_scope"); obligationValues.push(conceptId, budgetCoverageScope); }
+    if (workspaceReady) { obligationColumns.push("space_id"); obligationValues.push(spaceId); }
+    obligationColumns.push("frequency", "covered_by_budget", "reserve_month", "income_payment_mode", "expense_payment_mode", "income_reliable", "next_due_date", "active", "stopped_from_month", "created_at", "updated_at");
+    obligationValues.push(frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp);
     await database.batch([
-      workspaceReady
-        ? database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,space_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, spaceId, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp)
-        : database.prepare("INSERT INTO finance_obligations (id,owner_id,title,concept,kind,expected_amount_minor,reserved_minor,account_id,category_id,frequency,covered_by_budget,reserve_month,income_payment_mode,expense_payment_mode,income_reliable,next_due_date,active,stopped_from_month,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(id, ownerId, text(body.title, "El título", true), concept, kind, amount, reserved, body.accountId || null, categoryId || null, frequency, coveredByBudget ? 1 : 0, reserved ? today().slice(0, 7) : "", incomeMode, expenseMode, incomeReliableValue, due, 1, null, stamp, stamp),
+      database.prepare(`INSERT INTO finance_obligations (${obligationColumns.join(",")}) VALUES (${obligationColumns.map(() => "?").join(",")})`).bind(...obligationValues),
       database.prepare("INSERT INTO finance_obligation_occurrences (id,owner_id,obligation_id,due_date,expected_minor,paid_minor,status,transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(occurrenceId, ownerId, id, due, amount, 0, "pending", null, stamp, stamp),
     ]);
@@ -2272,7 +2364,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     const id = text(body.id, "La obligación", true);
     const existing = await database.prepare("SELECT * FROM finance_obligations WHERE id=? AND owner_id=?").bind(id, ownerId).first<Row>();
     if (!existing) throw new DomainReferenceError("Obligación no encontrada");
-    const update = await prepareObligationUpdate(ownerId, stamp, body, existing);
+    const update = await prepareObligationUpdate(ownerId, stamp, body, existing, undefined, validateConceptForCategory);
     await database.batch(update.statements);
     await audit(ownerId, "obligation", id, "updated", { kind: update.kind, amount: update.amount, due: update.due, frequency: update.frequency, incomePaymentMode: update.incomeMode, expensePaymentMode: update.expenseMode, incomeReliable: update.incomeReliable });
     return;
@@ -2297,10 +2389,15 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     const variableMode = type === "income"
       ? paymentMode(obligation.income_payment_mode) === "variable"
       : paymentMode(obligation.expense_payment_mode) === "variable";
-    const conceptId = schemaV18Ready && type === "expense" && body.conceptId ? text(body.conceptId,"El concepto",true) : null;
+    const storedObligationConceptId = type === "expense" && obligation.concept_id ? String(obligation.concept_id) : null;
+    if (storedObligationConceptId && body.conceptId && String(body.conceptId) !== storedObligationConceptId) {
+      throw new DomainValidationError("obligation_concept_mismatch", "El pago debe conservar el concepto presupuestario explícito de su obligación.");
+    }
+    const requestedPaymentConceptId = body.conceptId || storedObligationConceptId;
+    const conceptId = schemaV18Ready && type === "expense" && requestedPaymentConceptId ? text(requestedPaymentConceptId,"El concepto",true) : null;
     const detail=schemaV18Ready ? text(body.detail,"El detalle").slice(0,2000) : "";
     const description=schemaV18Ready && type === "expense" && conceptId
-      ? String((await validateConceptForCategory(String(obligation.category_id||""),conceptId)).concept)
+      ? String((await validateConceptForCategory(String(obligation.category_id||""),conceptId, conceptId === storedObligationConceptId)).concept)
       : text(body.description !== undefined ? body.description : (obligation.concept || obligation.title), "La descripción", true);
     const paymentMethod = type === "expense" && String(body.paymentMethod) === "transfer" ? "transfer" : "standard";
     const counterpartyBank = paymentMethod === "transfer" ? text(body.counterpartyBank, "El banco destino", true) : "";
@@ -2341,6 +2438,10 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     const paymentValues: unknown[] = schemaV18Ready
       ? [transactionId,ownerId,type,accountId,null,paid,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",obligation.category_id||null,conceptId,detail,type==="expense"&&!conceptId?"pending":"reviewed",type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,occurrenceId,reservation.consumedMinor,reservationMonth,null,0]
       : [transactionId,ownerId,type,accountId,null,paid,transferMode,feeMinor,paymentMethod,counterpartyBank,feeCategoryId,occurredOn,"confirmed",obligation.category_id||null,type==="expense"?body.taskId||null:null,type==="expense"?body.projectId||null:null,description,occurrenceId,reservation.consumedMinor,reservationMonth,null,0,0];
+    if (await financeObligationConceptSchemaReady(database)) {
+      paymentColumns.push("obligation_coverage_snapshot");
+      paymentValues.push(type === "expense" ? paymentCoverageSnapshot(readBudgetCoverageScope(obligation.budget_coverage_scope), storedObligationConceptId) : null);
+    }
     if (workspaceReady) {
       paymentColumns.push("source_account_name_snapshot","source_bank_name_snapshot","source_bank_id_snapshot","destination_account_name_snapshot","destination_bank_name_snapshot","destination_bank_id_snapshot","transfer_fee_rate_bps_snapshot","transfer_fee_surcharge_minor_snapshot");
       paymentValues.push(String(account.name||""),String(account.bank_name||""),await bankIdForAccount(database,ownerId,account),null,paymentMethod==="transfer"?counterpartyBank:null,paymentMethod==="transfer"?await bankIdForName(database,ownerId,counterpartyBank):null,transferFeeTerms?.rateBps??null,transferFeeTerms?.surchargeMinor??null);
@@ -2550,6 +2651,18 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       }
       relationIds.add(id); relationPairs.add(pair);
     }
+    const obligationConceptSchemaReady = await financeObligationConceptSchemaReady(database);
+    for (const obligation of rows(finance.obligations)) {
+      const conceptId = obligation.conceptId ? String(obligation.conceptId) : "";
+      const budgetCoverageScope = obligationBudgetCoverageScope(obligation.budgetCoverageScope, String(obligation.kind), conceptId || null);
+      if (budgetCoverageScope && !obligationConceptSchemaReady) throw new DomainValidationError("obligation_coverage_schema_required", "Este respaldo contiene un alcance general de cobertura y requiere el esquema financiero v33; no se aplicó ningún cambio.");
+      if (!conceptId) continue;
+      if (!obligationConceptSchemaReady) throw new DomainValidationError("obligation_concept_schema_required", "Este respaldo contiene vínculos explícitos entre obligaciones y conceptos y requiere el esquema financiero v33; no se aplicó ningún cambio.");
+      if (String(obligation.kind) !== "expense" || !obligation.categoryId || !conceptIds.has(conceptId)
+        || !relationPairs.has(`${conceptId}\u0000${String(obligation.categoryId)}`)) {
+        throw new DomainReferenceError("Una obligación apunta a un concepto que no está habilitado para su categoría de gasto");
+      }
+    }
     const useStoredBudgetRows = rows(finance.spaceBudgetAllocations).length > 0 || rows(finance.budgetAllocations).length > 0;
     const restoredBudgets = rows(finance.spaceBudgetAllocations).length > 0
       ? rows(finance.spaceBudgetAllocations)
@@ -2721,6 +2834,9 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       }
       columns.push("task_id","project_id","description","obligation_occurrence_id","reservation_consumed_minor","reservation_month","goal_id","goal_reservation_consumed_minor","voided_at","created_at","updated_at");
       values.push(t.taskId || null, t.projectId || null, text(t.description, "La descripción"), t.obligationOccurrenceId || null, minor(t.reservationConsumedMinor || 0, "La reserva consumida"), text(t.reservationMonth, "El mes de reserva"), t.goalId || null, minor(t.goalReservationConsumedMinor || 0, "La reserva de meta consumida"), t.voidedAt || null, text(t.createdAt, "La creación") || stamp, stamp);
+      if (obligationConceptSchemaReady) {
+        columns.push("obligation_coverage_snapshot"); values.push(t.obligationOccurrenceId ? readPaymentCoverageSnapshot(t.obligationCoverageSnapshot) : null);
+      }
       if (hasRechargeTaxColumn) { columns.push("recharge_tax_minor"); values.push(minor(t.rechargeTaxMinor || 0, "El impuesto de recarga")); }
       if (distributionSchemaReady) { columns.push("distribution_revision"); values.push(text(t.distributionRevision, "La revisión de distribución")); }
       if (workspaceReady) {
@@ -2750,6 +2866,11 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
       if (hasIncomePaymentModeColumn) { columns.push("income_payment_mode"); values.push(text(o.incomePaymentMode, "El modo de ingreso") || "fixed"); }
       if (hasExpensePaymentModeColumn) { columns.push("expense_payment_mode"); values.push(text(o.expensePaymentMode, "El modo de gasto") || "fixed"); }
       if (hasIncomeReliableColumn) { columns.push("income_reliable"); values.push(o.incomeReliable == null ? null : (boolean(o.incomeReliable) ? 1 : 0)); }
+      if (obligationConceptSchemaReady) {
+        const conceptId = o.conceptId ? String(o.conceptId) : null;
+        const budgetCoverageScope = obligationBudgetCoverageScope(o.budgetCoverageScope, String(o.kind), conceptId);
+        columns.push("concept_id", "budget_coverage_scope"); values.push(conceptId, budgetCoverageScope);
+      }
       columns.push("next_due_date","active"); values.push(date(o.nextDueDate, "El vencimiento", true), boolean(o.active) ? 1 : 0);
       if (hasStoppedFromMonthColumn) { columns.push("stopped_from_month"); values.push(text(o.stoppedFromMonth, "El mes de detención")); }
       if (workspaceReady) { columns.push("space_id"); values.push(o.spaceId || null); }

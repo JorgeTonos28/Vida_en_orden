@@ -3,7 +3,7 @@ import test from "node:test";
 import { domainFixture, planAction as a, localReference as ref } from "./helpers/domain.ts";
 import { createMcpReadService } from "../lib/mcp/read-service.ts";
 import { runWithDomainDatabase } from "../lib/domain/context.ts";
-import { v2Action } from "../lib/domain/v2-service.ts";
+import { v2Action, v2StateFor } from "../lib/domain/v2-service.ts";
 import { dateInTimeZone, nextRecurringDate } from "../lib/finance-math.ts";
 const actor={userId:"synthetic-owner",email:"owner@example.test",fullName:"Synthetic owner"};
 const date="2026-11-24";
@@ -188,7 +188,7 @@ test("comisiones ACH se redondean en centavos y el reporte refleja la salida rea
 test("presupuesto y obligación cubiertos no duplican compromisos; fallo del recibo revierte el pago entero",async()=>{
  const f=domainFixture();try{
   const [account,,category,spaceId]=await setup(f);
-  await f.run([a("b","finance.budget.set",{month:"2026-11",categoryId:category,assignedMinor:10000,spaceId}),a("o","finance.obligation.create",{title:"Synthetic covered",kind:"expense",expectedAmountMinor:10000,reservedMinor:10000,categoryId:category,accountId:account,nextDueDate:date,frequency:"once"})]);
+  await f.run([a("b","finance.budget.set",{month:"2026-11",categoryId:category,assignedMinor:10000,spaceId}),a("o","finance.obligation.create",{title:"Synthetic covered",kind:"expense",expectedAmountMinor:10000,reservedMinor:10000,categoryId:category,accountId:account,nextDueDate:date,frequency:"once",budgetCoverageScope:"general"})]);
   const reads=createMcpReadService(f.database,actor);const budget=await reads.getBudget({month:"2026-11"}) as {summary:{committedMinor:number}};assert.equal(budget.summary.committedMinor,10000);
   const occurrence=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences").get()?.id);
   const p=await f.engine.prepare([a("p","finance.obligation.pay",{occurrenceId:occurrence,amountMinor:10000,occurredOn:date})]);const c=await f.engine.requestApproval(p.proposalId);await f.engine.approve(p.proposalId,c.challenge,c.challenge);
@@ -197,6 +197,82 @@ test("presupuesto y obligación cubiertos no duplican compromisos; fallo del rec
   assert.equal(f.sqlite.prepare("SELECT reserved_minor FROM finance_obligations").get()?.reserved_minor,10000);
   f.failWhen(undefined);await f.engine.commit(p.proposalId,1,p.digest,"fail-payment");
   const after=await reads.getBudget({month:"2026-11"}) as {summary:{committedMinor:number}};assert.equal(after.summary.committedMinor,0);
+ }finally{f.close();}
+});
+
+test("UI y MCP comparten remanente por concepto después de un pago parcial sintético",async()=>{
+ const f=domainFixture();try{
+  const [account,,category,spaceId]=await setup(f);
+  const testDate=dateInTimeZone(new Date(),"America/Santo_Domingo");
+  const month=testDate.slice(0,7);
+  const concept=await f.run([a("concept","finance.concept.create",{concept:"Synthetic household utility",categoryIds:[category]})]);
+  const conceptId=concept.receipt.results[0].entityId!;
+  const created=await f.run([
+   a("budget","finance.budget.addition.create",{month,categoryId:category,conceptId,assignedMinor:10000,spaceId}),
+   a("obligation","finance.obligation.create",{title:"Synthetic utility obligation",concept:"Synthetic utility obligation",conceptId,kind:"expense",expectedAmountMinor:8000,reservedMinor:0,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:testDate}),
+  ]);
+  const obligationId=created.receipt.results[1].entityId!;
+  const occurrenceId=String(f.sqlite.prepare("SELECT id FROM finance_obligation_occurrences WHERE obligation_id=?").get(obligationId)?.id);
+  await runWithDomainDatabase(f.database,()=>v2Action(actor.userId,{action:"finance.obligation.pay",occurrenceId,amountMinor:3000,occurredOn:testDate,conceptId}));
+  const ui=await runWithDomainDatabase(f.database,()=>v2StateFor(actor.userId));
+  const uiRow=ui.finance.budgets.find((row)=>row.month===month&&row.categoryId===category)!;
+  const mcp=await createMcpReadService(f.database,actor).getBudget({month,limit:20}) as {items:Array<Record<string,unknown>>;summary:Record<string,unknown>};
+  const mcpRow=mcp.items.find((row)=>row.categoryId===category)!;
+  for(const field of ["effectiveAssignedMinor","spentMinor","remainingMinor","netRemainingMinor","excessMinor","taskRemainderMinor","obligationCoveredRemainingMinor","obligationUncoveredRemainingMinor","freeRemainderMinor"] as const){
+   assert.equal(mcpRow[field],uiRow[field],`UI and MCP must share ${field}.`);
+  }
+  assert.equal(uiRow.effectiveAssignedMinor,10000);
+  assert.equal(uiRow.spentMinor,3000);
+  assert.equal(uiRow.obligationCoveredRemainingMinor,5000);
+  assert.equal(uiRow.freeRemainderMinor,2000);
+  assert.equal(uiRow.remainingMinor,7000);
+  assert.equal(mcp.summary.obligationCoverageMinor,ui.finance.summary.obligationCoverageMinor);
+  assert.equal(mcp.summary.obligationUncoveredMinor,ui.finance.summary.obligationUncoveredMinor);
+  assert.equal(mcp.summary.committedMinor,ui.finance.summary.committedMinor);
+  assert.equal(f.sqlite.prepare("SELECT obligation_coverage_snapshot FROM finance_transactions WHERE obligation_occurrence_id=?").get(occurrenceId)?.obligation_coverage_snapshot,"specific");
+  const day=await createMcpReadService(f.database,actor).getFinancialDayProjection({date:testDate,detail_limit:50}) as {metrics:{committedMinor:number};commitments:{categories:{items:Array<Record<string,unknown>>}}};
+  const dayRow=day.commitments.categories.items.find(row=>row.categoryId===category)!;
+  assert.equal(dayRow.remainingMinor,uiRow.remainingMinor,"La proyección conserva concepto, espacio y cobertura del pago.");
+  assert.equal(day.metrics.committedMinor,ui.finance.summary.committedMinor);
+
+ }finally{f.close();}
+});
+
+test("obligaciones guardan clasificación o elegibilidad general explícita y rechazan relaciones contradictorias", async () => {
+ const f=domainFixture();try{
+  const [account,,category,spaceId]=await setup(f);
+  const madeConcept=await f.run([a("concept","finance.concept.create",{concept:"Synthetic classified obligation",categoryIds:[category]})]);
+  const conceptId=madeConcept.receipt.results[0].entityId!;
+  const otherCategoryResult=await f.run([a("other-category","finance.category.create",{name:"Synthetic other category",kind:"expense"})]);
+  const otherCategory=otherCategoryResult.receipt.results[0].entityId!;
+  const otherConceptResult=await f.run([a("other-concept","finance.concept.create",{concept:"Synthetic other-category concept",categoryIds:[otherCategory]})]);
+  const otherConcept=otherConceptResult.receipt.results[0].entityId!;
+  const dateValue="2026-11-25";
+  const made=await f.run([
+   a("general","finance.obligation.create",{title:"Synthetic general obligation",kind:"expense",expectedAmountMinor:5000,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:dateValue,budgetCoverageScope:"general"}),
+   a("specific","finance.obligation.create",{title:"Synthetic classified obligation",kind:"expense",expectedAmountMinor:7000,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:dateValue,conceptId}),
+   a("additional","finance.obligation.create",{title:"Synthetic additional obligation",kind:"expense",expectedAmountMinor:3000,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:dateValue,conceptId,budgetCoverageScope:"additional"}),
+  ]);
+  const generalId=made.receipt.results[0].entityId!;
+  const specificId=made.receipt.results[1].entityId!;
+  const additionalId=made.receipt.results[2].entityId!;
+  assert.deepEqual({...f.sqlite.prepare("SELECT concept_id,budget_coverage_scope FROM finance_obligations WHERE id=? AND owner_id=?").get(generalId,actor.userId)},{concept_id:null,budget_coverage_scope:"general"});
+  assert.deepEqual({...f.sqlite.prepare("SELECT concept_id,budget_coverage_scope FROM finance_obligations WHERE id=? AND owner_id=?").get(specificId,actor.userId)},{concept_id:conceptId,budget_coverage_scope:null});
+  assert.deepEqual({...f.sqlite.prepare("SELECT concept_id,budget_coverage_scope,covered_by_budget FROM finance_obligations WHERE id=? AND owner_id=?").get(additionalId,actor.userId)},{concept_id:conceptId,budget_coverage_scope:"additional",covered_by_budget:0});
+  const additionalRead=await createMcpReadService(f.database,actor).getObligation({obligation_id:additionalId}) as {obligation:{budgetCoverageScope:string}};
+  assert.equal(additionalRead.obligation.budgetCoverageScope,"additional");
+
+  const before=f.sqlite.prepare("SELECT COUNT(*) AS count FROM finance_obligations WHERE owner_id=?").get(actor.userId)?.count;
+  await assert.rejects(()=>f.engine.prepare([a("wrong-category","finance.obligation.create",{title:"Synthetic invalid category relation",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:dateValue,conceptId:otherConcept})]));
+  await assert.rejects(()=>f.engine.prepare([a("income-scope","finance.obligation.create",{title:"Synthetic invalid income scope",kind:"income",expectedAmountMinor:1000,accountId:account,categoryId:"",spaceId,frequency:"once",nextDueDate:dateValue,budgetCoverageScope:"general"})]));
+  await assert.rejects(
+   ()=>f.engine.prepare([a("conflict","finance.obligation.create",{title:"Synthetic conflicting obligation",kind:"expense",expectedAmountMinor:1000,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:dateValue,conceptId,budgetCoverageScope:"general"})]),
+   (error)=>String((error as {code?:string}).code||"")==="obligation_coverage_scope_conflict",
+  );
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM finance_obligations WHERE owner_id=?").get(actor.userId)?.count,before);
+
+  await f.run([a("classify","finance.obligation.update",{id:generalId,title:"Synthetic general obligation",kind:"expense",expectedAmountMinor:5000,accountId:account,categoryId:category,spaceId,frequency:"once",nextDueDate:dateValue,conceptId,budgetCoverageScope:null})]);
+  assert.deepEqual({...f.sqlite.prepare("SELECT concept_id,budget_coverage_scope FROM finance_obligations WHERE id=? AND owner_id=?").get(generalId,actor.userId)},{concept_id:conceptId,budget_coverage_scope:null});
  }finally{f.close();}
 });
 

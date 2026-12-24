@@ -1,5 +1,10 @@
 # Roadmap de Vida en Orden
 
+## v117 · aceptación de #68, #73 y #91
+
+- Validar la cobertura por concepto y los indicadores compartidos entre UI y MCP. Revisar selectivamente las obligaciones históricas sin clasificación con autorización del propietario.
+- Mantener la trazabilidad de pagos y las porciones reservadas para tareas. Cualquier reparación de datos requiere autorización independiente.
+
 ## v116 publicada: integridad presupuestaria y paridad MCP · 23 de diciembre de 2026
 
 - #68/#73: el resumen de cobertura y ejecución usa reglas de dominio compartidas por UI y MCP; diferencias del estimado no se confunden con insuficiencia presupuestaria.

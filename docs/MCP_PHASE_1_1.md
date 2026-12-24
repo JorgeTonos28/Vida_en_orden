@@ -50,7 +50,7 @@ En `calculateCommitments`:
 - `safetyMinor` afecta `committedMinor` y, por consecuencia, `uncommittedMinor`.
 - `budgetRows`, `budgetRemainingMinor`, `obligationReservedMinor`, `goalReservedMinor` y `coveredByBudgetMinor` no dependen directamente de esas dos cantidades.
 
-El MCP ya no envía cero artificial para esos valores. Su respuesta `get_budget.summary` contiene `liquidMinor`, `safetyBufferMinor`, `committedMinor`, `uncommittedMinor` y los componentes del compromiso para contrastarlos con `finance.summary` de la interfaz. Se conservan las reglas de no duplicación de `calculateCommitments`: base manual y provisión de obligación se solapan, adicionales y metas cubiertas amplían el sobre, y un gasto que consume una reserva no se suma dos veces.
+El MCP ya no envía cero artificial para esos valores. Su respuesta `get_budget.summary` contiene `liquidMinor`, `safetyBufferMinor`, `committedMinor`, `uncommittedMinor` y los componentes del compromiso para contrastarlos con `finance.summary` de la interfaz. `calculateCommitments` comparte el cálculo entre interfaz, disponibilidad y MCP. La cobertura entre asignaciones y obligaciones solo se descuenta cuando coincide el vínculo explícito de propietario, período, espacio, categoría y concepto; un fondo general sin concepto cubre dentro de la misma categoría y espacio con un orden determinista. Los gastos confirmados sustituyen la provisión pagada una sola vez.
 
 ## Consultas y límites
 

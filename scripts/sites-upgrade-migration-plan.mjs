@@ -8,14 +8,20 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const migrationFiles = (directory) => readdirSync(directory).filter((file) => /^\d{4}_.+\.sql$/.test(file)).sort();
 
 const safeRepeatableColumns = new Set([
+  "finance_transactions.obligation_coverage_snapshot",
+  "mcp_stage_finance_transactions.obligation_coverage_snapshot",
   "finance_obligations.income_payment_mode",
   "finance_obligations.expense_payment_mode",
   "finance_obligations.stopped_from_month",
   "finance_obligations.income_reliable",
+  "finance_obligations.concept_id",
+  "finance_obligations.budget_coverage_scope",
   "mcp_stage_finance_obligations.income_payment_mode",
   "mcp_stage_finance_obligations.expense_payment_mode",
   "mcp_stage_finance_obligations.stopped_from_month",
   "mcp_stage_finance_obligations.income_reliable",
+  "mcp_stage_finance_obligations.concept_id",
+  "mcp_stage_finance_obligations.budget_coverage_scope",
 ]);
 
 export function filterVerifiedAdditions(sql, columns) {

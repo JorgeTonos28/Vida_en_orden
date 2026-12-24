@@ -70,6 +70,9 @@ test("calcula el presupuesto con el mismo líquido y colchón que Finanzas", asy
     obligationReservedMinor: 0,
     goalReservedMinor: 0,
     coveredByBudgetMinor: 0,
+    obligationCoverageMinor: 0,
+    obligationUncoveredMinor: 0,
+    obligationCoverageUnknownMinor: 0,
     committedMinor: 45000,
     uncommittedMinor: 45000,
     incomeExpectedMinor: 0,
@@ -124,6 +127,49 @@ test("presupuesto, asignaciones e informe MCP respetan el espacio y la cuenta se
     assert.equal(projection.metrics?.liquidConfirmedMinor, 9_000);
     await assert.rejects(() => reads.getBudget({ month: "2026-12", finance_space_id: "foreign-space" }), (error) => error instanceof McpReadError && error.code === "not_found");
     await assert.rejects(() => reads.getFinanceReport({ account_id: "foreign-account" }), (error) => error instanceof McpReadError && error.code === "not_found");
+  } finally { f.close(); }
+});
+
+test("el presupuesto y la proyección atribuyen las distribuciones al mismo concepto y categoría", async () => {
+  const f = domainFixture();
+  try {
+    const ownerId = "synthetic-owner";
+    const stamp = "2026-12-01T12:00:00.000Z";
+    for (const [id, name] of [["synthetic-header-category", "Synthetic header category"], ["synthetic-line-category", "Synthetic line category"]] as const) {
+      f.sqlite.prepare("INSERT INTO finance_categories(id,owner_id,name,kind,color,created_at,updated_at) VALUES(?,?,?,'expense','#2463eb',?,?)")
+        .run(id, ownerId, name, stamp, stamp);
+    }
+    f.sqlite.prepare("INSERT INTO finance_accounts(id,owner_id,name,type,currency,opening_balance_minor,opening_balance_date,archived,created_at,updated_at,bank_name) VALUES(?,?,?,'bank','DOP',1000000,'2026-01-01',0,?,?,'Synthetic bank')")
+      .run("synthetic-distribution-account", ownerId, "Synthetic distribution account", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_concepts(id,owner_id,concept,normalized,active,created_at,updated_at) VALUES(?,?,'Synthetic line concept','synthetic line concept',1,?,?)")
+      .run("synthetic-line-concept", ownerId, stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transactions(id,owner_id,type,account_id,amount_minor,occurred_on,status,category_id,description,payment_method,counterparty_bank,created_at,updated_at) VALUES(?,?,'expense',?,231500,'2026-12-10','confirmed',?,'Synthetic distributed expense','standard','',?,?)")
+      .run("synthetic-distribution-transaction", ownerId, "synthetic-distribution-account", "synthetic-header-category", stamp, stamp);
+    f.sqlite.prepare("INSERT INTO finance_transaction_distributions(id,owner_id,transaction_id,category_id,concept_id,amount_minor,detail,position,created_at,updated_at) VALUES(?,?,?,?,?,231500,'Synthetic line',0,?,?)")
+      .run("synthetic-distribution-line", ownerId, "synthetic-distribution-transaction", "synthetic-line-category", "synthetic-line-concept", stamp, stamp);
+
+    const reads = createMcpReadService(f.database, { userId: ownerId, email: "owner@example.test", fullName: "Synthetic owner" }, () => new Date("2026-12-21T12:00:00.000Z"));
+    const budget = await reads.getBudget({ month: "2026-12" }) as { items: Array<{ categoryId: string; spentMinor: number }> };
+    const projection = await reads.getFinancialDayProjection({ date: "2026-12-21" }) as { commitments: { categories: { items: Array<{ categoryId: string; spentMinor: number }> } } };
+    const budgetLine = budget.items.find((row) => row.categoryId === "synthetic-line-category");
+    const projectionLine = projection.commitments.categories.items.find((row) => row.categoryId === "synthetic-line-category");
+    const budgetHeader = budget.items.find((row) => row.categoryId === "synthetic-header-category");
+    const projectionHeader = projection.commitments.categories.items.find((row) => row.categoryId === "synthetic-header-category");
+    assert.equal(budgetLine?.spentMinor, 231_500);
+    assert.equal(projectionLine?.spentMinor, 231_500);
+    assert.equal(budgetHeader?.spentMinor ?? 0, 0);
+    assert.equal(projectionHeader?.spentMinor ?? 0, 0);
+  } finally { f.close(); }
+});
+
+test("la proyección conserva su estado sin historial cuando la tabla de distribuciones aún no existe", async () => {
+  const f = domainFixture();
+  try {
+    f.sqlite.exec("DROP TABLE finance_transaction_distributions");
+    const reads = createMcpReadService(f.database, { userId: "synthetic-owner", email: "owner@example.test", fullName: "Synthetic owner" }, () => new Date("2026-12-21T12:00:00.000Z"));
+    const projection = await reads.getFinancialDayProjection({ date: "2026-12-21" }) as { status: string; reason?: string };
+    assert.equal(projection.status, "insufficient_history");
+    assert.match(projection.reason || "", /No hay cuentas líquidas/);
   } finally { f.close(); }
 });
 

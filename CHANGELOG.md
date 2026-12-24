@@ -1,3 +1,9 @@
+# Publicación v117 · transición presupuestaria v33
+
+- Se corrige la compensación entre obligaciones y asignaciones por concepto, espacio y período. Las porciones reservadas para tareas permanecen protegidas.
+- D1 v33 añade seis columnas opcionales sin backfill. Las obligaciones históricas sin clasificación mantienen una retención conservadora hasta su revisión.
+- La publicación Sites-first conserva es-toolkit 1.54.0 y Recharts 3.8.0. La renovación WebAuthn del nuevo release es independiente. #68, #73 y #91 siguen abiertos.
+
 # Publicación v116 y sincronización de #68/#73 · 2026-12-23
 
 - La candidata privada autorizada se publicó como v116; v115 se conserva para reversión. D1 mantiene manifiesto v32, sin DDL, migraciones ni escrituras productivas de negocio.
