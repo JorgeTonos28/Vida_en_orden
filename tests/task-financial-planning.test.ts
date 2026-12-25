@@ -249,3 +249,34 @@ test("actual-only task coverage appears in its historical budget month, outside 
   assert.equal(result.forecasts[0]?.uncoveredExecutedMinor, 3_000);
   assert.equal(result.totalUnbudgetedMinor, 0);
 });
+
+test("a closed task with valid unused coverage does not require reconciliation", () => {
+  const allocation = { id: "link", taskId: "task-1", budgetId: "budget", amountMinor: 14000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a" };
+  const result = deriveTaskForecasts({ tasks: [task({ done: true, estimatedExpenseMinor: 14000 })], taskSpend: { "task-1": 13200 }, taskSpendByMonth: { "task-1|2026-12": 13200 }, allocations: [allocation], month: "2026-12" });
+  assert.equal(result.forecasts.length, 0);
+  const summary = deriveTaskFinancialSummary({ task: task({ done: true, estimatedExpenseMinor: 14000 }), allocations: [allocation], taskSpendMinor: 13200, taskSpendByMonth: { "task-1|2026-12": 13200 } });
+  assert.equal(summary.budgetRemainderMinor, 800);
+  assert.equal(summary.estimatedRemainderMinor, 0);
+  assert.equal(summary.uncoveredEstimateMinor, 0);
+  assert.equal(summary.coverageStatus, "covered");
+  assert.equal(summary.review.status, "clear");
+});
+test("closed tasks still flag uncovered execution and explicit or stale reviews", () => {
+  const allocation = { id: "link", taskId: "task-1", budgetId: "budget", amountMinor: 14000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a" };
+  const summary = deriveTaskFinancialSummary({ task: task({ done: true }), allocations: [allocation], taskSpendMinor: 15000, taskSpendByMonth: { "task-1|2026-12": 15000 } });
+  assert.equal(summary.uncoveredExecutedMinor, 1000);
+  assert.equal(summary.review.status, "pending");
+  assert.equal(taskBudgetAdjustmentPending(task({ done: true, expenseAdjustmentPending: true }), [allocation]), true);
+  assert.equal(taskBudgetAdjustmentPending(task({ done: true, scheduledDate: "2027-01-02" }), [allocation], { spendByMonth: { "2026-12": 13200 } }), true);
+});
+
+test("fully spent linked coverage remains covered in the task summary", () => {
+  const allocation = { id: "link", taskId: "task-1", budgetId: "budget", amountMinor: 14000, month: "2026-12", categoryId: "cat-a", conceptId: "concept-a" };
+  const summary = deriveTaskFinancialSummary({
+    task: task({ done: true, estimatedExpenseMinor: 14000 }),
+    allocations: [allocation], taskSpendMinor: 14000, taskSpendByMonth: { "task-1|2026-12": 14000 },
+  });
+  assert.equal(summary.effectiveCoveredMinor, 0);
+  assert.equal(summary.coverageStatus, "covered");
+  assert.equal(summary.review.status, "clear");
+});

@@ -98,7 +98,7 @@ function deriveCoverage(task: FinancialTask, allocations: FinanceTaskBudgetAlloc
   const uncoveredExecutedMinor = executionCoverageByMonth.reduce((sum, item) => sum + item.uncoveredMinor, 0);
   const estimateMinor = task.estimatedExpenseMinor;
   const executedMinor = Math.max(0, taskSpendMinor || 0);
-  const estimatedRemainderMinor = estimateMinor === null ? null : Math.max(0, estimateMinor - executedMinor);
+  const estimatedRemainderMinor = estimateMinor === null ? null : task.done || task.archived ? 0 : Math.max(0, estimateMinor - executedMinor);
   const effectiveCoveredMinor = estimatedRemainderMinor === null ? null : Math.min(estimatedRemainderMinor, budgetRemainderMinor);
   const uncoveredEstimateMinor = estimatedRemainderMinor === null || effectiveCoveredMinor === null
     ? null
@@ -111,13 +111,15 @@ function deriveCoverage(task: FinancialTask, allocations: FinanceTaskBudgetAlloc
   const reviewReason = !adjustmentPending && uncoveredExecutedMinor === 0 ? null
     : uncoveredExecutedMinor > 0 ? "El gasto confirmado vinculado supera la cobertura presupuestaria de uno o más períodos. Revisa la diferencia antes de conciliar."
       : staleReasons.length ? `Revisar asignaciones por ${staleReasons.join(", ")}.`
-      : task.done || task.archived ? "La tarea está cerrada y conserva una porción superior al gasto ejecutado del período."
-        : "La tarea mantiene una revisión presupuestaria pendiente.";
+      : "La tarea mantiene una revisión presupuestaria pendiente.";
   const deviationMinor = estimateMinor === null ? null : executedMinor - estimateMinor;
+  const executedCoveredMinor = executionCoverageByMonth.reduce((sum, item) => sum + item.executedMinor - item.uncoveredMinor, 0);
+  const totalCoveredMinor = executedCoveredMinor + (effectiveCoveredMinor || 0);
   const coverageStatus: TaskFinancialSummary["coverageStatus"] = estimateMinor === null ? "not_estimated"
     : estimateMinor === 0 ? "zero_estimate"
       : deviationMinor !== null && deviationMinor > 0 ? "over_estimate"
-        : effectiveCoveredMinor === 0 ? "uncovered"
+        : totalCoveredMinor === 0 ? "uncovered"
+          : (uncoveredExecutedMinor || 0) > 0 ? "partial"
           : (uncoveredEstimateMinor || 0) > 0 ? "partial" : "covered";
   return {
     period,
@@ -221,11 +223,8 @@ export function taskBudgetAdjustmentPending(
     const assignedMinor = links.filter((item) => item.month === month).reduce((sum, item) => sum + item.amountMinor, 0);
     if (assignedMinor !== spendForMonth(month)) return true;
   }
-  if ((task.done || task.archived) && task.estimatedExpenseMinor !== null) {
-    const byMonth = new Map<string, number>();
-    for (const link of links) byMonth.set(link.month, (byMonth.get(link.month) || 0) + link.amountMinor);
-    for (const [month, assignedMinor] of byMonth) if (assignedMinor > spendForMonth(month)) return true;
-  }
+  // Closing a task does not release its unused allocation. A valid remaining
+  // portion is historical coverage and needs no review by itself.
   return false;
 }
 
