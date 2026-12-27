@@ -1,3 +1,4 @@
+import { guardEnvironment } from "@/lib/maintenance/write-suspension";
 import { env } from "cloudflare:workers";
 import { stateFor } from "@/lib/home-server";
 import { v2StateFor } from "@/lib/v2-server";
@@ -11,7 +12,7 @@ export const runtime="edge";
 export const dynamic="force-dynamic";
 type Environment={DB?:D1Database;MCP_OWNER_USER_ID?:string;MCP_OWNER_EMAIL?:string;MCP_APPROVAL_ORIGIN?:string};
 async function handle(request:Request){
-  const runtimeEnv=env as unknown as Environment;
+  const runtimeEnv=guardEnvironment(env as unknown as Environment);
   const dependencies:NotificationDependencies={
     database:runtimeEnv.DB as D1Database,
     ownerPolicy:{ownerUserId:runtimeEnv.MCP_OWNER_USER_ID,ownerEmail:runtimeEnv.MCP_OWNER_EMAIL},

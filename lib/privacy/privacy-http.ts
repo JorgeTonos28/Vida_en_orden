@@ -1,3 +1,4 @@
+import { isSuspendedDatabase } from "../maintenance/write-suspension.ts";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -44,7 +45,7 @@ type PrivacySettings = {
   appLockOnBackground: boolean; financeLockOnBackground: boolean;
 };
 export type PrivacyIdentity = { userId: string; email: string; fullName: string | null };
-export type Dependencies = { database: D1Database; ownerPolicy: McpOwnerPolicy; origin: string; now?: () => number; resolveIdentity?: (request: Request) => Promise<PrivacyIdentity> };
+export type Dependencies = { database: D1Database; ownerPolicy: McpOwnerPolicy; origin: string; now?: () => number; resolveIdentity?: (request: Request) => Promise<PrivacyIdentity>; recoveryUnlockOnly?: boolean };
 type Device = { deviceHash: string; rawToken: string | null; appLocked: boolean; financeLocked: boolean };
 
 const defaultSettings: PrivacySettings = { appLockEnabled: false, financeLockEnabled: false, appIdleMinutes: 5, financeIdleMinutes: 5, appLockOnBackground: false, financeLockOnBackground: false };
@@ -187,8 +188,9 @@ export async function privacyAccess(request: Request, database: D1Database, opti
   const ownerId = options.scopeId || authenticateMcpRequest(request, options.ownerPolicy).userId;
   if (!await privacySchemaReady(database)) return { settings: { ...defaultSettings }, appUnlocked: true, financeUnlocked: true, device: null, appSession: null, financeSession: null };
   const now = options.now ?? Date.now();
+  const readOnly = options.readOnly || isSuspendedDatabase(database);
   const settings = await readSettings(database, ownerId);
-  const { device, setCookie } = await deviceFor(request, database, ownerId, settings, now, false, !options.readOnly);
+  const { device, setCookie } = await deviceFor(request, database, ownerId, settings, now, false, !readOnly);
   if (!device) {
     const priorLocks = await priorDeviceLocks(database, ownerId);
     const appUnlocked = !(settings.appLockEnabled || priorLocks.appLocked);
@@ -196,10 +198,10 @@ export async function privacyAccess(request: Request, database: D1Database, opti
     return { settings, appUnlocked, financeUnlocked, device: null, appSession: null, financeSession: null };
   }
   const appRequired = settings.appLockEnabled || device.appLocked;
-  const appSession = appRequired ? await findSession(request, database, ownerId, device.deviceHash, "app", settings.appIdleMinutes, now, undefined, !options.readOnly) : null;
+  const appSession = appRequired ? await findSession(request, database, ownerId, device.deviceHash, "app", settings.appIdleMinutes, now, undefined, !readOnly) : null;
   const appUnlocked = !appRequired || !!appSession;
   const financeRequired = settings.financeLockEnabled || device.financeLocked;
-  const financeSession = financeRequired && appUnlocked ? await findSession(request, database, ownerId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null, !options.readOnly) : null;
+  const financeSession = financeRequired && appUnlocked ? await findSession(request, database, ownerId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null, !readOnly) : null;
   const financeUnlocked = appUnlocked && (!financeRequired || !!financeSession);
   return { settings, appUnlocked, financeUnlocked, device, appSession, financeSession, setCookie };
 }
@@ -286,14 +288,25 @@ export async function handlePrivacyRequest(request: Request, dependencies: Depen
         throw new PlanError("credential_unavailable", "Hay autenticadores duplicados en la configuración segura.", 503);
       const currentCsrf = cookieValue(request, csrfCookie);
       const csrfToken = tokenSchema.safeParse(currentCsrf).success ? currentCsrf : randomToken();
-      const { device, setCookie } = await deviceFor(request, dependencies.database, actor.userId, settings, now, true);
+      const suspended = isSuspendedDatabase(dependencies.database);
+      const touch = !suspended && !dependencies.recoveryUnlockOnly;
+      const { device, setCookie } = await deviceFor(request, dependencies.database, actor.userId, settings, now, !suspended, touch);
+      if (!device && suspended) {
+        const locks = await priorDeviceLocks(dependencies.database, actor.userId);
+        const appUnlocked = !(settings.appLockEnabled || locks.appLocked);
+        const financeUnlocked = appUnlocked && !(settings.financeLockEnabled || locks.financeLocked);
+        return json({ settings, appUnlocked, financeUnlocked, appLocked: !appUnlocked, financeLocked: !financeUnlocked,
+          credentialCount: authenticatorRows.results.length, privacyReady: authenticatorRows.results.length > 0,
+          schemaReady: true, recoveryCodesRemaining: Number(recovery?.total || 0), authenticators: [],
+          csrfToken, writesSuspended: true }, 200, [cookie(csrfCookie, csrfToken, 600)]);
+      }
       if (!device) throw new PlanError("privacy_unavailable", "No se pudo preparar el dispositivo.", 503);
       const requestWithDevice = new Request(request.url, { method: "GET", headers: new Headers(request.headers) });
       if (!cookieValue(requestWithDevice, deviceCookie)) requestWithDevice.headers.set("cookie", `${request.headers.get("cookie") || ""}; ${deviceCookie}=${device.rawToken}`);
-      const appSession = settings.appLockEnabled || device.appLocked ? await findSession(requestWithDevice, dependencies.database, actor.userId, device.deviceHash, "app", settings.appIdleMinutes, now) : null;
+      const appSession = settings.appLockEnabled || device.appLocked ? await findSession(requestWithDevice, dependencies.database, actor.userId, device.deviceHash, "app", settings.appIdleMinutes, now, undefined, touch) : null;
       const appUnlocked = !(settings.appLockEnabled || device.appLocked) || !!appSession;
       const financeRequired = settings.financeLockEnabled || device.financeLocked;
-      const financeSession = financeRequired && appUnlocked ? await findSession(requestWithDevice, dependencies.database, actor.userId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null) : null;
+      const financeSession = financeRequired && appUnlocked ? await findSession(requestWithDevice, dependencies.database, actor.userId, device.deviceHash, "finance", settings.financeIdleMinutes, now, settings.appLockEnabled || device.appLocked ? appSession?.hash : null, touch) : null;
       const financeUnlocked = appUnlocked && (!financeRequired || !!financeSession);
       return json({ settings, appUnlocked, financeUnlocked, appLocked: !appUnlocked, financeLocked: !financeUnlocked, credentialCount: authenticatorRows.results.length, privacyReady: authenticatorRows.results.length > 0, schemaReady: true, recoveryCodesRemaining: Number(recovery?.total || 0), authenticators: authenticatorRows.results.map(value => ({ credentialId: String(value.credential_id), nickname: String(value.nickname), createdAt: Number(value.created_at), lastUsedAt: value.last_used_at === null ? null : Number(value.last_used_at) })), csrfToken }, 200, [cookie(csrfCookie, csrfToken, 600), ...(setCookie ? [setCookie] : [])]);
     }
@@ -301,6 +314,10 @@ export async function handlePrivacyRequest(request: Request, dependencies: Depen
     requirePrivacyCsrf(request);
     const parsed = actionSchema.safeParse(await readBoundedJson(request));
     if (!parsed.success) throw new PlanError("invalid_input", "Acción de privacidad inválida.", 400);
+    if (dependencies.recoveryUnlockOnly && !(parsed.data.action === "unlock" || parsed.data.action === "lock"
+      || (parsed.data.action === "challenge" && ["unlock_app", "unlock_finance"].includes(parsed.data.purpose)))) {
+      throw new PlanError("writes_suspended", "Durante la recuperación solo se permite desbloquear o bloquear con WebAuthn.", 503);
+    }
     const settings = await readSettings(dependencies.database, actor.userId);
     const { device } = await deviceFor(request, dependencies.database, actor.userId, settings, now, false);
     if (!device) throw new PlanError("device_required", "Actualiza el estado de privacidad antes de continuar.", 409);

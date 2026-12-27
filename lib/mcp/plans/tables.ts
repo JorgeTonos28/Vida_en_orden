@@ -268,6 +268,16 @@ export const BUSINESS_TABLES = [
     "shared": false
   },
   {
+    "name": "finance_fund_flows",
+    "columns": ["id", "owner_id", "kind", "currency", "space_id", "created_at", "updated_at"],
+    "primaryKey": "id", "scopeColumn": "owner_id", "shared": false
+  },
+  {
+    "name": "finance_fund_flow_links",
+    "columns": ["id", "owner_id", "flow_id", "transaction_id", "role", "created_at"],
+    "primaryKey": "id", "scopeColumn": "owner_id", "shared": false
+  },
+  {
     "name": "finance_transactions",
     "columns": [
       "id",

@@ -44,8 +44,8 @@ export async function privacyCommand<T = Record<string, unknown>>(csrfToken: str
   if (!response.ok) throw new Error(result.message || result.error || "No se pudo aplicar el cambio de privacidad.");
   return result;
 }
-export async function fetchAppState(options: { appOpen?: boolean } = {}): Promise<AppData> {
-  const response = await fetch(`/api/state${options.appOpen ? "?app_open=1" : ""}`, { cache: "no-store", credentials: "same-origin" });
+export async function fetchAppState(): Promise<AppData> {
+  const response = await fetch("/api/state", { cache: "no-store", credentials: "same-origin" });
   const result = await response.json() as AppData & { error?: string; message?: string };
   if (!response.ok) throw new Error(result.message || result.error || "No se pudieron cargar los datos.");
   return result;

@@ -1,3 +1,7 @@
+# Cierre v123
+
+El propietario aceptó #95, #96, #97 y #98, además de la persistencia del espacio financiero. La conciliación histórica de fondos en tránsito permanece pendiente como operación de datos independiente. Véase [la evidencia de cierre](RELEASE_V123_SYNC.md).
+
 # Roadmap de Vida en Orden
 
 ## v117 · aceptación de #68, #73 y #91

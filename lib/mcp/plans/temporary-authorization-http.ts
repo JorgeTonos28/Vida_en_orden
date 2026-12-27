@@ -19,7 +19,7 @@ const bodySchema = z.discriminatedUnion("action", [
 
 export type TemporaryAuthorizationHttpDependencies = {
   database: DomainDatabase; ownerPolicy: McpOwnerPolicy; context: QaBuildContext; origin: string;
-  credentials: readonly PinnedCredential[]; registry: ActionRegistry; releaseId: string | null; enabled: boolean; executionConfiguration?:EffectiveExecutionConfiguration; now?: () => number;
+  credentials: readonly PinnedCredential[]; registry: ActionRegistry; releaseId: string | null; enabled: boolean; executionConfiguration?:EffectiveExecutionConfiguration; maintenanceOnly?: boolean; now?: () => number;
 };
 
 export async function handleTemporaryAuthorizationRequest(request: Request, dependencies: TemporaryAuthorizationHttpDependencies) {
@@ -51,11 +51,14 @@ export async function handleTemporaryAuthorizationRequest(request: Request, depe
       credentialConfigured: credentials.length > 0,
       authorization: active ? { authorizationId: active.authorization_id, authorizedAt: active.authorized_at, expiresAt: active.expires_at, riskScope: ["R1", "R2"], revoked: false } : null,
       temporaryAuthorizationActive,
+      maintenancePaused: !!dependencies.maintenanceOnly,
       durationMs: TEMPORARY_AUTHORIZATION_MS,
-      businessWritesEnabled: productionExecutionReady&&temporaryAuthorizationActive,
+      businessWritesEnabled: !dependencies.maintenanceOnly&&productionExecutionReady&&temporaryAuthorizationActive,
     }, 200, token);
     const parsed = bodySchema.safeParse(await approvalBody(request));
     if (!parsed.success) throw new PlanError("invalid_input", "Solicitud de autorización inválida.", 400);
+    if (dependencies.maintenanceOnly && parsed.data.action === "revoke")
+      throw new PlanError("writes_disabled", "La revocación no está disponible durante el mantenimiento.", 503);
     if (parsed.data.action === "revoke") {
       const result = await revokeTemporaryAuthorization({ database: dependencies.database, actor, authorizationId: parsed.data.authorizationId, now });
       const remaining=await currentTemporaryAuthorization({database:dependencies.database,actor,context:dependencies.context,expectedReleaseId:currentReleaseId,approvalOrigin:dependencies.origin,credentials:dependencies.credentials,registry:dependencies.registry,now});
@@ -70,7 +73,7 @@ export async function handleTemporaryAuthorizationRequest(request: Request, depe
       return approvalJson({ publicKey: challenge.publicKey, expiresAt: challenge.expiresAt, scope: ["R1", "R2"], durationMs: TEMPORARY_AUTHORIZATION_MS });
     }
     const authorization = await grantTemporaryAuthorization({ database: dependencies.database, actor, context: dependencies.context, expectedReleaseId: dependencies.releaseId, approvalOrigin: dependencies.origin, credentials, registry: dependencies.registry, challenge: parsed.data.challenge, proof: parsed.data.proof, now });
-    return approvalJson({ authorization, temporaryAuthorizationActive:true, renewalRequired:false, productionExecutionReady:true, businessWritesEnabled:true });
+    return approvalJson({ authorization, temporaryAuthorizationActive:true, renewalRequired:false, productionExecutionReady:true, maintenancePaused:!!dependencies.maintenanceOnly, businessWritesEnabled:!dependencies.maintenanceOnly });
   } catch (error) {
     await finishDeniedRequest(request);
     return approvalError(error);

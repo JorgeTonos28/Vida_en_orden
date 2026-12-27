@@ -9,6 +9,7 @@ type InstallPlan = {
   manifestDigest: string;
   schemaDigest: string;
   csrfToken?: string;
+  maintenance?: { writesSuspended: boolean; recoveryReadOnly: boolean; installAllowed: boolean };
   objectsToAdd: { kind: "create" | "add_column"; name: string }[];
   conflicts: { name: string; reason: string }[];
   error?: string;
@@ -84,6 +85,9 @@ export default function SchemaInstallerClient() {
         <p>Manifiesto MCP v{plan.manifestVersion}</p>
         <p className="break-all text-sm">SHA-256: {plan.manifestDigest}</p>
         <p className="break-all text-sm">Esquema inspeccionado: <code>{plan.schemaDigest}</code></p>
+        <p>{plan.maintenance?.recoveryReadOnly ? "Recuperación de solo lectura. La instalación está deshabilitada."
+          : plan.maintenance?.writesSuspended ? "Escrituras suspendidas para mantenimiento."
+          : "Para instalar cambios, suspende primero las escrituras y verifica el cierre."}</p>
         <p>{plan.ready ? "Estructura lista y verificada." : plan.compatible ? `${plan.objectsToAdd.length} objetos o columnas por añadir.` : "Hay incompatibilidades; no se permite instalar."}</p>
       </section>
       {plan.objectsToAdd.length > 0 && <section className="space-y-2">
@@ -102,7 +106,7 @@ export default function SchemaInstallerClient() {
           <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
           <span>Confirmo que el plan mostrado corresponde a esta instalación y autorizo añadir únicamente estos objetos MCP.</span>
         </label>
-        <button className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50" disabled={busy || !confirmed || !plan.csrfToken} onClick={() => void install()}>
+        <button className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50" disabled={busy || !confirmed || !plan.csrfToken || !plan.maintenance?.installAllowed} onClick={() => void install()}>
           {busy ? "Instalando…" : "Instalar esquema MCP"}
         </button>
       </section>}

@@ -1,3 +1,4 @@
+import { guardEnvironment } from "@/lib/maintenance/write-suspension";
 import { finishDeniedRequest } from "@/lib/mcp/plans/limits";
 import { env } from "cloudflare:workers";
 import { handleApprovalRequest, approvalError } from "@/lib/mcp/plans/approval-http";
@@ -12,7 +13,7 @@ export const runtime="edge";
 type Environment=ProposalEnvironment & {DB?:D1Database;MCP_OWNER_USER_ID?:string;MCP_OWNER_EMAIL?:string;MCP_SITE_PROJECT_ID?:string};
 async function handle(request:Request,{params}:{params:Promise<{proposalId:string}>}){
  try{
-  const e=env as unknown as Environment;
+  const e=guardEnvironment(env as unknown as Environment);
   if(!e.DB)throw Error("Database unavailable");
   const dependencies=privacyDependencies(e);
   const privacy=await privacyAccess(request,dependencies.database,{ownerPolicy:dependencies.ownerPolicy,origin:dependencies.origin});

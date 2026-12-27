@@ -1,0 +1,96 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Prueba de diseño adaptable</title></head><body>
+<pre id="result">En curso</pre><iframe id="view" title="Vista de prueba" style="height:900px;border:0"></iframe>
+<script type="module">
+const frame = document.getElementById("view");
+const results = [];
+const checks = [];
+window.addEventListener("message", e => { if (e.origin === location.origin && e.data.mobileError) results.push({error: e.data.mobileError}); });
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitFor(predicate, label) {
+  for (let i = 0; i < 150; i++) {
+    try { if (predicate()) return; } catch {}
+    await pause(50);
+  }
+  throw new Error("No se encontró " + label);
+}
+const doc = () => frame.contentDocument;
+function button(label, within = doc()) {
+  return [...within.querySelectorAll("button")].find(el => el.textContent.trim() === label);
+}
+async function click(label, within = doc()) {
+  await waitFor(() => button(label, within), label);
+  button(label, within).click();
+  await pause(100);
+}
+function measure(width, view) {
+  const d = doc(), root = d.documentElement;
+  const offenders = [...d.querySelectorAll("body *")].filter(el => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || r.right <= root.clientWidth + 1) return false;
+    for (let p = el.parentElement; p && p !== d.body; p = p.parentElement) {
+      const s = frame.contentWindow.getComputedStyle(p);
+      if (["auto","scroll","hidden","clip"].includes(s.overflowX)) return false;
+    }
+    return true;
+  }).slice(0, 8).map(el => ({tag:el.tagName, cls:typeof el.className === "string" ? el.className.slice(0,75) : "", right:Math.round(el.getBoundingClientRect().right)}));
+  results.push({width, view, viewport:root.clientWidth, scroll:root.scrollWidth, body:d.body.scrollWidth, offenders});
+}
+try {
+  frame.style.width = "375px";
+  frame.src = "./index.html";
+  await waitFor(() => button("Finanzas"), "inicio");
+  for (const width of [320,360,375,390,430,768,1024,1280,1440]) {
+    frame.style.width = width + "px"; await pause(100);
+    await click("Resumen"); measure(width, "resumen");
+    await click("Tareas"); measure(width, "tareas");
+    const task = doc().querySelector(".taskName");
+    if (!task) throw new Error("Falta la tarea de prueba");
+    task.click(); await pause(100);
+    const taskDialog = doc().querySelector('[role="dialog"]');
+    if (!taskDialog) throw new Error("No se abrió la tarea");
+    measure(width, "detalle de tarea");
+    taskDialog.querySelector('[aria-label="Cerrar"]').click(); await pause(100);
+    await click("Finanzas"); measure(width, "finanzas");
+    const tabs = doc().querySelector(".financeTabs");
+    if (!tabs) throw new Error("Faltan las pestañas de Finanzas");
+    for (const label of ["Cuentas", "Movimientos", "Obligaciones", "Metas", "Reportes"]) {
+      await click(label, tabs); measure(width, "finanzas: " + label);
+    }
+    await click("Presupuesto", tabs); measure(width, "presupuesto");
+    const category = [...doc().querySelectorAll(".budgetCategoryButton")][0];
+    if (category) { category.click(); await pause(100); measure(width, "conceptos"); }
+    const detail = doc().querySelector(".budgetCoverageBreakdown > summary");
+    if (!detail) throw new Error("Falta el detalle de conciliación");
+    detail.click(); await pause(100);
+    if (!detail.parentElement.open) throw new Error("El detalle no se abrió");
+    measure(width, "detalle abierto");
+    const concept = doc().querySelector(".budgetConceptSelect");
+    if (!concept) throw new Error("Falta el concepto");
+    concept.click(); await pause(100);
+    if (concept.getAttribute("aria-pressed") !== "true") throw new Error("El concepto no se seleccionó");
+    measure(width, "concepto seleccionado");
+    const actions = [...doc().querySelectorAll(".incomeBudgetSection .budgetCategory > button:not(.lineTitle)")]
+      .filter(el => ["Conciliar", "Revisar", "Incorporar"].includes(el.textContent.trim()));
+    for (const label of ["Incorporar", "Conciliar", "Revisar"]) {
+      if (!actions.some(action => action.textContent.trim() === label)) throw new Error("Falta la acción " + label);
+    }
+    for (const action of actions) {
+      const rect = action.getBoundingClientRect();
+      checks.push({width, action:action.textContent.trim(), height:Math.round(rect.height), right:Math.round(rect.right)});
+      action.click(); await pause(100); measure(width, "acción: " + action.textContent.trim());
+      const close = doc().querySelector('[role="dialog"] [aria-label="Cerrar"]');
+      if (!close) throw new Error("La acción no abrió un diálogo");
+      close.click(); await pause(100);
+    }
+    await click("Planificación"); measure(width, "planificación");
+    await click("Compras"); measure(width, "compras");
+    await click("Configuración"); measure(width, "configuración");
+  }
+} catch (e) { results.push({error:String(e)}); }
+const failures = results.filter(r => r.error || r.scroll > r.viewport || r.body > r.viewport);
+for (const check of checks) if (check.right > check.width + 1 || (check.width <= 720 && check.height < 44)) failures.push({actionFailure:check});
+document.getElementById("result").textContent = JSON.stringify({measurements:results, checks, failures});
+if (new URLSearchParams(location.search).has("report")) {
+  await fetch("/__mobile_test_result", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({measurements:results, checks, failures})}).catch(() => {});
+}
+</script></body></html>

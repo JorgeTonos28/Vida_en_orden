@@ -1,5 +1,7 @@
 import type { FinanceState } from "./app-types.ts";
-import { calculateAccountBalance, calculateCommitments, obligationActiveForMonth } from "./finance-math.ts";
+import { fundFlowAccountingForFinance } from "./finance-funds-in-transit.ts";
+import { economicMovementAmounts } from "./finance-economic-movements.ts";
+import { calculateAccountBalance, calculateCommitments, dateInTimeZone, obligationActiveForMonth } from "./finance-math.ts";
 import { effectiveTransactionDistributions } from "./domain/transaction-distribution.ts";
 import { calculateSafetyBuffer } from "./finance-safety-buffer.ts";
 import { calculateCashflowProjectionThroughDate, calculateExpectedIncomeDetailsThroughDate, type CashflowEvent, type ExpectedIncomeItem } from "./finance-projection.ts";
@@ -65,6 +67,9 @@ export type FinanceAvailabilityAtDate = {
   closedIncome: ExpectedIncomeItem[];
   cashflowMode: "confirmed_history" | "projected" | null;
   cashflowProjectedMinor: number | null;
+  cashflowOwnProjectedMinor: number | null;
+  ownTransitMinor: number | null;
+  thirdPartyOutstandingMinor: number | null;
   cashflowChangeMinor: number | null;
   cashflowEvents: CashflowEvent[];
   cashflowDetailsTruncated: boolean;
@@ -76,7 +81,12 @@ function validDate(value: string) {
     && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
 }
 
-function day(value: string | null | undefined) { return value?.slice(0, 10) || ""; }
+function day(value: string | null | undefined) {
+  if (!value) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const instant = new Date(value);
+  return Number.isNaN(instant.getTime()) ? "" : dateInTimeZone(instant, "America/Santo_Domingo");
+}
 function isBeforeCutoff(value: string | null | undefined, asOfDate: string) {
   const date = day(value || "");
   return validDate(date) && date <= asOfDate;
@@ -104,7 +114,7 @@ function historicalLimitation(finance: FinanceState, asOfDate: string, today: st
   // requested day, fail closed instead of presenting today's configuration as past truth.
   if (asOfDate < today) {
     const archivedAccountsWithoutDate = finance.accounts.filter((account) => account.archived && account.type !== "credit"
-      && account.createdAt.slice(0, 10) <= asOfDate && account.openingBalanceDate <= asOfDate)
+      && day(account.createdAt) <= asOfDate && account.openingBalanceDate <= asOfDate)
       .some((account) => !finance.audits.some((audit) => audit.entityType === "account" && audit.entityId === account.id && audit.action === "archived"));
     if (archivedAccountsWithoutDate) return "No se conoce la fecha de archivo de una cuenta líquida.";
     if (!isBeforeCutoff(finance.settings.updatedAt, asOfDate)) {
@@ -145,7 +155,7 @@ function historicalLimitation(finance: FinanceState, asOfDate: string, today: st
     if (finance.transactions.some((row) => row.occurredOn <= asOfDate && row.status === "voided" && !row.voidedAt)) {
       return "Un movimiento anulado no conserva la fecha de anulación necesaria para reconstruir el corte.";
     }
-    if (finance.audits.some((audit) => audit.occurredAt.slice(0, 10) > asOfDate
+    if (finance.audits.some((audit) => day(audit.occurredAt) > asOfDate
       && ((audit.entityType === "transaction" && ["updated", "reclassified", "concept_reclassified", "voided"].includes(audit.action))
         || (audit.entityType === "budget" && ["set", "updated", "addition_created", "reconciled", "deleted"].includes(audit.action))))) {
       return "Hay cambios financieros posteriores que pueden alterar la clasificación o asignación histórica.";
@@ -172,12 +182,17 @@ export function calculateFinanceAvailabilityAtDate(
     flowMinor: null, confirmedIncomeMinor: null, confirmedExpenseDebitMinor: null, budgetMonth: asOfDate.slice(0, 7), coveredByBudgetMinor: null,
     obligationCoverageMinor: null, obligationUncoveredMinor: null, obligationCoverageUnknownMinor: null, budgetBreakdown: [], expenseObligations: [],
     expectedIncome: [], excludedIncome: [], closedIncome: [], cashflowMode: null, cashflowProjectedMinor: null,
+    cashflowOwnProjectedMinor: null, ownTransitMinor: null, thirdPartyOutstandingMinor: null,
     cashflowChangeMinor: null, cashflowEvents: [], cashflowDetailsTruncated: false, reason,
   });
   if (!validDate(asOfDate)) return unavailable("La fecha consultada no es válida.");
   const limitation = historicalLimitation(finance, asOfDate, today);
   if (limitation) return unavailable(limitation);
 
+  let fundFlows: ReturnType<typeof fundFlowAccountingForFinance>;
+  try { fundFlows = fundFlowAccountingForFinance(finance, asOfDate); }
+  catch { return unavailable("Los vínculos de fondos requieren revisión antes de calcular la disponibilidad."); }
+  const principalIds = new Set(fundFlows?.principalTransactionIds || []);
   const month = asOfDate.slice(0, 7);
   const allTransactions = finance.transactions.map((transaction) => {
     const voidedAfterCutoff = transaction.status === "voided" && transaction.voidedAt && day(transaction.voidedAt) > asOfDate;
@@ -192,7 +207,7 @@ export function calculateFinanceAvailabilityAtDate(
     if (account.type === "credit" || account.openingBalanceDate > asOfDate || day(account.createdAt) > asOfDate) return false;
     if (!account.archived) return true;
     const archivedAt = finance.audits.find((audit) => audit.entityType === "account" && audit.entityId === account.id && audit.action === "archived")?.occurredAt;
-    return Boolean(archivedAt && archivedAt.slice(0, 10) > asOfDate);
+    return Boolean(archivedAt && day(archivedAt) > asOfDate);
   });
   const liquidMinor = eligibleAccounts.reduce((sum, account) => sum + calculateAccountBalance(
     account.id, account.openingBalanceMinor, account.openingBalanceDate, asOfDate, balanceTransactions,
@@ -227,11 +242,18 @@ export function calculateFinanceAvailabilityAtDate(
   const expenseSpends: Array<{ categoryId: string; amountMinor: number; conceptId?: string | null; spaceId?: string | null; taskId?: string | null; obligationOccurrenceId?: string | null; goalSpendMinor?: number }> = [];
   const spaceByAccount = new Map<string, string>();
   for (const space of finance.spaces) for (const accountId of space.accountIds) spaceByAccount.set(accountId, space.id);
+  const selectedAccountIds = new Set(finance.accounts.map((account) => account.id));
   const addSpend = (id: string | null, amount: number) => {
     if (id === null) return;
     spend.set(id, (spend.get(id) || 0) + amount);
   };
   for (const transaction of periodTransactions) {
+    if (!selectedAccountIds.has(transaction.accountId)) continue;
+    if (transaction.type === "expense" && principalIds.has(transaction.id)) {
+      addSpend(transaction.feeCategoryId, transaction.feeMinor);
+      if (transaction.feeCategoryId && transaction.feeMinor > 0) expenseSpends.push({ categoryId: transaction.feeCategoryId, amountMinor: transaction.feeMinor, spaceId: spaceByAccount.get(transaction.accountId) || null });
+      continue;
+    }
     if (transaction.type === "expense") {
       const lines = effectiveTransactionDistributions(transaction, transaction.distributions);
       const taxMinor = Math.max(0, transaction.rechargeTaxMinor || 0);
@@ -321,7 +343,7 @@ export function calculateFinanceAvailabilityAtDate(
   const result = calculateCommitments({
     // Availability protects the selected month's full budget horizon. Due dates
     // shape cashflow, but do not make already-committed funds temporarily free.
-    month, liquidMinor, safetyMinor,
+    month, liquidMinor, safetyMinor, thirdPartyOutstandingMinor: fundFlows?.thirdPartyOutstandingMinor || 0,
     budgets, expenseSpendByCategory: spend, expenseSpends, goalSpendByCategory: goalSpend,
     taskBudgetAllocations: finance.taskBudgetAllocations.filter((item) => item.month === month).map((item) => ({ taskId: item.taskId, budgetId: item.budgetId, amountMinor: item.amountMinor })),
     obligations: obligations.map((item) => ({ id: item.id, kind: item.kind, active: item.active, stoppedFromMonth: item.stoppedFromMonth, reservedMinor: item.reservedMinor, categoryId: item.categoryId, conceptId: item.conceptId || null, budgetCoverageScope: item.budgetCoverageScope || null, spaceId: item.effectiveSpaceId || item.spaceId || null, coveredByBudget: item.coveredByBudget, reserveMonth: item.reserveMonth })),
@@ -332,10 +354,12 @@ export function calculateFinanceAvailabilityAtDate(
     obligations, occurrencesAtCutoff, asOfDate, includeUncertain,
   );
   const cashflow = calculateCashflowProjectionThroughDate(finance, asOfDate, today, includeUncertain, liquidMinor, 100);
-  const flowMinor = periodTransactions.reduce((sum, transaction) => sum + (transaction.type === "income" ? transaction.amountMinor
-    : transaction.type === "expense" ? -(transaction.amountMinor + (transaction.rechargeTaxMinor || 0) + transaction.feeMinor)
-      : transaction.type === "transfer" ? -transaction.feeMinor : 0), 0);
-  const confirmedIncomeMinor = allTransactions.filter((transaction) => transaction.type === "income").reduce((sum, transaction) => sum + transaction.amountMinor, 0);
+  const flowMinor = periodTransactions.reduce((sum, transaction) => {
+    if (!selectedAccountIds.has(transaction.accountId)) return sum;
+    const amounts = economicMovementAmounts(transaction, principalIds);
+    return sum + amounts.incomeMinor - amounts.expenseMinor;
+  }, 0);
+  const confirmedIncomeMinor = allTransactions.reduce((sum, transaction) => sum + economicMovementAmounts(transaction, principalIds).incomeMinor, 0);
   const confirmedExpenseDebitMinor = allTransactions.filter((transaction) => transaction.type === "expense")
     .reduce((sum, transaction) => sum + transaction.amountMinor + (transaction.rechargeTaxMinor || 0) + transaction.feeMinor, 0);
   const expenseObligations: FinanceAvailabilityExpenseObligation[] = occurrencesAtCutoff.flatMap((occurrence) => {
@@ -360,6 +384,8 @@ export function calculateFinanceAvailabilityAtDate(
     obligationUncoveredMinor: result.obligationUncoveredMinor, obligationCoverageUnknownMinor: result.obligationCoverageUnknownMinor, budgetBreakdown: result.budgetRows, expenseObligations,
     expectedIncome: expectedIncome.considered, excludedIncome: expectedIncome.excluded, closedIncome: expectedIncome.closed,
     cashflowMode: cashflow.mode, cashflowProjectedMinor: cashflow.balanceMinor, cashflowChangeMinor: cashflow.changeMinor,
+    cashflowOwnProjectedMinor: cashflow.balanceMinor - (fundFlows?.thirdPartyOutstandingMinor || 0),
+    ownTransitMinor: fundFlows?.ownTransitMinor || 0, thirdPartyOutstandingMinor: fundFlows?.thirdPartyOutstandingMinor || 0,
     cashflowEvents: cashflow.events, cashflowDetailsTruncated: cashflow.truncated,
   };
 }

@@ -1,3 +1,9 @@
+# v123 · fondos en tránsito, navegación móvil y persistencia del espacio
+
+- D1 v34 incorpora la estructura aditiva para flujos explícitos y conciliación aprobada. Los históricos permanecen sin reclasificar.
+- Se corrigen la navegación de aprobaciones, la eliminación en lote de listas vacías y el ancho móvil. La selección del espacio financiero se conserva al revalidar y recargar.
+- Aceptación funcional del propietario completada. Véase [cierre v123](docs/RELEASE_V123_SYNC.md).
+
 # Publicación v117 · transición presupuestaria v33
 
 - El manifiesto MCP se genera desde las migraciones revisadas y se verifica con `npm run verify:schema`.

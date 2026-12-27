@@ -66,7 +66,10 @@ export default defineConfig(async ({ command }) => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
-    define: { __MCP_BUILD_RELEASE_ID__: JSON.stringify(mcpBuildReleaseId) },
+    define: {
+      __MCP_BUILD_RELEASE_ID__: JSON.stringify(mcpBuildReleaseId),
+      __VEO_RECOVERY_READ_ONLY__: JSON.stringify(process.env.VEO_BUILD_RECOVERY_READ_ONLY === "true"),
+    },
     server: {
       ...(managedLinux
         ? { host: "0.0.0.0", allowedHosts: ["terminal.local"] }

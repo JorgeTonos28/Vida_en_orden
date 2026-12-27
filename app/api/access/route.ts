@@ -1,3 +1,4 @@
+import { guardEnvironment } from "@/lib/maintenance/write-suspension";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { privacyAccess, privacyErrorResponse, requirePrivacyCsrf } from "@/lib/privacy/privacy-http";
@@ -18,7 +19,7 @@ const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("user.revoke"), userId: z.string().min(1).max(300) }).strict(),
   z.object({ action: z.literal("invite.accept"), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
 ]);
-const envFor = () => env as unknown as RuntimeEnv;
+const envFor = () => guardEnvironment(env as unknown as RuntimeEnv);
 function ownerPolicy(runtime: RuntimeEnv) { return { ownerUserId: runtime.MCP_OWNER_USER_ID, ownerEmail: runtime.MCP_OWNER_EMAIL }; }
 function requireOrigin(request: Request, expectedOrigin: string) {
   let origin: URL;

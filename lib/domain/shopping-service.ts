@@ -303,16 +303,17 @@ export async function shoppingAction(ownerId: string, body: Record<string, unkno
     if (items) throw new DomainValidationError("list_has_items", "La eliminación se bloqueó porque al menos una lista conserva artículos o historial de artículos.");
     const sessions = await database.prepare(`SELECT id FROM shopping_sessions WHERE list_id IN (${placeholders}) LIMIT 1`).bind(...ids).first<Row>();
     if (sessions) throw new DomainValidationError("list_has_sessions", "La eliminación se bloqueó porque al menos una lista tiene una sesión de compra asociada.");
-    const safe = `(SELECT COUNT(*) FROM shopping_lists WHERE owner_id=? AND id IN (${placeholders}) AND is_template=0)=? AND NOT EXISTS (SELECT 1 FROM shopping_list_items WHERE list_id IN (${placeholders})) AND NOT EXISTS (SELECT 1 FROM shopping_sessions WHERE list_id IN (${placeholders}))`;
-    const safeBindings = [ownerId, ...ids, ids.length, ...ids, ...ids];
+    const idsJson = JSON.stringify(ids);
+    const safe = `(SELECT COUNT(*) FROM shopping_lists WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) AND is_template=0)=? AND NOT EXISTS (SELECT 1 FROM shopping_list_items WHERE list_id IN (SELECT value FROM json_each(?))) AND NOT EXISTS (SELECT 1 FROM shopping_sessions WHERE list_id IN (SELECT value FROM json_each(?)))`;
+    const safeBindings = [ownerId, idsJson, ids.length, idsJson, idsJson];
     const statements = [];
     for (const row of selected.results ?? []) {
       const id = String(row.id);
       statements.push(database.prepare(`INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) SELECT ?,?, 'shopping_list',?,'deleted_empty',?,? WHERE EXISTS (SELECT 1 FROM shopping_lists WHERE id=? AND owner_id=? AND is_template=0) AND ${safe}`)
         .bind(uid(), ownerId, id, JSON.stringify({ name: String(row.name), isTemplate: false }), at, id, ownerId, ...safeBindings));
     }
-    statements.push(database.prepare(`DELETE FROM shopping_lists WHERE owner_id=? AND id IN (${placeholders}) AND is_template=0 AND ${safe}`)
-      .bind(ownerId, ...ids, ...safeBindings));
+    statements.push(database.prepare(`DELETE FROM shopping_lists WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) AND is_template=0 AND ${safe}`)
+      .bind(ownerId, idsJson, ...safeBindings));
     const results = await database.batch(statements);
     const deletedCount = Number(results[results.length - 1]?.meta?.changes ?? 0);
     if (deletedCount !== ids.length) throw new DomainValidationError("list_changed_before_deletion", "Una lista cambió o recibió relaciones antes de eliminarse; no se aplicó la propuesta.");

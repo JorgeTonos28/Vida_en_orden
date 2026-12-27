@@ -1,3 +1,4 @@
+import type { DomainDatabase } from "../../domain/context.ts";
 import { approvalConfiguration, type ProposalEnvironment } from "./runtime.ts";
 import { actionRegistry } from "./catalog.ts";
 import { handleTemporaryAuthorizationRequest } from "./temporary-authorization-http.ts";
@@ -9,7 +10,8 @@ import { proposalExecutionRelease, resolveEffectiveExecutionConfiguration } from
 import type { McpOwnerPolicy } from "../auth.ts";
 
 export type McpAuthorizationRouteDependencies = {
-  database?: D1Database;
+  database?: DomainDatabase;
+  maintenanceOnly?: boolean;
   ownerPolicy: McpOwnerPolicy;
   environment: ProposalEnvironment;
   projectId: string;
@@ -44,6 +46,7 @@ export async function handleMcpAuthorizationRoute(request: Request, dependencies
       releaseId: execution.mode === "production" ? execution.releaseId : null,
       enabled: execution.mode === "production" && execution.productionReady,
       executionConfiguration:execution,
+      maintenanceOnly: dependencies.maintenanceOnly,
       now: dependencies.now,
     });
   } catch (error) {

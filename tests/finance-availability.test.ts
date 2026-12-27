@@ -35,6 +35,18 @@ function financeState(): FinanceState {
   };
 }
 
+test("los cortes diarios usan la fecha local de las marcas UTC al crear una cuenta", () => {
+  const finance = financeState();
+  finance.accounts[0] = account("cash", 100_000, { createdAt: "2026-12-27T00:30:00.000Z", updatedAt: "2026-12-27T00:30:00.000Z" });
+  const current = calculateFinanceAvailabilityAtDate(finance, "2026-12-26", true, "2026-12-26");
+  const historical = calculateFinanceAvailabilityAtDate(finance, "2026-12-26", true, "2026-12-27");
+  assert.equal(current.liquidMinor, 100_000);
+  assert.equal(historical.status, "available");
+  assert.equal(historical.liquidMinor, 100_000);
+  finance.accounts[0] = account("cash", 100_000, { createdAt: "2026-12-27T04:30:00.000Z", updatedAt: "2026-12-27T04:30:00.000Z" });
+  assert.equal(calculateFinanceAvailabilityAtDate(finance, "2026-12-26", true, "2026-12-27").status, "insufficient_history");
+});
+
 test("daily availability applies income only through the selected day and follows the selected reliability scenario", () => {
   const finance = financeState();
   finance.obligations = [obligation("income-certain", "income"), obligation("income-uncertain", "income", { incomeReliable: false })];

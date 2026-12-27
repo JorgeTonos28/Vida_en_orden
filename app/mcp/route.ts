@@ -1,3 +1,4 @@
+import { guardEnvironment, writesSuspended, type WriteEnvironment } from "@/lib/maintenance/write-suspension";
 import { env } from "cloudflare:workers";
 import { handleMcpRequest } from "@/lib/mcp/server";
 import { approvalConfiguration, resolveProposalExecutionConfiguration, runtimeProposalEngine, type ProposalEnvironment } from "@/lib/mcp/plans/runtime";
@@ -16,11 +17,11 @@ type McpRuntimeEnvironment = ProposalEnvironment & {
 };
 
 export async function POST(request: Request) {
-  const runtimeEnv = env as unknown as McpRuntimeEnvironment;
+  const runtimeEnv = guardEnvironment(env as unknown as McpRuntimeEnvironment);
   return handleMcpRequest(request, {
     database: runtimeEnv.DB,
     extendedReadsEnabled: runtimeEnv.MCP_EXTENDED_READS_ENABLED === "true",
-    ...(runtimeEnv.MCP_PROPOSALS_ENABLED === "true" && runtimeEnv.DB ? {
+    ...(runtimeEnv.MCP_PROPOSALS_ENABLED === "true" && runtimeEnv.DB && !writesSuspended(runtimeEnv as WriteEnvironment) ? {
       createProposalEngine: (actor) => {
         const approval = approvalConfiguration(runtimeEnv);
         const context = {

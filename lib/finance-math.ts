@@ -219,6 +219,7 @@ export function calculateCommitments(input: {
   throughDate?: string;
   liquidMinor: number;
   safetyMinor: number;
+  thirdPartyOutstandingMinor?: number;
   budgets: BudgetCommitment[];
   expenseSpendByCategory?: Map<string, number>;
   expenseSpends?: BudgetExpenseCommitment[];
@@ -503,7 +504,7 @@ export function calculateCommitments(input: {
   const goalReservedMinor = input.goals
     .filter((item) => item.status === "active" || item.status === "funded")
     .reduce((sum, item) => sum + item.reservedMinor, 0);
-  const committedMinor = budgetRemainingMinor + obligationReservedMinor + goalReservedMinor + input.safetyMinor;
+  const committedMinor = budgetRemainingMinor + obligationReservedMinor + goalReservedMinor + input.safetyMinor + Math.max(0, input.thirdPartyOutstandingMinor || 0);
 
   return {
     budgetRemainingMinor,
