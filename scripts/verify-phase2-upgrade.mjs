@@ -105,7 +105,7 @@ try {
         ledger: beforeLedger.map(row => ({ id: Number(row.id), name: String(row.name) })),
         columns: { finance_obligations: [...obligationColumns, 'concept_id'], mcp_stage_finance_obligations: ['concept_id'] },
     });
-    const partiallyPresentCoverageMigration = partiallyPresentPlan.migrations.at(-1);
+    const partiallyPresentCoverageMigration = partiallyPresentPlan.migrations.find(item => item.basedOn === "0033_steady_nighthawk.sql");
     assert.ok(partiallyPresentCoverageMigration?.basedOn === '0033_steady_nighthawk.sql');
     assert.match(partiallyPresentCoverageMigration.sql, /finance_obligations` ADD `budget_coverage_scope`/);
     assert.doesNotMatch(partiallyPresentCoverageMigration.sql, /finance_obligations` ADD `concept_id`/);
@@ -412,7 +412,7 @@ try {
     assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
     const multiuserMigration = legacyPlan.migrations[19];
     const financeWorkspaceMigration = legacyPlan.migrations[20];
-    const obligationCoverageMigration = legacyPlan.migrations.at(-1);
+    const obligationCoverageMigration = legacyPlan.migrations.find(item => item.basedOn === "0033_steady_nighthawk.sql");
     assert.ok(multiuserMigration?.file.endsWith('_issue43_invited_memberships.sql') && multiuserMigration.basedOn === '0027_issue43_invited_memberships.sql');
     assert.ok(financeWorkspaceMigration?.file.endsWith('_daffy_carmella_unuscione.sql') && financeWorkspaceMigration.basedOn === '0028_daffy_carmella_unuscione.sql');
     assert.ok(obligationCoverageMigration?.file.endsWith('_steady_nighthawk.sql') && obligationCoverageMigration.basedOn === '0033_steady_nighthawk.sql');
@@ -443,13 +443,15 @@ try {
     await live.dispose();
     live = undefined;
     const remainingMigrations = legacyPlan.migrations.slice(financeWorkspaceMigration.id - legacyPlan.startsAt + 1);
-    assert.equal(remainingMigrations.at(-1)?.file, obligationCoverageMigration.file);
+    const fundFlowMigration = remainingMigrations.find(item => item.basedOn === "0034_clean_luminals.sql");
+    assert.ok(fundFlowMigration, "La migración de fondos debe estar incluida.");
+    assert.equal(remainingMigrations.at(-1)?.file, fundFlowMigration.file);
     for (const migration of remainingMigrations) writeFileSync(join(restored.migrationDir, migration.file), migration.sql);
     cli(restored, ['migrations', 'apply', 'DB', '--local', '--persist-to', restored.state]);
     live = await proxy(restored);
     upgraded = live.env.DB;
     const coverageLedger = await ledger(upgraded);
-    assert.equal(coverageLedger.length, obligationCoverageMigration.id);
+    assert.equal(coverageLedger.length, fundFlowMigration.id);
     assert.equal((await upgraded.prepare('SELECT COUNT(*) AS total FROM home_user_preferences').first()).total, 0);
     assert.ok((await upgraded.prepare('SELECT safety_buffer_minor FROM finance_accounts WHERE id IN (?,?)').bind(a,b).all()).results.every(row => row.safety_buffer_minor == null));
     assert.ok((await upgraded.prepare('SELECT source_account_name_snapshot,source_bank_name_snapshot,source_bank_id_snapshot,destination_account_name_snapshot,destination_bank_name_snapshot,destination_bank_id_snapshot,transfer_fee_rate_bps_snapshot,transfer_fee_surcharge_minor_snapshot FROM finance_transactions WHERE id IN (?,?)').bind('synthetic-preserved-transfer','synthetic-preserved-expense').all()).results.every(row => Object.values(row).every(value => value == null)));
@@ -464,7 +466,10 @@ try {
     assert.equal(preservedObligation.concept_id, null, 'v33 does not infer a historical concept');
     assert.equal(preservedObligation.budget_coverage_scope, null, 'v33 does not infer a historical coverage scope');
     assert.equal((await upgraded.prepare('PRAGMA foreign_key_check').all()).results.length, 0);
-    assert.equal(canonicalize(await business(upgraded)), canonicalize(beforeBusiness));
+    const finalBusiness = await business(upgraded);
+    assert.equal(canonicalize(Object.fromEntries(Object.keys(beforeBusiness).map(key => [key, finalBusiness[key]]))), canonicalize(beforeBusiness), "preserve existing business rows");
+    assert.deepEqual(finalBusiness.finance_fund_flows, [], "new fund flows must be empty");
+    assert.deepEqual(finalBusiness.finance_fund_flow_links, [], "new fund links must be empty");
     await upgraded.prepare('UPDATE mcp_schema_installation SET manifest_version=?,manifest_digest=?,installed_at=?,installed_by=? WHERE id=1').bind(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest, Date.now(), owner.userId).run();
     const currentSchemaEngine = runtimeProposalEngine(upgraded, owner, { MCP_PROPOSALS_ENABLED: 'true', MCP_APPROVAL_ORIGIN: 'https://approval.example.test', MCP_APPROVAL_CREDENTIALS: '[]' });
     await assert.rejects(() => currentSchemaEngine.prepare([{ actionId: 'task', kind: 'task.create', input: { title: 'Synthetic blocked over quota' } }]), { code: 'snapshot_limit' });

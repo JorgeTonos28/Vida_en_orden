@@ -259,3 +259,21 @@ test("la eliminación de listas vacías es R3, atómica y bloquea plantillas, re
     await assert.rejects(()=>f.run([a("stale-delete","shopping.list.delete_empty",{id:emptyOne})]),/Una referencia no existe o no está disponible/i);
   }finally{f.close();}
 });
+
+test("lotes de 24, 25 y 40 listas vacías se preparan y ejecutan sin expandir parámetros", async () => {
+  const f = domainFixture();
+  try {
+    for (const count of [24, 25, 40]) {
+      const ids = Array.from({ length: count }, (_, i) => `synthetic-batch-${count}-${i}`);
+      const insert = f.sqlite.prepare("INSERT INTO shopping_lists(id,owner_id,name,status,is_template,created_at,updated_at) VALUES(?,'synthetic-owner',?,'open',0,?,?)");
+      for (const id of ids) insert.run(id, id, syntheticDate, syntheticDate);
+      const proposal = await f.engine.prepare([a(`batch-${count}`, "shopping.list.delete_empty_batch", { ids })]);
+      assert.equal(proposal.payload.risk, "R3");
+      const challenge = await f.engine.requestApproval(proposal.proposalId);
+      await f.engine.approve(proposal.proposalId, challenge.challenge, challenge.challenge);
+      await f.engine.commit(proposal.proposalId, proposal.revision, proposal.digest, `batch-${count}`);
+      assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM shopping_lists WHERE id IN (SELECT value FROM json_each(?))").get(JSON.stringify(ids))?.n, 0);
+      assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM audit_log WHERE owner_id='synthetic-owner' AND entity_type='shopping_list' AND action='deleted_empty' AND entity_id IN (SELECT value FROM json_each(?))").get(JSON.stringify(ids))?.n, count);
+    }
+  } finally { f.close(); }
+});

@@ -1,4 +1,5 @@
 import type { CashflowPoint, FinanceObligation, FinanceOccurrence, FinanceState } from "./app-types.ts";
+import { fundFlowAccountingForFinance } from "./finance-funds-in-transit.ts";
 import { obligationActiveForMonth } from "./finance-math.ts";
 
 export type ProjectionScenario = {
@@ -7,6 +8,7 @@ export type ProjectionScenario = {
   excludedIncomeThisMonthMinor: number;
   remainingIncomeThisMonthMinor: number;
   projectedBalanceMinor: number;
+  projectedOwnBalanceMinor?: number;
   unclassifiedObligationCount: number;
 };
 
@@ -289,6 +291,9 @@ export function calculateProjectionScenario(finance: FinanceState, today: string
     excludedIncomeThisMonthMinor: expectedIncome.excludedMinor,
     remainingIncomeThisMonthMinor: expectedIncome.remainingMinor,
     projectedBalanceMinor: cashflow.at(-1)?.balanceMinor ?? finance.summary.liquidMinor,
+    ...(finance.fundFlowAccounting?.links.length ? { projectedOwnBalanceMinor:
+      (cashflow.at(-1)?.balanceMinor ?? finance.summary.liquidMinor) -
+      (fundFlowAccountingForFinance(finance, cashflow.at(-1)?.date || today)?.thirdPartyOutstandingMinor || 0) } : {}),
     unclassifiedObligationCount: unclassified.size,
   };
 }

@@ -28,6 +28,9 @@
     "verify:hosting:existing-site-code-only": "node --experimental-strip-types scripts/verify-existing-site-code-only.mjs",
     "prepare:sites": "node --experimental-strip-types scripts/prepare-sites-source.mjs",
     "verify:sites": "node --experimental-strip-types scripts/verify-worker-integration.mjs --sites",
+    "test:maintenance": "node --experimental-strip-types --test tests/maintenance-*.test.ts",
+    "verify:maintenance-authorization": "node --experimental-strip-types scripts/verify-worker-integration.mjs --maintenance-authorization",
+    "verify:recovery-v34": "node --experimental-strip-types scripts/verify-worker-integration.mjs --recovery",
     "verify:upgrade": "node --experimental-strip-types scripts/verify-phase2-upgrade.mjs",
     "generate:mcp-schema-manifest": "node --experimental-strip-types scripts/generate-mcp-schema-manifest.mjs"
   },

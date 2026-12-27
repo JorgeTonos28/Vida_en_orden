@@ -1,3 +1,4 @@
+import { AUTHORIZATION_SQL } from "./temporary-authorization-sql.ts";
 import { z } from "zod";
 import type { DomainDatabase } from "../../domain/context.ts";
 import type { McpIdentity } from "../auth.ts";
@@ -28,7 +29,7 @@ export async function createTemporaryAuthorizationChallenge(input: {
     if (!installation || installation.metadata_version !== 1) throw new PlanError("initialization_required", "Inicializa primero los metadatos MCP.", 503);
     const challenge = randomChallenge();
     const expiresAt = now + TEMPORARY_AUTHORIZATION_CHALLENGE_MS;
-    await input.database.prepare("INSERT INTO mcp_owner_authorization_challenges(challenge,owner_id,installation_id,origin,release_id,catalog_digest,created_at,expires_at,used) VALUES(?,?,?,?,?,?,?,?,0)")
+    await input.database.prepare(AUTHORIZATION_SQL.challenge)
       .bind(challenge, input.actor.userId, installation.installation_id, input.approvalOrigin, input.expectedReleaseId, await executionCatalogDigest(input.registry), now, expiresAt).run();
     return { challenge, expiresAt, installationId: installation.installation_id, publicKey: { challenge, rpId: new URL(input.approvalOrigin).hostname, allowCredentials: input.credentials.filter((credential) => credential.ownerId === input.actor.userId).map(({ id }) => ({ id, type: "public-key" as const })), userVerification: "required" as const, timeout: TEMPORARY_AUTHORIZATION_CHALLENGE_MS } };
   } catch (error) { if (error instanceof PlanError) throw error; throw denied(); }
@@ -59,17 +60,17 @@ export async function grantTemporaryAuthorization(input: {
     const expiresAt = authorizedAt + TEMPORARY_AUTHORIZATION_MS;
     const guard = crypto.randomUUID();
     await input.database.batch([
-      input.database.prepare("INSERT INTO mcp_execution_guards(execution_id,valid) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM mcp_owner_authorization_challenges WHERE challenge=? AND owner_id=? AND installation_id=? AND origin=? AND release_id=? AND catalog_digest=? AND used=0 AND created_at<=? AND expires_at>? AND expires_at=created_at+?) THEN 1 ELSE 0 END")
+      input.database.prepare(AUTHORIZATION_SQL.guard)
         .bind(guard, input.challenge, input.actor.userId, installation.installation_id, input.approvalOrigin, input.expectedReleaseId, catalogDigest, authorizedAt, authorizedAt, TEMPORARY_AUTHORIZATION_CHALLENGE_MS),
-      input.database.prepare("UPDATE mcp_owner_authorizations SET revoked_at=? WHERE owner_id=? AND installation_id=? AND revoked_at IS NULL").bind(authorizedAt, input.actor.userId, installation.installation_id),
-      input.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) SELECT lower(hex(randomblob(16))),owner_id,authorization_id,1,'temporary_authorization_revoked',?,? FROM mcp_owner_authorizations WHERE owner_id=? AND installation_id=? AND revoked_at=? AND authorization_id<>? AND authorized_at<?")
+      input.database.prepare(AUTHORIZATION_SQL.revokePrevious).bind(authorizedAt, input.actor.userId, installation.installation_id),
+      input.database.prepare(AUTHORIZATION_SQL.auditPrevious)
         .bind(authorizedAt, JSON.stringify({reason:"renewed"}), input.actor.userId, installation.installation_id, authorizedAt, authorizationId, authorizedAt),
-      input.database.prepare("INSERT INTO mcp_owner_authorizations(authorization_id,owner_id,installation_id,origin,release_id,catalog_digest,risk_scope,credential_id,challenge,evidence,authorized_at,expires_at,revoked_at) VALUES(?,?,?,?,?,?,'R1,R2',?,?,?,?,?,NULL)")
+      input.database.prepare(AUTHORIZATION_SQL.grant)
         .bind(authorizationId, input.actor.userId, installation.installation_id, input.approvalOrigin, input.expectedReleaseId, catalogDigest, verified.credentialId, input.challenge, evidence, authorizedAt, expiresAt),
-      input.database.prepare("UPDATE mcp_owner_authorization_challenges SET used=1 WHERE challenge=? AND owner_id=? AND used=0 AND created_at<=? AND expires_at>? AND expires_at=created_at+?").bind(input.challenge, input.actor.userId, authorizedAt, authorizedAt, TEMPORARY_AUTHORIZATION_CHALLENGE_MS),
-      input.database.prepare("INSERT INTO mcp_plan_audit(id,owner_id,proposal_id,revision,event,created_at,metrics) VALUES(?,?,?,1,'temporary_authorization_issued',?,?)")
+      input.database.prepare(AUTHORIZATION_SQL.consume).bind(input.challenge, input.actor.userId, authorizedAt, authorizedAt, TEMPORARY_AUTHORIZATION_CHALLENGE_MS),
+      input.database.prepare(AUTHORIZATION_SQL.auditGrant)
         .bind(crypto.randomUUID(), input.actor.userId, authorizationId, authorizedAt, JSON.stringify({ expiresAt, scope: ["R1", "R2"] })),
-      input.database.prepare("DELETE FROM mcp_execution_guards WHERE execution_id=?").bind(guard),
+      input.database.prepare(AUTHORIZATION_SQL.clearGuard).bind(guard),
     ]);
     return { authorizationId, authorizedAt, expiresAt, riskScope: ["R1", "R2"] as const };
   } catch (error) { if (error instanceof PlanError) throw error; throw denied(); }

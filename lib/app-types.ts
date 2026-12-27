@@ -144,6 +144,7 @@ export type FinanceState = {
     transferBankFees: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }>;
     bankTransferFees?: Record<string, { sameBankRateBps?: number; default?: { achRateBps: number; lbtrSurchargeMinor: number }; destinations?: Record<string, { achRateBps: number; lbtrSurchargeMinor: number }> }>;
   };
+  fundFlowAccounting?: { flows: import("./finance-funds-in-transit.ts").FundFlow[]; links: import("./finance-funds-in-transit.ts").FundFlowLink[]; results: Array<{ flowId: string; kind: "own_transit" | "third_party"; outstandingMinor: number; principalTransactionIds: string[] }>; principalTransactionIds: string[]; ownTransitMinor: number; thirdPartyOutstandingMinor: number };
   summary: {
     liquidMinor: number; budgetRemainingMinor: number; obligationReservedMinor: number;
     goalReservedMinor: number; coveredByBudgetMinor: number; obligationCoverageMinor: number; obligationUncoveredMinor: number; obligationCoverageUnknownMinor: number;

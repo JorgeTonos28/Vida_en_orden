@@ -391,6 +391,27 @@ export const mcp_stage_finance_transactions = sqliteTable("mcp_stage_finance_tra
   distribution_revision: text("distribution_revision").notNull().default(sql.raw("''"))
 }, (table) => [primaryKey({ columns: [table.proposal_id,table.id] }),index("mcp_stage_finance_transactions_partition").on(table.proposal_id)]);
 
+export const mcp_stage_finance_fund_flows = sqliteTable("mcp_stage_finance_fund_flows", {
+  proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(),
+  kind: text("kind").notNull(), currency: text("currency").notNull(), space_id: text("space_id").notNull(),
+  created_at: text("created_at").notNull(), updated_at: text("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.proposal_id, table.id] }),
+  index("mcp_stage_finance_fund_flows_partition").on(table.proposal_id),
+  check("mcp_stage_finance_fund_flows_kind_check", sql`${table.kind} IN ('own_transit','third_party')`),
+]);
+
+export const mcp_stage_finance_fund_flow_links = sqliteTable("mcp_stage_finance_fund_flow_links", {
+  proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(),
+  flow_id: text("flow_id").notNull(), transaction_id: text("transaction_id").notNull(),
+  role: text("role").notNull(), created_at: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.proposal_id, table.id] }),
+  uniqueIndex("mcp_stage_fund_links_transaction_unique").on(table.proposal_id, table.owner_id, table.transaction_id),
+  index("mcp_stage_finance_fund_flow_links_partition").on(table.proposal_id),
+  check("mcp_stage_finance_fund_flow_links_role_check", sql`${table.role} IN ('origin','settlement')`),
+]);
+
 export const mcp_stage_finance_transaction_distributions = sqliteTable("mcp_stage_finance_transaction_distributions", {
   proposal_id: text("proposal_id").notNull(), id: text("id").notNull(), owner_id: text("owner_id").notNull(),
   transaction_id: text("transaction_id").notNull(), category_id: text("category_id").notNull(), concept_id: text("concept_id").notNull(),

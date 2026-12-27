@@ -20,6 +20,9 @@ export type SchemaInstallerDependencies = {
   database: DomainDatabase;
   ownerPolicy: McpOwnerPolicy;
   origin?: string;
+  allowInstall?: boolean;
+  writesSuspended?: boolean;
+  recoveryReadOnly?: boolean;
 };
 
 function ownerSession(request: Request, policy: McpOwnerPolicy, configuredOrigin?: string) {
@@ -50,12 +53,16 @@ export async function handleMcpSchemaInstallerRequest(request: Request, dependen
     const { actor, token } = ownerSession(request, dependencies.ownerPolicy, dependencies.origin);
     if (request.method === "GET") {
       const inspection = await inspectMcpSchema(dependencies.database);
-      return schemaInstallerJson({ ...schemaInstallSummary(inspection), csrfToken: token }, 200, token);
+      return schemaInstallerJson({ ...schemaInstallSummary(inspection), csrfToken: token,
+        maintenance: { writesSuspended: dependencies.writesSuspended === true, recoveryReadOnly: dependencies.recoveryReadOnly === true,
+          installAllowed: dependencies.allowInstall === true } }, 200, token);
     }
+    if (!dependencies.allowInstall) throw new PlanError("maintenance_required", "Suspende las escrituras antes de instalar el esquema.", 409);
     const payload = installBody.safeParse(await readBoundedJson(request, 2_048));
     if (!payload.success) throw new PlanError("invalid_input", "La acción del instalador no coincide con el manifiesto vigente.", 400);
     const result = await installMcpSchema(dependencies.database, actor, Date.now(), payload.data.schemaDigest);
-    return schemaInstallerJson({ status: result.status, ...schemaInstallSummary(result.inspection) });
+    return schemaInstallerJson({ status: result.status, ...schemaInstallSummary(result.inspection),
+      maintenance: { writesSuspended: true, recoveryReadOnly: false, installAllowed: true } });
   } catch (error) {
     await finishDeniedRequest(request);
     if (error instanceof McpAuthenticationError) return schemaInstallerJson({ error: error.code, message: error.message }, error.status);

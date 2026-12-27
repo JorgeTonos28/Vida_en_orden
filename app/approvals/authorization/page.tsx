@@ -6,7 +6,7 @@ import Link from "next/link";
 const decode=(value:string)=>Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")),character=>character.charCodeAt(0));
 const encode=(value:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(value))).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
 type Authorization={authorizationId:string;authorizedAt:number;expiresAt:number;riskScope:string[];revoked:boolean}|null;
-type State={owner:string;csrfToken:string;productionConfigured:boolean;businessWritesGateEnabled:boolean;productionExecutionGateEnabled:boolean;releaseMatches:boolean;productionExecutionReady:boolean;authorizationCanBeRenewed:boolean;renewalRequired:boolean;businessWritesEnabled:boolean;temporaryAuthorizationActive:boolean;credentialConfigured:boolean;authorization:Authorization;durationMs:number};
+type State={maintenancePaused?:boolean;owner:string;csrfToken:string;productionConfigured:boolean;businessWritesGateEnabled:boolean;productionExecutionGateEnabled:boolean;releaseMatches:boolean;productionExecutionReady:boolean;authorizationCanBeRenewed:boolean;renewalRequired:boolean;businessWritesEnabled:boolean;temporaryAuthorizationActive:boolean;credentialConfigured:boolean;authorization:Authorization;durationMs:number};
 type Challenge={publicKey:PublicKeyCredentialRequestOptionsJSON;scope:string[];durationMs:number};
 
 export default function TemporaryAuthorizationPage(){
@@ -23,6 +23,7 @@ export default function TemporaryAuthorizationPage(){
   <p>R1/R2 utilizan WebAuthn durante cinco días exactos. R3 requiere WebAuthn para cada propuesta dentro de su ventana de 60 segundos. El ejecutor revalida propietario, instalación, origen, release, catálogo, alcance y caducidad.</p>
   <section className="space-y-2 rounded border p-4" aria-label="Estado de autorización">
    <h2 className="font-semibold">Configuración global</h2>
+   {state?.maintenancePaused&&<p>Modo mantenimiento. Puede renovar R1/R2; las escrituras de negocio siguen suspendidas.</p>}
    <p>Compuerta de escrituras de negocio: {state?.businessWritesGateEnabled?"abierta":"cerrada"}</p>
    <p>Compuerta de ejecución productiva: {state?.productionExecutionGateEnabled?"abierta":"cerrada"}</p>
    <p>El pin corresponde al release de este build: {state?.releaseMatches?"sí":"no"}</p>
@@ -39,7 +40,7 @@ export default function TemporaryAuthorizationPage(){
   <p role="status" aria-live="polite">{message}</p>
   <div className="flex gap-3">
    <button className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50" disabled={busy||!state?.authorizationCanBeRenewed||!state.credentialConfigured} onClick={authorize}>{busy?"Esperando autenticador…":state?.temporaryAuthorizationActive?"Renovar autorización por cinco días":"Autorizar R1/R2 durante cinco días"}</button>
-   {state?.temporaryAuthorizationActive&&state.authorization&&<button className="rounded border px-4 py-2 disabled:opacity-50" disabled={busy} onClick={revoke}>Revocar autorización</button>}
+   {!state?.maintenancePaused&&state?.temporaryAuthorizationActive&&state.authorization&&<button className="rounded border px-4 py-2 disabled:opacity-50" disabled={busy} onClick={revoke}>Revocar autorización</button>}
   </div>
  </main>;
 }

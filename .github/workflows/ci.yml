@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - name: Prepare synthetic Sites metadata
@@ -26,6 +26,12 @@ jobs:
       - run: npm run audit:dependencies
       - run: npm run test:finance
       - run: npm run test:mcp
+      - name: Verify v123 release regressions
+        run: >-
+          node --experimental-strip-types --test tests/approval-center-view.test.ts
+          tests/finance-economic-movements.test.ts tests/finance-space-persistence.test.ts
+          tests/fund-flow-runtime.test.ts tests/funds-in-transit.test.ts
+      - run: npm run test:maintenance
       - run: npm run test:audit
       - run: npm run test:recovery
       - run: npm run audit:public

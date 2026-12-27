@@ -209,6 +209,28 @@ export const financeTransactions = sqliteTable("finance_transactions", {
   voidedAt: text("voided_at"), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 });
 
+// Explicit principal links only. Bank transactions remain the source of balances.
+export const financeFundFlows = sqliteTable("finance_fund_flows", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(),
+  kind: text("kind").notNull(), currency: text("currency").notNull(),
+  spaceId: text("space_id").notNull().references(() => financeSpaces.id),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  index("finance_fund_flows_owner_space_idx").on(table.ownerId, table.spaceId),
+  check("finance_fund_flows_kind_check", sql`${table.kind} IN ('own_transit','third_party')`),
+]);
+
+export const financeFundFlowLinks = sqliteTable("finance_fund_flow_links", {
+  id: text("id").primaryKey(), ownerId: text("owner_id").notNull(),
+  flowId: text("flow_id").notNull().references(() => financeFundFlows.id),
+  transactionId: text("transaction_id").notNull().references(() => financeTransactions.id),
+  role: text("role").notNull(), createdAt: text("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("finance_fund_flow_links_owner_transaction_unique").on(table.ownerId, table.transactionId),
+  index("finance_fund_flow_links_owner_flow_idx").on(table.ownerId, table.flowId),
+  check("finance_fund_flow_links_role_check", sql`${table.role} IN ('origin','settlement')`),
+]);
+
 export const financeTransactionDistributions = sqliteTable("finance_transaction_distributions", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), transactionId: text("transaction_id").notNull().references(() => financeTransactions.id),
   categoryId: text("category_id").notNull().references(() => financeCategories.id), conceptId: text("concept_id").notNull().references(() => financeConcepts.id),

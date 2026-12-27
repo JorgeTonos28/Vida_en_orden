@@ -9,6 +9,7 @@ import { deriveTaskForecasts } from "@/lib/task-financial-planning";
 import { attributeBudgetActuals } from "@/lib/budget-line-attribution";
 import { effectiveTransactionDistributions } from "@/lib/domain/transaction-distribution";
 import { FinanceSpaceSelect } from "@/components/finance-space-select";
+import { calculateBudgetOtherIndicators } from "@/lib/finance-economic-movements";
 
 const minor = (value: string) => Math.round((Number(value) || 0) * 100);
 const previousMonth = (month: string) => {
@@ -197,50 +198,42 @@ export function BudgetPanel({ data, act, month, setMonth, manageCategories, assi
   const priorMonth = previousMonth(month);
   const monthBudgetRows = data.finance.budgets.filter((item) => item.month === month);
   const previousBudgetRows = data.finance.budgets.filter((item) => item.month === priorMonth);
-  const expenseTotalsFor = (targetMonth: string, rows: FinanceBudget[]) => {
-    const goalSpentByCategory = new Map<string, number>();
-    for (const transaction of data.finance.transactions) {
-      if (transaction.type !== "expense" || transaction.status !== "confirmed" || !transaction.occurredOn.startsWith(targetMonth) || !transaction.categoryId || transaction.goalReservationConsumedMinor <= 0) continue;
-      goalSpentByCategory.set(transaction.categoryId, (goalSpentByCategory.get(transaction.categoryId) || 0) + transaction.goalReservationConsumedMinor);
-    }
+  const expenseTotalsFor = (rows: FinanceBudget[]) => {
     return rows.reduce((totals, row) => {
-      const goalSpent = Math.min(row.spentMinor, goalSpentByCategory.get(row.categoryId) || 0);
-      const nonGoalSpent = Math.max(0, row.spentMinor - goalSpent);
       const expenseBudget = Math.max(0, row.effectiveAssignedMinor - row.goalAllocatedMinor);
       totals.expenseBudget += expenseBudget;
       totals.goalAllocated += row.goalAllocatedMinor;
       totals.remaining += row.remainingMinor;
-      if (expenseBudget > 0) totals.budgetSpent += nonGoalSpent;
-      else totals.otherSpent += nonGoalSpent;
       return totals;
-    }, { expenseBudget: 0, goalAllocated: 0, budgetSpent: 0, otherSpent: 0, remaining: 0 });
+    }, { expenseBudget: 0, goalAllocated: 0, remaining: 0 });
   };
-  const currentExpenseTotals = expenseTotalsFor(month, monthBudgetRows);
-  const previousExpenseTotals = expenseTotalsFor(priorMonth, previousBudgetRows);
+  const currentExpenseTotals = expenseTotalsFor(monthBudgetRows);
+  const previousExpenseTotals = expenseTotalsFor(previousBudgetRows);
   const expenseBudgetTotal = currentExpenseTotals.expenseBudget;
   const expenseGoalTotal = currentExpenseTotals.goalAllocated;
-  const spentTotal = currentExpenseTotals.budgetSpent;
-  const otherExpenseTotal = currentExpenseTotals.otherSpent;
   const budgetRemainingTotal = currentExpenseTotals.remaining;
   const incomeExpectedTotal = income.reduce((sum, item) => sum + item.expectedMinor, 0);
-  const incomeReceivedFor = (targetMonth: string) => {
+  const fundPrincipalIds = new Set(data.finance.fundFlowAccounting?.links.map(link => link.transactionId) || []);
+  const indicatorsFor = (targetMonth: string, rows: FinanceBudget[]) => {
     const forecastOccurrences = new Set(data.finance.incomeBudgets.filter((item) => item.month === targetMonth).map((item) => item.id.slice("income-".length)));
-    return data.finance.transactions.filter((item) => item.type === "income" && item.status === "confirmed" && item.occurredOn.startsWith(targetMonth)).reduce((totals, item) => {
-      if (item.obligationOccurrenceId && forecastOccurrences.has(item.obligationOccurrenceId)) totals.forecast += item.amountMinor;
-      else totals.other += item.amountMinor;
-      return totals;
-    }, { forecast: 0, other: 0 });
+    return calculateBudgetOtherIndicators({ rows, movements: data.finance.transactions, linked: fundPrincipalIds,
+      forecastOccurrenceIds: forecastOccurrences, month: targetMonth, throughDate: localToday(),
+      accountIds: new Set(data.finance.accounts.map(account => account.id)) });
   };
-  const incomeReceivedTotal = incomeReceivedFor(month).forecast;
-  const otherIncomeReceivedTotal = incomeReceivedFor(month).other;
+  const currentIndicators = indicatorsFor(month, monthBudgetRows);
+  const previousIndicators = indicatorsFor(priorMonth, previousBudgetRows);
+  const spentTotal = currentIndicators.budgetExpenseMinor;
+  const otherExpenseTotal = currentIndicators.otherExpenseMinor;
+  const incomeReceivedTotal = currentIndicators.forecastIncomeMinor;
+  const otherIncomeReceivedTotal = currentIndicators.otherIncomeMinor;
   const previousExpenseBudget = previousExpenseTotals.expenseBudget;
-  const previousSpent = previousExpenseTotals.budgetSpent;
+  const previousSpent = previousIndicators.budgetExpenseMinor;
   const previousRemaining = previousBudgetRows.reduce((sum, item) => sum + item.remainingMinor, 0);
   const previousIncome = data.finance.incomeBudgets.filter((item) => item.month === priorMonth);
-  const previousReceived = incomeReceivedFor(priorMonth).forecast;
+  const previousReceived = previousIndicators.forecastIncomeMinor;
   const previousExpected = previousIncome.reduce((sum, item) => sum + item.expectedMinor, 0);
   return <section className="panel"><div className="panelHead"><div><h2>Presupuesto de {monthLabel}</h2><p className="soft">Abre una partida para revisar asignaciones, gastos y previsiones de tareas.</p></div><div className="buttonRow">{renderReminder("budgets", undefined, "module")}<input aria-label="Mes del presupuesto" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /><button className="primary" onClick={assignBudget}>＋ Planificar conceptos</button><button onClick={() => setConceptManagerOpen(true)}>Gestionar conceptos</button><button onClick={manageCategories}>Gestionar categorías</button></div></div>
-    <div className="budgetOverviewMetrics"><div><span>Presupuestado para gastos</span><div className="budgetValueRow"><b>{money(expenseBudgetTotal)}</b><BudgetChange current={expenseBudgetTotal} previous={previousExpenseBudget} inline /></div><small className="budgetMetricSecondary">A metas, aparte: {money(expenseGoalTotal)}</small></div><div><span>Ingresos previstos</span><div className="budgetValueRow"><b>{money(incomeExpectedTotal)}</b><BudgetChange current={incomeExpectedTotal} previous={previousExpected} inline /></div></div><div><span>Gastado</span><div className="budgetValueRow"><b>{money(spentTotal)}</b><BudgetChange current={spentTotal} previous={previousSpent} inline /></div><small className="budgetMetricSecondary">Otros gastos: {money(otherExpenseTotal)}</small></div><div><span>Disponible del presupuesto</span><div className="budgetValueRow"><b>{money(budgetRemainingTotal)}</b><BudgetChange current={budgetRemainingTotal} previous={previousRemaining} inline /></div></div><div><span>Ingresos recibidos</span><div className="budgetValueRow"><b>{money(incomeReceivedTotal)}</b><BudgetChange current={incomeReceivedTotal} previous={previousReceived} inline /></div><small className="budgetMetricSecondary">Otros ingresos: {money(otherIncomeReceivedTotal)}</small></div></div>
+    <div className="budgetOverviewMetrics"><div><span>Presupuestado para gastos</span><div className="budgetValueRow"><b>{money(expenseBudgetTotal)}</b><BudgetChange current={expenseBudgetTotal} previous={previousExpenseBudget} inline /></div><small className="budgetMetricSecondary">A metas, aparte: {money(expenseGoalTotal)}</small></div><div><span>Ingresos previstos</span><div className="budgetValueRow"><b>{money(incomeExpectedTotal)}</b><BudgetChange current={incomeExpectedTotal} previous={previousExpected} inline /></div></div><div><span>Gastado con presupuesto</span><div className="budgetValueRow"><b>{money(spentTotal)}</b><BudgetChange current={spentTotal} previous={previousSpent} inline /></div><small className="budgetMetricSecondary" title="Gastos sin presupuesto en su partida o sin categoría. Incluye comisiones sin partida.">Otros gastos: {money(otherExpenseTotal)}</small></div><div><span>Disponible del presupuesto</span><div className="budgetValueRow"><b>{money(budgetRemainingTotal)}</b><BudgetChange current={budgetRemainingTotal} previous={previousRemaining} inline /></div></div><div><span>Ingresos recibidos</span><div className="budgetValueRow"><b>{money(incomeReceivedTotal)}</b><BudgetChange current={incomeReceivedTotal} previous={previousReceived} inline /></div><small className="budgetMetricSecondary" title="Ingresos confirmados sin un vencimiento de ingreso previsto vinculado.">Otros ingresos: {money(otherIncomeReceivedTotal)}</small></div></div>
     <div className="budgetCategoryList">{visibleCategories.map((category) => { const row = rowFor(category.id)!; const oldRow = previousBudgetRows.find((item) => item.categoryId === category.id); const total = row.effectiveAssignedMinor || 0; const used = row.spentMinor + row.goalAllocatedMinor; return <button className="budgetCategory budgetCategoryButton" onClick={() => { setSelectedConceptId(null); setSelectedId(category.id); }} key={category.id}><i style={{ background: category.color }} /><div><b>{category.name}</b><span>{[[row.spentMinor, "gastado"], [row.remainingMinor, "remanente por concepto"], [row.excessMinor || 0, "exceso"], [row.freeRemainderMinor || 0, "libre"]].filter(([value]) => Number(value) > 0).map(([value, label]) => `${label} ${money(Number(value))}`).join(" · ") || "Sin movimientos del mes"}</span><MiniProgress value={total ? used / total * 100 : 0} tone={(row.excessMinor || 0) > 0 || used > total ? "red" : "blue"} /><small className="budgetSources">{[[row.manualBaseMinor, "Base"], [row.obligationPlannedMinor, "Obligaciones"], [row.manualAdditionalMinor, "Adicionales"], [row.goalAllocatedMinor, "Metas"]].filter(([value]) => Number(value) > 0).map(([value, label]) => `${label}: ${money(Number(value))}`).join(" · ") || "Sin asignaciones"}</small></div><strong>{money(total)}<small>presupuesto efectivo</small><BudgetChange current={row.effectiveAssignedMinor} previous={oldRow?.effectiveAssignedMinor || 0} inline /></strong></button>; })}</div>
     {visibleCategories.length === 0 && goalsThisMonth.length === 0 && income.length === 0 && monthForecasts.length === 0 && <Empty>No hay partidas con presupuesto, obligaciones, metas o gastos reportados para este mes.</Empty>}
     {goalsThisMonth.length > 0 && <div className="incomeBudgetSection goalBudgetSection"><div className="panelHead"><div><h3>Metas</h3><p className="soft">Aportes realizados en este mes e incorporados automáticamente al presupuesto.</p></div></div>{goalsThisMonth.map(({ entry, goal }) => { const category = categories.find((item) => item.id === goal.categoryId); return <div className="budgetCategory" key={entry.id}><i style={{ background: category?.color || "#1e8397" }} /><div><b>{goal.title}</b><span>{category?.name || "Metas"} · aporte del {dateLabel(entry.occurredOn)}</span><small className="budgetSources">Concepto: {entry.concept || goal.title}</small></div><strong>{money(entry.amountMinor)}<small>aporte a meta</small></strong></div>; })}</div>}

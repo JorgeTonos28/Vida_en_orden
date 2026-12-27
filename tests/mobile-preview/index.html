@@ -1,0 +1,5 @@
+<!doctype html>
+<html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Vida en Orden · Pruebas móviles locales</title></head><body><script>
+window.addEventListener("error", e => parent.postMessage({mobileError: e.message || String(e.target && e.target.src)}, location.origin), "*");
+window.addEventListener("unhandledrejection", e => parent.postMessage({mobileError: String(e.reason)}, location.origin), "*");
+</script><div id="root"></div><script type="module" src="./main.tsx"></script></body></html>

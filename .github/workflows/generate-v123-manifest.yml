@@ -1,0 +1,31 @@
+name: Generate v123 schema manifest
+on:
+  push:
+    branches: [chore/sync-v123-accepted]
+    paths: ['.github/workflows/generate-v123-manifest.yml']
+permissions:
+  contents: write
+jobs:
+  generate:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Generate and verify exact projected tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run generate:mcp-schema-manifest
+          test "$(git hash-object lib/mcp/schema/manifest.generated.ts)" = dfe5d2f6bccc8f12cec39982e211d340e8358dcd
+          git rm .github/workflows/generate-v123-manifest.yml
+          git add lib/mcp/schema/manifest.generated.ts
+          test "$(git write-tree)" = 0e19d442ce8904bc79daacc525bdd0cd1676caaa
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Generate verified v123 schema manifest"
+          git push origin HEAD:refs/heads/chore/sync-v123-accepted

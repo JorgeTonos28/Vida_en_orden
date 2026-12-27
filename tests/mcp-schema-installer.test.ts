@@ -66,8 +66,8 @@ test("el inspector D1 reutiliza las columnas por tabla y prepara las adiciones p
     assert.equal(pragmaCount, expectedTables.size, "Each existing table must be inspected once, not once per manifest rule.");
     assert.equal(plan.compatible, true, JSON.stringify(plan.conflicts));
     assert.equal(plan.ready, false);
-    assert.equal(plan.manifestVersion, 33);
-    assert.deepEqual(plan.missing, [
+    assert.equal(plan.manifestVersion, 34);
+    assert.deepEqual(plan.missing.slice(0, 7), [
       { kind: "create", name: "home_user_preferences" },
       { kind: "add_column", name: "finance_obligations.concept_id" },
       { kind: "add_column", name: "finance_obligations.budget_coverage_scope" },
@@ -75,6 +75,14 @@ test("el inspector D1 reutiliza las columnas por tabla y prepara las adiciones p
       { kind: "add_column", name: "mcp_stage_finance_obligations.budget_coverage_scope" },
       { kind: "add_column", name: "finance_transactions.obligation_coverage_snapshot" },
       { kind: "add_column", name: "mcp_stage_finance_transactions.obligation_coverage_snapshot" },
+    ]);
+    assert.deepEqual(plan.missing.slice(7).map(item => item.name), [
+      "finance_fund_flow_links", "finance_fund_flow_links_owner_transaction_unique", "finance_fund_flow_links_owner_flow_idx",
+      "finance_fund_flows", "finance_fund_flows_owner_space_idx", "mcp_stage_finance_fund_flow_links",
+      "mcp_stage_fund_links_transaction_unique", "mcp_stage_finance_fund_flow_links_partition",
+      "mcp_stage_finance_fund_flows", "mcp_stage_finance_fund_flows_partition",
+      "mcp_revision_finance_fund_flows_insert", "mcp_revision_finance_fund_flows_update", "mcp_revision_finance_fund_flows_delete",
+      "mcp_revision_finance_fund_flow_links_insert", "mcp_revision_finance_fund_flow_links_update", "mcp_revision_finance_fund_flow_links_delete",
     ]);
     assert.deepEqual(plan.conflicts, []);
   } finally { fixture.close(); }
@@ -106,7 +114,7 @@ test("v32 conserva lecturas presupuestarias y declara no disponible el vínculo 
     assert.ok(initial.missing.some(step => step.name === "mcp_stage_finance_obligations.budget_coverage_scope"));
     const installed = await installMcpSchema(fixture.database, actor, 1_800_000_000_000, initial.schemaDigest);
     assert.equal(installed.status, "installed");
-    assert.equal(installed.inspection.marker?.manifest_version, 33);
+    assert.equal(installed.inspection.marker?.manifest_version, 34);
     const row = fixture.sqlite.prepare("SELECT concept_id,budget_coverage_scope FROM finance_obligations WHERE id=? AND owner_id=?")
       .get("synthetic-v32-obligation", actor.userId);
     assert.deepEqual({ ...row }, { concept_id: null, budget_coverage_scope: null });
@@ -219,7 +227,7 @@ test("the fixed schema manifest composes an existing Sites phase-2 D1 without ch
     assert.equal(fixture.sqlite.prepare("SELECT business_revision FROM mcp_installation WHERE id=1").get()?.business_revision, beforeBusinessRevision);
     assert.equal(fixture.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='d1_migrations'").get(), undefined, "Installer must not create or modify the historical migration ledger.");
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM mcp_plan_audit WHERE event='schema_installed'").get()?.n, 1);
-    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_%'").get()?.n, 138);
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_revision_%'").get()?.n, 144);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name='audit_log_seed_context_idx'").get()?.n, 1);
     const tables = fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name LIKE 'mcp_%'").get()?.n;
     assert.ok(Number(tables) > 20);
@@ -259,7 +267,7 @@ test("the authenticated additive installer upgrades synthetic v21 through v33 at
     const installed = await installMcpSchema(fixture.database, actor, 1_800_000_000_001, (await inspectMcpSchema(fixture.database)).schemaDigest);
     assert.equal(installed.status, "installed");
     assert.equal(installed.inspection.ready, true);
-    assert.deepEqual([installed.inspection.marker?.manifest_version, installed.inspection.marker?.manifest_digest], [33, MCP_SCHEMA_MANIFEST.digest]);
+    assert.deepEqual([installed.inspection.marker?.manifest_version, installed.inspection.marker?.manifest_digest], [34, MCP_SCHEMA_MANIFEST.digest]);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name LIKE 'privacy_%'").get()?.total, 7);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND (name GLOB 'notification_*' OR name='notifications')").get()?.total, 4);
     assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ('app_users','app_user_invites','app_access_audit')").get()?.total, 3);
@@ -392,7 +400,7 @@ test("existing application tables with an incompatible primary key or nullable s
 
 test("the browser installer is owner-only, exact-origin and CSRF protected, and accepts no SQL", async () => {
   const fixture = sitePhase2Database();
-  const deps = { database: fixture.database, ownerPolicy: { ownerUserId: actor.userId, ownerEmail: actor.email }, origin };
+  const deps = { allowInstall: true, database: fixture.database, ownerPolicy: { ownerUserId: actor.userId, ownerEmail: actor.email }, origin };
   const url = `${origin}/api/admin/mcp-schema`;
   const post = (headers: Record<string, string>, body: unknown) => handleMcpSchemaInstallerRequest(new Request(url, { method: "POST", headers: { ...identity, "content-type": "application/json", ...headers }, body: JSON.stringify(body) }), deps);
   try {
@@ -409,6 +417,10 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     assert.equal(JSON.stringify(plan).includes("CREATE TABLE"), false);
     const cookie = get.headers.get("set-cookie")!.split(";")[0];
     const headers = { origin, cookie, "x-veo-schema-csrf": plan.csrfToken };
+    const unpaused = await handleMcpSchemaInstallerRequest(new Request(url, { method: "POST", headers: { ...identity, ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ action: "install", manifestVersion: plan.manifestVersion, manifestDigest: plan.manifestDigest, schemaDigest: plan.schemaDigest }) }), { ...deps, allowInstall: false });
+    assert.equal(unpaused.status, 409, "An unpaused installer cannot perform DDL.");
+    assert.equal(fixture.sqlite.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'mcp_%'").get()?.n, beforeMcpObjects);
     assert.equal((await post({ ...headers, "x-veo-schema-csrf": "bad" }, { action: "install", manifestVersion: plan.manifestVersion, manifestDigest: plan.manifestDigest })).status, 403);
     assert.equal((await post({ ...headers, origin: "https://attacker.example" }, { action: "install", manifestVersion: plan.manifestVersion, manifestDigest: plan.manifestDigest })).status, 403);
     assert.equal((await post(headers, { action: "install", manifestVersion: plan.manifestVersion, manifestDigest: plan.manifestDigest, schemaDigest: plan.schemaDigest, sql: "DROP TABLE home_tasks" })).status, 400);
@@ -422,8 +434,8 @@ test("the browser installer is owner-only, exact-origin and CSRF protected, and 
     const response = await post(headers, { action: "install", manifestVersion: refreshedPlan.manifestVersion, manifestDigest: refreshedPlan.manifestDigest, schemaDigest: refreshedPlan.schemaDigest });
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     assert.equal((await response.json() as { ready: boolean }).ready, true);
-    assert.equal(MCP_SCHEMA_MANIFEST.version, 33);
-    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 519);
+    assert.equal(MCP_SCHEMA_MANIFEST.version, 34);
+    assert.equal(MCP_SCHEMA_MANIFEST.steps.length, 535);
     assert.equal(MCP_BUSINESS_WRITES_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_ENABLED, false);
     assert.equal(MCP_PRODUCTION_EXECUTION_RELEASE_ID, null);

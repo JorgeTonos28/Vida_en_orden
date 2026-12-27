@@ -7,7 +7,10 @@ function balances(snapshot:Snapshot,date:string){
 export function financialImpact(before:Snapshot,after:Snapshot,beforeSummary:Record<string,number>,afterSummary:Record<string,number>,now:Date):FinancialImpact{
  const date=dateInTimeZone(now,"America/Santo_Domingo"),old=balances(before,date),next=balances(after,date);
  const accounts=[...new Set([...old.map(a=>a.id),...next.map(a=>a.id)])].map(id=>{const from=old.find(a=>a.id===id),to=next.find(a=>a.id===id);return {id,name:to?.name||from!.name,beforeMinor:from?.balanceMinor??null,afterMinor:to?.balanceMinor??null};}).filter(a=>a.beforeMinor!==a.afterMinor);
- const warnings=[];if(accounts.some(a=>a.afterMinor!==null&&a.afterMinor<0))warnings.push("Alguna cuenta quedaría con saldo negativo.");if(afterSummary.uncommittedMinor<0)warnings.push("El disponible no comprometido quedaría negativo.");
+ const warnings:string[]=[];
+ const fundLinks=(snapshot:Snapshot)=>JSON.stringify((snapshot.finance_fund_flow_links||[]).map(row=>[row.id,row.flow_id,row.transaction_id,row.role]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+ if(fundLinks(before)!==fundLinks(after))warnings.push("La conciliación cambia el principal económico y los fondos ajenos pendientes. Los saldos bancarios se conservan; revisa los vínculos y el disponible antes de aprobar.");
+ if(accounts.some(a=>a.afterMinor!==null&&a.afterMinor<0))warnings.push("Alguna cuenta quedaría con saldo negativo.");if(afterSummary.uncommittedMinor<0)warnings.push("El disponible no comprometido quedaría negativo.");
  if(after.finance_transactions.some(row=>String(row.occurred_on)>date&&!before.finance_transactions.some(old=>old.id===row.id)))warnings.push("Hay movimientos futuros; los saldos mostrados corresponden a la fecha de cálculo, sin anticiparlos.");
  const key=(row:Record<string,string|number|null>)=>JSON.stringify([row.type,row.account_id,row.destination_account_id,row.amount_minor,row.occurred_on,String(row.description||"").trim().toLowerCase()]);
  const counts=new Map<string,number>();for(const row of after.finance_transactions.filter(row=>row.status==="confirmed"))counts.set(key(row),(counts.get(key(row))||0)+1);

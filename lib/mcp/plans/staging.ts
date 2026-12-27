@@ -61,9 +61,14 @@ export function stageSql(sql: string, stageId: string): string | null {
     if (!conditional) throw new Error("Unsupported domain insert");
     if (["finance_transaction_distributions", "audit_log"].includes(conditional[2])) {
       if (conditional[2] === "audit_log") {
-        const listDelete = /^SELECT\s+\?\s*,\s*\?\s*,\s*'shopping_list'\s*,\s*\?\s*,\s*'deleted_empty'\s*,\s*\?\s*,\s*\?\s+WHERE\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+shopping_lists\s+WHERE\s+id=\?\s+AND\s+owner_id=\?\s+AND\s+is_template=0\s*\)\s+AND\s+\(SELECT\s+COUNT\(\*\)\s+FROM\s+shopping_lists\s+WHERE\s+owner_id=\?\s+AND\s+id\s+IN\s*\((\?(?:\s*,\s*\?)*)\)\s+AND\s+is_template=0\s*\)=\?\s+AND\s+NOT\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+shopping_list_items\s+WHERE\s+list_id\s+IN\s*\((\?(?:\s*,\s*\?)*)\)\s*\)\s+AND\s+NOT\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+shopping_sessions\s+WHERE\s+list_id\s+IN\s*\((\?(?:\s*,\s*\?)*)\)\s*\)$/i.exec(conditional[4]);
-        if (listDelete) {
-          return `${conditional[1]} mcp_stage_audit_log (proposal_id,${conditional[3]}) SELECT '${stageId}', ?,?, 'shopping_list',?,'deleted_empty',?,? WHERE EXISTS (SELECT 1 FROM mcp_stage_shopping_lists WHERE proposal_id='${stageId}' AND id=? AND owner_id=? AND is_template=0) AND (SELECT COUNT(*) FROM mcp_stage_shopping_lists WHERE proposal_id='${stageId}' AND owner_id=? AND id IN (${listDelete[1]}) AND is_template=0)=? AND NOT EXISTS (SELECT 1 FROM mcp_stage_shopping_list_items WHERE proposal_id='${stageId}' AND list_id IN (${listDelete[2]})) AND NOT EXISTS (SELECT 1 FROM mcp_stage_shopping_sessions WHERE proposal_id='${stageId}' AND list_id IN (${listDelete[3]}))`;
+        // Recognize the exact domain statement before rewriting its scoped reads.
+        const listDelete = "SELECT ?,?, 'shopping_list',?,'deleted_empty',?,? WHERE EXISTS (SELECT 1 FROM shopping_lists WHERE id=? AND owner_id=? AND is_template=0) AND (SELECT COUNT(*) FROM shopping_lists WHERE owner_id=? AND id IN (SELECT value FROM json_each(?)) AND is_template=0)=? AND NOT EXISTS (SELECT 1 FROM shopping_list_items WHERE list_id IN (SELECT value FROM json_each(?))) AND NOT EXISTS (SELECT 1 FROM shopping_sessions WHERE list_id IN (SELECT value FROM json_each(?)))";
+        if (conditional[4] === listDelete) {
+          const scoped = listDelete
+            .replaceAll("FROM shopping_lists WHERE", `FROM mcp_stage_shopping_lists WHERE proposal_id='${stageId}' AND`)
+            .replaceAll("FROM shopping_list_items WHERE", `FROM mcp_stage_shopping_list_items WHERE proposal_id='${stageId}' AND`)
+            .replaceAll("FROM shopping_sessions WHERE", `FROM mcp_stage_shopping_sessions WHERE proposal_id='${stageId}' AND`);
+          return `${conditional[1]} mcp_stage_audit_log (proposal_id,${conditional[3]}) SELECT '${stageId}',${scoped.slice(7)}`;
         }
       }
       const select = /^SELECT\s+(\?(?:\s*,\s*\?)*)\s+WHERE\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+finance_transactions\s+WHERE\s+id=\?\s+AND\s+owner_id=\?\s+AND\s+distribution_revision=\?\s*\)$/i.exec(conditional[4]);

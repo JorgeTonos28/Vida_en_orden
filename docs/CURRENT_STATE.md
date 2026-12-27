@@ -1,3 +1,9 @@
+# Estado actual · v123
+
+- La instalación del propietario opera con D1 v34 y MCP en fase 3. Las escrituras se reabrieron después de renovar R1/R2 para el release.
+- El propietario aceptó #95, #96, #97, #98 y la persistencia del espacio financiero. Los históricos de fondos en tránsito no fueron reclasificados.
+- El cierre de sincronización se documenta en [RELEASE_V123_SYNC.md](RELEASE_V123_SYNC.md). Las referencias privadas permanecen en el registro de la instalación.
+
 ## v117 publicada con D1 v33 · aceptación pendiente
 
 - La migración aditiva agregó seis columnas opcionales mediante el instalador oficial. No se realizó backfill ni se modificaron registros de negocio.
