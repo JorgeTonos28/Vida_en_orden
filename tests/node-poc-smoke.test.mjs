@@ -81,6 +81,12 @@ test("Node HTTPS serves the existing UI, privacy and MCP against isolated SQLite
       method: "POST", headers: { ...actionHeaders, origin: "https://other.example.invalid" },
       body: { action: "createTask", title: "Synthetic portability task" },
     })).status, 403);
+    const withoutCsrf = { ...actionHeaders };
+    delete withoutCsrf["x-veo-csrf"];
+    assert.equal((await send("/api/action", {
+      method: "POST", headers: withoutCsrf,
+      body: { action: "createTask", title: "Rejected synthetic task" },
+    })).status, 403);
     const created = await send("/api/action", {
       method: "POST", headers: actionHeaders,
       body: { action: "createTask", title: "Synthetic portability task" },
@@ -109,6 +115,28 @@ test("Node HTTPS serves the existing UI, privacy and MCP against isolated SQLite
     const response = JSON.parse(result.body);
     assert.equal(response.error, undefined, result.body);
     assert.match(JSON.stringify(response.result), /Synthetic portability task/);
+    const names = [];
+    let cursor;
+    for (let page = 0; page < 10; page++) {
+      const listed = await send("/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "tools/list", authorization: "Bearer " + mcpToken },
+        body: { jsonrpc: "2.0", id: page + 2, method: "tools/list", params: { _meta: meta, ...(cursor ? { cursor } : {}) } },
+      });
+      assert.equal(listed.status, 200, listed.body);
+      const list = JSON.parse(listed.body).result;
+      names.push(...list.tools.map(tool => tool.name));
+      cursor = list.nextCursor;
+      if (!cursor) break;
+    }
+    assert.equal(cursor, undefined);
+    assert.ok(names.includes("search_tasks"));
+    assert.ok(!names.includes("prepare_change_plan"));
+    assert.equal((await send("/mcp", {
+      method: "POST", headers: { ...rpcHeaders, "Mcp-Name": "get_task", authorization: "Bearer " + mcpToken },
+      body: rpc,
+    })).status, 400);
   } finally {
     try {
       if (server) await server.close();
