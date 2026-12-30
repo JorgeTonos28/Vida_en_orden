@@ -6,7 +6,7 @@ import { resolveSiteAccess, siteAccessErrorResponse, siteAccessJson, siteIdentit
 import { acceptAccessInvitation, createAccessInvitation, renewAccessInvitation, updateMemberAccessStatus } from "@/lib/access/invitations";
 import { readBoundedJson } from "@/lib/mcp/plans/limits";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RuntimeEnv = { DB?: D1Database; MCP_OWNER_USER_ID?: string; MCP_OWNER_EMAIL?: string; MCP_APPROVAL_ORIGIN?: string };

@@ -5,9 +5,9 @@ import { approvalConfiguration, resolveProposalExecutionConfiguration, runtimePr
 import { proposalExecutionRelease } from "@/lib/mcp/plans/execution-config";
 import { MCP_BUILD_RELEASE_ID } from "@/lib/mcp/plans/build-release";
 import { QA_EXECUTION_RELEASE_ID } from "@/lib/mcp/plans/qa-execution-policy";
-import { runtimeSiteProjectId } from "@/lib/mcp/site-project-id";
+import { runtimeInstallationId } from "@/lib/mcp/site-project-id";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 type McpRuntimeEnvironment = ProposalEnvironment & {
   DB?: D1Database;
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       createProposalEngine: (actor) => {
         const approval = approvalConfiguration(runtimeEnv);
         const context = {
-          projectId: runtimeSiteProjectId(runtimeEnv),
+          projectId: runtimeInstallationId(runtimeEnv),
           origin: new URL(request.url).origin,
           releaseId: proposalExecutionRelease(runtimeEnv, MCP_BUILD_RELEASE_ID, QA_EXECUTION_RELEASE_ID),
         };

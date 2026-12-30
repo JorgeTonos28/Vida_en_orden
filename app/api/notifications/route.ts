@@ -8,7 +8,7 @@ import { privacyAccess } from "@/lib/privacy/privacy-http";
 import { resolveSiteAccess } from "@/lib/access/site-access";
 import { HOUSEHOLD_SCOPE } from "@/lib/data-scopes";
 
-export const runtime="edge";
+export const runtime="nodejs";
 export const dynamic="force-dynamic";
 type Environment={DB?:D1Database;MCP_OWNER_USER_ID?:string;MCP_OWNER_EMAIL?:string;MCP_APPROVAL_ORIGIN?:string};
 async function handle(request:Request){

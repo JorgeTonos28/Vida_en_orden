@@ -45,6 +45,12 @@ jobs:
       - run: npm run verify:worker
       - run: npm run verify:sites
       - run: npm run verify:upgrade
+      - name: Verify Node and SQLite portability
+        run: |
+          npm run test:sqlite
+          npm run test:identity-poc
+          npm run poc:build
+          npm run test:poc
       - name: Scan for common credential patterns
         shell: bash
         run: |

@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { finishDeniedRequest } from "@/lib/mcp/plans/limits";
 import { handleMcpSchemaInstallerRequest } from "@/lib/mcp/schema/installer-http";
 import { schemaInstallerError } from "@/lib/mcp/schema/installer";
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 async function handle(request: Request) {
   try {

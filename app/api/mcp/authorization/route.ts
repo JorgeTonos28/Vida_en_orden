@@ -3,9 +3,9 @@ import { guardEnvironment, recoveryReadOnly, writesSuspended, type WriteEnvironm
 import { env } from "cloudflare:workers";
 import { handleMcpAuthorizationRoute } from "@/lib/mcp/plans/authorization-route";
 import type { ProposalEnvironment } from "@/lib/mcp/plans/runtime";
-import { runtimeSiteProjectId } from "@/lib/mcp/site-project-id";
+import { runtimeInstallationId } from "@/lib/mcp/site-project-id";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 async function handle(request: Request) {
   const raw = env as unknown as ProposalEnvironment & WriteEnvironment & { MCP_OWNER_USER_ID?: string; MCP_OWNER_EMAIL?: string; MCP_SITE_PROJECT_ID?: string };
@@ -20,7 +20,7 @@ async function handle(request: Request) {
     maintenanceOnly,
     ownerPolicy: { ownerUserId: e.MCP_OWNER_USER_ID, ownerEmail: e.MCP_OWNER_EMAIL },
     environment: e,
-    projectId: runtimeSiteProjectId(e),
+    projectId: runtimeInstallationId(e),
     origin: new URL(request.url).origin,
   });
 }

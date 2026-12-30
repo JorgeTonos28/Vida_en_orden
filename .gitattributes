@@ -1,0 +1,3 @@
+# Schema signatures include SQL text, and the generated manifest is compared byte for byte.
+drizzle/*.sql text eol=lf
+lib/mcp/schema/manifest.generated.ts text eol=lf

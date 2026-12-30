@@ -8,3 +8,15 @@ export function runtimeSiteProjectId(environment: { MCP_SITE_PROJECT_ID?: unknow
   }
   return projectId;
 }
+
+/** Bind authorization to the actual installation, including outside Sites. */
+export function runtimeInstallationId(environment: { MCP_SITE_PROJECT_ID?: unknown; VEO_INSTALLATION_ID?: unknown }): string {
+  if (environment.VEO_INSTALLATION_ID !== undefined) {
+    if (environment.MCP_SITE_PROJECT_ID !== undefined || typeof environment.VEO_INSTALLATION_ID !== "string" ||
+        !/^veo_[a-f0-9]{32}$/.test(environment.VEO_INSTALLATION_ID)) {
+      throw new Error("The private installation identity is unavailable or invalid.");
+    }
+    return environment.VEO_INSTALLATION_ID;
+  }
+  return runtimeSiteProjectId(environment);
+}

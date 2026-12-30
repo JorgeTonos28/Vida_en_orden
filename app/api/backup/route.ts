@@ -5,7 +5,7 @@ import { privacyAccess, privacyErrorResponse, privacyJson } from "@/lib/privacy/
 import { privacyDependencies } from "@/lib/privacy/runtime";
 import { resolveSiteAccess, siteAccessErrorResponse } from "@/lib/access/site-access";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   try {

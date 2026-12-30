@@ -8,7 +8,7 @@ import { withoutFinancialAccess } from "@/lib/privacy/projection";
 import type { AppData } from "@/lib/app-types";
 import { resolveSiteAccess, siteAccessErrorResponse } from "@/lib/access/site-access";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
