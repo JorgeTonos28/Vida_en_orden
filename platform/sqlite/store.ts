@@ -9,7 +9,7 @@ export type SyntheticStore = { sqlite: DatabaseSync; installationId: string; dir
 export const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const migrationDirectory = fileURLToPath(new URL("../../drizzle/", import.meta.url));
 const markerName = "synthetic-installation.json";
-const databaseName = "vida.sqlite";
+export const syntheticDatabaseName = "vida.sqlite";
 
 export function loadMigrations(directory = migrationDirectory): Migration[] {
   const names = readdirSync(directory).filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
@@ -116,7 +116,7 @@ function regularFile(path: string) {
 }
 
 function connect(directory: string, installationId: string): SyntheticStore {
-  const path = join(directory, databaseName);
+  const path = join(directory, syntheticDatabaseName);
   regularFile(path);
   const sqlite = new DatabaseSync(path);
   try {
@@ -130,14 +130,24 @@ function connect(directory: string, installationId: string): SyntheticStore {
   }
 }
 
-/** Explicitly initialize a NEW synthetic directory. Never adopts an existing directory. */
-export function initializeSyntheticStore(directory: string): SyntheticStore {
+export function createSyntheticDirectory(directory: string) {
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("An absolute, normalized data directory is required");
   mkdirSync(directory, { mode: 0o700 });
   checkedDirectory(directory);
-  const installationId = "veo_" + randomBytes(16).toString("hex");
+}
+
+export function writeSyntheticMarker(directory: string, installationId: string) {
+  checkedDirectory(directory);
+  if (!/^veo_[a-f0-9]{32}$/.test(installationId)) throw new Error("Invalid synthetic installation identity");
   writeFileSync(join(directory, markerName), JSON.stringify({ format: 1, mode: "synthetic", installationId }) + "\n", { flag: "wx", mode: 0o600 });
-  const fd = openSync(join(directory, databaseName), "wx", 0o600);
+}
+
+/** Explicitly initialize a NEW synthetic directory. Never adopts an existing directory. */
+export function initializeSyntheticStore(directory: string): SyntheticStore {
+  createSyntheticDirectory(directory);
+  const installationId = "veo_" + randomBytes(16).toString("hex");
+  writeSyntheticMarker(directory, installationId);
+  const fd = openSync(join(directory, syntheticDatabaseName), "wx", 0o600);
   closeSync(fd);
   const store = connect(directory, installationId);
   try {
