@@ -4,7 +4,7 @@ import { MCP_SCHEMA_MANIFEST } from "@/lib/mcp/schema/manifest.generated";
 import { privacyAccess, privacyErrorResponse, privacyJson } from "@/lib/privacy/privacy-http";
 import { privacyDependencies } from "@/lib/privacy/runtime";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 type CenterEnvironment = { DB?: D1Database; MCP_OWNER_USER_ID?: string; MCP_OWNER_EMAIL?: string };
 type Row = Record<string, unknown>;
 const tableReady = async (database: D1Database, name: string) => {

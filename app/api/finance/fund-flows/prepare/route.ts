@@ -9,9 +9,9 @@ import { PlanError } from "@/lib/mcp/plans/types";
 import { proposalExecutionRelease } from "@/lib/mcp/plans/execution-config";
 import { MCP_BUILD_RELEASE_ID } from "@/lib/mcp/plans/build-release";
 import { QA_EXECUTION_RELEASE_ID } from "@/lib/mcp/plans/qa-execution-policy";
-import { runtimeSiteProjectId } from "@/lib/mcp/site-project-id";
+import { runtimeInstallationId } from "@/lib/mcp/site-project-id";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 type Environment = ProposalEnvironment & { DB?: D1Database; MCP_OWNER_USER_ID?: string; MCP_OWNER_EMAIL?: string; MCP_SITE_PROJECT_ID?: string };
 
 async function handle(request: Request) {
@@ -30,7 +30,7 @@ async function handle(request: Request) {
     const body = await readBoundedJson(request) as { input?: unknown; requestKey?: unknown };
     if (!body || typeof body !== "object" || typeof body.requestKey !== "string" || !/^[a-f0-9-]{36}$/.test(body.requestKey))
       throw new PlanError("invalid_input", "Solicitud de fondos inválida.", 400);
-    const context = { projectId: runtimeSiteProjectId(e), origin: approval.origin,
+    const context = { projectId: runtimeInstallationId(e), origin: approval.origin,
       releaseId: proposalExecutionRelease(e, MCP_BUILD_RELEASE_ID, QA_EXECUTION_RELEASE_ID) };
     const proposal = await runtimeProposalEngine(e.DB, actor, e, context).prepare(
       [{ actionId: "fund_flow", kind: "finance.fund_flow.reconcile", input: body.input }], body.requestKey,

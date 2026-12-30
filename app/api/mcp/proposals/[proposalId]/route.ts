@@ -6,10 +6,10 @@ import { approvalConfiguration, resolveProposalExecutionConfiguration, runtimePr
 import { proposalExecutionRelease } from "@/lib/mcp/plans/execution-config";
 import { MCP_BUILD_RELEASE_ID } from "@/lib/mcp/plans/build-release";
 import { QA_EXECUTION_RELEASE_ID } from "@/lib/mcp/plans/qa-execution-policy";
-import { runtimeSiteProjectId } from "@/lib/mcp/site-project-id";
+import { runtimeInstallationId } from "@/lib/mcp/site-project-id";
 import { privacyAccess, privacyErrorResponse, privacyJson } from "@/lib/privacy/privacy-http";
 import { privacyDependencies } from "@/lib/privacy/runtime";
-export const runtime="edge";
+export const runtime="nodejs";
 type Environment=ProposalEnvironment & {DB?:D1Database;MCP_OWNER_USER_ID?:string;MCP_OWNER_EMAIL?:string;MCP_SITE_PROJECT_ID?:string};
 async function handle(request:Request,{params}:{params:Promise<{proposalId:string}>}){
  try{
@@ -20,7 +20,7 @@ async function handle(request:Request,{params}:{params:Promise<{proposalId:strin
   if(!privacy.appUnlocked)return privacyJson({error:"app_locked",message:"Desbloquea la aplicación para continuar."},423);
   if(!privacy.financeUnlocked)return privacyJson({error:"finance_locked",message:"Desbloquea Finanzas para consultar propuestas."},423);
   const approval=approvalConfiguration(e);
-  const context={projectId:runtimeSiteProjectId(e),origin:new URL(request.url).origin,releaseId:proposalExecutionRelease(e,MCP_BUILD_RELEASE_ID,QA_EXECUTION_RELEASE_ID)};
+  const context={projectId:runtimeInstallationId(e),origin:new URL(request.url).origin,releaseId:proposalExecutionRelease(e,MCP_BUILD_RELEASE_ID,QA_EXECUTION_RELEASE_ID)};
   const execution=resolveProposalExecutionConfiguration(e,context,approval.credentials.length);
   const {proposalId}=await params;
   return handleApprovalRequest(request,proposalId,{
