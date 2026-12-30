@@ -22,6 +22,7 @@
     "test:poc": "node --experimental-strip-types --test tests/node-poc-smoke.test.mjs",
     "test:identity-poc": "node --experimental-strip-types --test tests/caona-identity-poc.test.ts",
     "benchmark:sqlite": "node --experimental-strip-types platform/sqlite/benchmark.mjs",
+    "benchmark:runtime": "node --experimental-strip-types platform/sqlite/benchmark-persistent.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "test:finance": "node --experimental-strip-types --test tests/finance-math.test.ts",
     "test:mcp": "node --experimental-strip-types --test --test-concurrency=1 tests/mcp-*.test.ts",
