@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { createReadStream, constants as fsConstants, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
-import { createSyntheticDirectory, openSyntheticStore, schemaFingerprint, syntheticDatabaseName, verifyIntegrity, verifyMigrations, writeSyntheticMarker, type SyntheticStore } from "./store.ts";
+import { createSyntheticDirectory, openSyntheticStore, schemaFingerprint, syntheticDatabaseName, verifyIntegrity, verifyMigrations, verifySyntheticMetadata, writeSyntheticMarker, type SyntheticStore } from "./store.ts";
 
 const snapshotName = "snapshot.sqlite";
 const manifestName = "manifest.json";
@@ -29,6 +29,7 @@ function inspectSnapshot(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     verifyIntegrity(db);
+    verifySyntheticMetadata(db);
     return { schema: schemaFingerprint(db), migrations: verifyMigrations(db) };
   } finally { db.close(); }
 }
@@ -36,6 +37,7 @@ function inspectSnapshot(path: string) {
 /** The SQLite online backup API includes committed WAL pages in a consistent snapshot. */
 export async function createSyntheticBackup(store: SyntheticStore, destination: string): Promise<Manifest> {
   if (!isAbsolute(destination) || resolve(destination) !== destination) throw new Error("An absolute backup destination is required");
+  realDirectory(dirname(destination));
   mkdirSync(destination, { mode: 0o700 });
   realDirectory(destination);
   const snapshot = join(destination, snapshotName);

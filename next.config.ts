@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
-  ...(process.env.VEO_NODE_POC === "1" ? {
+  ...(process.env.VEO_NODE_POC === "1" || process.env.VEO_NODE_BUILD === "1" ? {
     experimental: { cpus: 2 },
     webpack(config, { webpack }) {
       config.plugins.push(new webpack.NormalModuleReplacementPlugin(

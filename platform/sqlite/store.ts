@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { MCP_SCHEMA_MANIFEST, MCP_SCHEMA_PREFIX_DIGESTS } from "../../lib/mcp/schema/manifest.generated.ts";
 
 export type Migration = { name: string; sql: string; sha256: string };
 export type SyntheticStore = { sqlite: DatabaseSync; installationId: string; directory: string; close: () => void };
@@ -70,7 +71,7 @@ export function verifyIntegrity(db: DatabaseSync) {
 }
 
 /** Apply only the verified suffix. All schema changes and ledger entries share one transaction. */
-export function applyMigrations(db: DatabaseSync, migrations = loadMigrations()) {
+export function applyMigrations(db: DatabaseSync, migrations = loadMigrations(), finalize?: (db: DatabaseSync) => void) {
   if (!migrations.length || migrations.some((m, i) => Number(m.name.slice(0, 4)) !== i || sha256(m.sql) !== m.sha256)) {
     throw new Error("Invalid migration source");
   }
@@ -91,6 +92,7 @@ export function applyMigrations(db: DatabaseSync, migrations = loadMigrations())
       db.exec(migration.sql);
       insert.run(index, migration.name, migration.sha256, new Date().toISOString());
     }
+    finalize?.(db);
     verifyIntegrity(db);
     verifyMigrations(db, migrations);
     db.exec("COMMIT");
@@ -98,6 +100,32 @@ export function applyMigrations(db: DatabaseSync, migrations = loadMigrations())
   } catch (error) {
     try { db.exec("ROLLBACK"); } catch { /* Keep the original failure. */ }
     throw error;
+  }
+}
+
+/** Initialize the application schema marker in the same transaction as migrations. */
+export function applySyntheticMigrations(db: DatabaseSync) {
+  return applyMigrations(db, loadMigrations(), database => {
+    const current = database.prepare("SELECT manifest_version,manifest_digest FROM mcp_schema_installation WHERE id=1").get();
+    if (current) {
+      const expected = (MCP_SCHEMA_PREFIX_DIGESTS as unknown as Record<number, string>)[Number(current.manifest_version)];
+      if (!expected || expected !== current.manifest_digest || Number(current.manifest_version) > MCP_SCHEMA_MANIFEST.version) {
+        throw new Error("Incompatible application schema marker");
+      }
+    }
+    database.prepare(`INSERT INTO mcp_schema_installation(id,manifest_version,manifest_digest,installed_at,installed_by)
+      VALUES(1,?,?,?,'synthetic-owner') ON CONFLICT(id) DO UPDATE SET
+      manifest_version=excluded.manifest_version,manifest_digest=excluded.manifest_digest,
+      installed_at=excluded.installed_at,installed_by=excluded.installed_by
+      WHERE mcp_schema_installation.manifest_version < excluded.manifest_version`)
+      .run(MCP_SCHEMA_MANIFEST.version, MCP_SCHEMA_MANIFEST.digest, Date.now());
+  });
+}
+
+export function verifySyntheticMetadata(db: DatabaseSync) {
+  const marker = db.prepare("SELECT manifest_version,manifest_digest FROM mcp_schema_installation WHERE id=1").get();
+  if (marker?.manifest_version !== MCP_SCHEMA_MANIFEST.version || marker.manifest_digest !== MCP_SCHEMA_MANIFEST.digest) {
+    throw new Error("Application schema marker is not current");
   }
 }
 
@@ -132,6 +160,7 @@ function connect(directory: string, installationId: string): SyntheticStore {
 
 export function createSyntheticDirectory(directory: string) {
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("An absolute, normalized data directory is required");
+  checkedDirectory(dirname(directory));
   mkdirSync(directory, { mode: 0o700 });
   checkedDirectory(directory);
 }
@@ -151,7 +180,7 @@ export function initializeSyntheticStore(directory: string): SyntheticStore {
   closeSync(fd);
   const store = connect(directory, installationId);
   try {
-    applyMigrations(store.sqlite);
+    applySyntheticMigrations(store.sqlite);
     return store;
   } catch (error) {
     store.close();

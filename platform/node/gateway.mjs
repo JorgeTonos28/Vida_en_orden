@@ -1,6 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-const cookieName = "__Host-veo-poc-session";
 const sessionLifetime = 30 * 60_000;
 const digest = value => createHash("sha256").update(value).digest();
 
@@ -14,12 +13,13 @@ function bearer(request) {
   return typeof value === "string" && value.startsWith("Bearer ") ? value.slice(7) : "";
 }
 
-function cookie(request) {
+function cookie(request, cookieName) {
   return (request.headers.cookie || "").split(";").map(part => part.trim())
     .find(part => part.startsWith(cookieName + "="))?.slice(cookieName.length + 1) || "";
 }
 
-export function createSyntheticGateway({ bootstrapToken, mcpToken, origin, userId, email }) {
+export function createSyntheticGateway({ bootstrapToken, mcpToken, origin, userId, email,
+  sessionPath = "/__poc/session", cookieName = "__Host-veo-poc-session" }) {
   if (typeof bootstrapToken !== "string" || bootstrapToken.length < 32 ||
       typeof mcpToken !== "string" || mcpToken.length < 32 || matches(bootstrapToken, mcpToken)) {
     throw new Error("Distinct synthetic tokens of at least 32 characters are required");
@@ -40,7 +40,7 @@ export function createSyntheticGateway({ bootstrapToken, mcpToken, origin, userI
     if ((suppliedOrigin && suppliedOrigin !== expectedOrigin) || request.headers["sec-fetch-site"] === "cross-site") {
       return respond(response, 403, "origin_rejected");
     }
-    if (url.pathname === "/__poc/session") {
+    if (url.pathname === sessionPath) {
       if (request.method !== "POST" || !matches(bearer(request), bootstrapToken)) {
         return respond(response, 401, "unauthorized");
       }
@@ -62,7 +62,7 @@ export function createSyntheticGateway({ bootstrapToken, mcpToken, origin, userI
         return respond(response, 401, "unauthorized");
       }
     } else if (!url.pathname.startsWith("/_next/static/") && url.pathname !== "/favicon.svg") {
-      const expiry = sessions.get(digest(cookie(request)).toString("hex"));
+      const expiry = sessions.get(digest(cookie(request, cookieName)).toString("hex"));
       if (!expiry || expiry <= Date.now()) return respond(response, 401, "unauthorized");
       if (!["GET", "HEAD", "OPTIONS"].includes(request.method || "") && suppliedOrigin !== expectedOrigin) {
         return respond(response, 403, "origin_required");
