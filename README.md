@@ -4,6 +4,8 @@ Aplicación web para organizar tareas, subtareas, áreas, proyectos, eventos, bi
 
 Está construida con **React, Vinext/Next.js, Cloudflare Workers, D1 y Drizzle**. El transporte MCP se sirve desde `/mcp`. La aplicación conserva sus propias rutas de interfaz y negocio; **MCP no reutiliza `/api/action` para saltarse sus controles**.
 
+La [prueba local de portabilidad con Node y SQLite](docs/PORTABILIDAD_FASE_0.md) documenta los comandos, resultados y límites de la fase 0.
+
 > **Estado de referencia: 30 de noviembre de 2026.** GitHub `main` está en `5f92fd83306b0d6f0081227b78149f799aff074b`; PR #21–#26 están integrados y el CI posterior al merge de #26 aprobó. Este PR prepara la resolución fail-closed de los gates de release y no agrega migraciones.
 
 ## Estado del proyecto
