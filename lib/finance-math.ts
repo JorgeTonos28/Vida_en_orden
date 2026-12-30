@@ -315,11 +315,14 @@ export function calculateCommitments(input: {
     const currentPayments = paymentsByOccurrence.get(occurrence.id) || [];
     const paidThisMonth = currentPayments.reduce((sum, payment) => sum + Math.max(0, payment.amountMinor), 0);
     const activeForDueMonth = dueThisMonth && obligationActiveForMonth(obligation, input.month);
+    const overdue = occurrence.dueDate.slice(0, 7) < input.month &&
+      obligationActiveForMonth(obligation, occurrence.dueDate.slice(0, 7)) &&
+      occurrence.status !== "paid" && occurrence.status !== "cancelled";
     const settledHistory = occurrence.paidMinor > 0 && (occurrence.status === "paid" || occurrence.status === "cancelled");
-    if (!activeForDueMonth && !settledHistory && paidThisMonth <= 0) continue;
-    if (activeForDueMonth) obligationsDueThisMonth.add(obligation.id);
+    if (!activeForDueMonth && !overdue && !settledHistory && paidThisMonth <= 0) continue;
+    if (activeForDueMonth || overdue) obligationsDueThisMonth.add(obligation.id);
     if (input.throughDate && dueThisMonth && occurrence.dueDate > input.throughDate && paidThisMonth <= 0) continue;
-    const pending = activeForDueMonth && occurrence.status !== "paid" && occurrence.status !== "cancelled"
+    const pending = (activeForDueMonth || overdue) && occurrence.status !== "paid" && occurrence.status !== "cancelled"
       ? Math.max(0, occurrence.expectedMinor - occurrence.paidMinor) : 0;
     const categoryId = obligation.categoryId || "";
     const classifiedForBudget = !!obligation.conceptId || obligation.budgetCoverageScope === "general" || obligation.budgetCoverageScope === "additional";
@@ -334,7 +337,7 @@ export function calculateCommitments(input: {
       if (amount <= 0) continue;
       const snapshot = readPaymentCoverageSnapshot(payment.coverageSnapshot);
       const paymentCategoryId = payment.categoryId || obligation.categoryId || "";
-      const paymentSpaceId = payment.spaceId || obligation.spaceId || null;
+      const paymentSpaceId = obligation.spaceId || payment.spaceId || null;
       const paymentConceptId = snapshot === "general" ? null : payment.conceptId || null;
       const group = getGroup(paymentCategoryId, paymentSpaceId, paymentConceptId);
       group.obligationPlannedMinor += amount;

@@ -35,6 +35,15 @@ function financeState(): FinanceState {
   };
 }
 
+test("a later fund reconciliation prevents unsupported historical reconstruction", () => {
+  const finance = financeState();
+  finance.audits = [{ id: "audit", entityType: "fund_flow", entityId: "flow", action: "links_reconciled", metadata: "{}", occurredAt: "2026-12-06T12:00:00.000Z" }];
+  const historical = calculateFinanceAvailabilityAtDate(finance, "2026-12-04", true, "2026-12-07");
+  assert.equal(historical.status, "insufficient_history");
+  assert.match(historical.reason || "", /vínculos de fondos/);
+  assert.equal(calculateFinanceAvailabilityAtDate(finance, "2026-12-07", true, "2026-12-07").status, "available");
+});
+
 test("los cortes diarios usan la fecha local de las marcas UTC al crear una cuenta", () => {
   const finance = financeState();
   finance.accounts[0] = account("cash", 100_000, { createdAt: "2026-12-27T00:30:00.000Z", updatedAt: "2026-12-27T00:30:00.000Z" });

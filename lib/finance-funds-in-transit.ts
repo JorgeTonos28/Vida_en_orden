@@ -91,21 +91,60 @@ export type FundLedgerTransaction = {
   obligationOccurrenceId?: string | null; taskId?: string | null; projectId?: string | null;
   goalId?: string | null; distributions?: readonly unknown[];
 };
+export type FundHistory = {
+  obligations: readonly { id: string; kind: string; frequency: string; active: boolean; reservedMinor: number; spaceId?: string | null }[];
+  occurrences: readonly { id: string; obligationId: string; status: string; expectedMinor: number; paidMinor: number; transactionId?: string | null }[];
+};
+
+/** Only a closed, single-use obligation with one exact confirmed payment may be superseded. */
+export function eligibleHistoricalFundPayments(history: FundHistory, transactions: readonly FundLedgerTransaction[]) {
+  const obligations = new Map(history.obligations.map(row => [row.id, row]));
+  const occurrencesByObligation = new Map<string, FundHistory["occurrences"][number][]>();
+  const paymentsByOccurrence = new Map<string, FundLedgerTransaction[]>();
+  for (const row of history.occurrences) {
+    const list = occurrencesByObligation.get(row.obligationId) || [];
+    list.push(row); occurrencesByObligation.set(row.obligationId, list);
+  }
+  for (const row of transactions) if (row.status === "confirmed" && row.obligationOccurrenceId) {
+    const list = paymentsByOccurrence.get(row.obligationOccurrenceId) || [];
+    list.push(row); paymentsByOccurrence.set(row.obligationOccurrenceId, list);
+  }
+  const eligible = new Map<string, string>();
+  for (const occurrence of history.occurrences) {
+    const obligation = obligations.get(occurrence.obligationId);
+    const payments = paymentsByOccurrence.get(occurrence.id) || [];
+    const payment = payments[0];
+    if (!obligation || obligation.frequency !== "once" || obligation.active || obligation.reservedMinor !== 0 ||
+        !obligation.spaceId || occurrencesByObligation.get(obligation.id)?.length !== 1 || occurrence.status !== "paid" ||
+        payments.length !== 1 || !payment || payment.spaceId !== obligation.spaceId ||
+        !["income", "expense"].includes(obligation.kind) || payment.type !== obligation.kind ||
+        !Number.isSafeInteger(occurrence.expectedMinor) || occurrence.expectedMinor <= 0 ||
+        occurrence.expectedMinor !== occurrence.paidMinor || payment.amountMinor !== occurrence.paidMinor ||
+        (occurrence.transactionId && occurrence.transactionId !== payment.id)) continue;
+    eligible.set(payment.id, occurrence.id);
+  }
+  return eligible;
+}
+
 export type FundFlowLink = { id: string; flowId: string; transactionId: string; role: FundMovement["role"]; createdAt?: string };
 
 /** Shared read model. Never infer links, and fail closed if persisted links are invalid. */
 export function fundFlowAccounting(
-  flows: FundFlow[], links: FundFlowLink[], transactions: FundLedgerTransaction[], throughDate: string,
+  flows: FundFlow[], links: FundFlowLink[], transactions: FundLedgerTransaction[], throughDate: string, history?: FundHistory,
 ) {
+  const eligible = history ? eligibleHistoricalFundPayments(history, transactions) : new Map<string, string>();
+  const historicalOccurrenceIds = new Set<string>();
   const byId = new Map(transactions.map(t => [t.id, t]));
   const movements = links.map(link => {
     const transaction = byId.get(link.transactionId);
     if (!transaction || !transaction.spaceId || transaction.accountType === "credit" || transaction.paymentMethod === "recharge" ||
         (transaction.rechargeTaxMinor || 0) !== 0 || (transaction.type === "income" && (transaction.feeMinor || 0) !== 0) ||
-        transaction.obligationOccurrenceId || transaction.taskId ||
+        (transaction.obligationOccurrenceId && !eligible.has(transaction.id)) || transaction.taskId ||
         transaction.projectId || transaction.goalId || transaction.distributions?.length) {
       throw new Error("Linked principal has an incompatible financial relationship");
     }
+    const historicalOccurrence = eligible.get(transaction.id);
+    if (historicalOccurrence && transaction.occurredOn <= throughDate) historicalOccurrenceIds.add(historicalOccurrence);
     return { transactionId: transaction.id, flowId: link.flowId, role: link.role, type: transaction.type,
       status: transaction.status, amountMinor: transaction.amountMinor, occurredOn: transaction.occurredOn,
       currency: transaction.currency, spaceId: transaction.spaceId };
@@ -115,9 +154,17 @@ export function fundFlowAccounting(
   const ownTransitMinor = results.filter(result => result.kind === "own_transit").reduce((sum, result) => sum + result.outstandingMinor, 0);
   const thirdPartyOutstandingMinor = results.filter(result => result.kind === "third_party").reduce((sum, result) => sum + result.outstandingMinor, 0);
   if (!Number.isSafeInteger(ownTransitMinor) || !Number.isSafeInteger(thirdPartyOutstandingMinor)) throw new Error("Fund amount exceeds safe integer range");
-  return { flows, links, results, principalTransactionIds, ownTransitMinor, thirdPartyOutstandingMinor };
+  return { flows, links, results, principalTransactionIds, historicalOccurrenceIds: [...historicalOccurrenceIds], ownTransitMinor, thirdPartyOutstandingMinor };
 }
 
+
+export function fundHistoryForFinance(finance: import("./app-types.ts").FinanceState): FundHistory {
+  const accountSpace = new Map(finance.spaces.filter(space => space.active).flatMap(space => space.accountIds.map(id => [id, space.id] as const)));
+  return {
+    obligations: (finance.spaceObligations || finance.obligations).map(o => ({ ...o, spaceId: o.effectiveSpaceId || o.spaceId || (o.accountId ? accountSpace.get(o.accountId) : null) || null })),
+    occurrences: finance.occurrences,
+  };
+}
 
 /** Recompute the same ledger at any requested cutoff without changing bank balances. */
 export function fundFlowAccountingForFinance(finance: import("./app-types.ts").FinanceState, throughDate: string) {
@@ -130,5 +177,5 @@ export function fundFlowAccountingForFinance(finance: import("./app-types.ts").F
     ...transaction, currency: accounts.get(transaction.accountId)?.currency || "", accountType: accounts.get(transaction.accountId)?.type,
     spaceId: accountSpace.get(transaction.accountId) || null,
   }));
-  return fundFlowAccounting(stored.flows, stored.links, ledger, throughDate);
+  return fundFlowAccounting(stored.flows, stored.links, ledger, throughDate, fundHistoryForFinance(finance));
 }

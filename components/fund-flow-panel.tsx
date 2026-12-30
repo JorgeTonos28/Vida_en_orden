@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import type { FinanceState } from "@/lib/app-types";
-import { fundFlowAccounting, type FundFlow, type FundFlowLink } from "@/lib/finance-funds-in-transit";
+import { eligibleHistoricalFundPayments, fundHistoryForFinance, fundFlowAccounting, type FundFlow, type FundFlowLink } from "@/lib/finance-funds-in-transit";
 const money = (minor: number) => (minor / 100).toLocaleString("es-DO", { style: "currency", currency: "DOP" });
 
 export function FundFlowPanel({ finance }: { finance: FinanceState }) {
@@ -43,20 +43,22 @@ function FundFlowDraft({ finance, flowId, close }: { finance: FinanceState; flow
   const accountSpace = useMemo(() => new Map(finance.spaces.flatMap(space => space.accountIds.map(id => [id, space.id] as const))), [finance.spaces]);
   const accounts = useMemo(() => new Map(finance.accounts.map(account => [account.id, account])), [finance.accounts]);
   const used = new Set((finance.fundFlowAccounting?.links || []).filter(link => link.flowId !== flowId).map(link => link.transactionId));
+  const ledger = useMemo(() => finance.transactions.map(t => ({ ...t, currency: accounts.get(t.accountId)?.currency || "", accountType: accounts.get(t.accountId)?.type, spaceId: accountSpace.get(t.accountId) || null })), [finance, accounts, accountSpace]);
+  const history = useMemo(() => fundHistoryForFinance(finance), [finance]);
+  const historicalPayments = useMemo(() => eligibleHistoricalFundPayments(history, ledger), [history, ledger]);
   const eligible = finance.transactions.filter(t => t.status === "confirmed" && ["income", "expense"].includes(t.type)
     && accountSpace.get(t.accountId) === spaceId && accounts.get(t.accountId)?.currency === finance.settings.currency
     && accounts.get(t.accountId)?.type !== "credit" && t.paymentMethod !== "recharge" && !t.rechargeTaxMinor
     && (t.type !== "income" || !t.feeMinor)
-    && !t.obligationOccurrenceId && !t.taskId && !t.projectId && !t.goalId && !t.distributions?.length
+    && (!t.obligationOccurrenceId || historicalPayments.has(t.id)) && !t.taskId && !t.projectId && !t.goalId && !t.distributions?.length
     && !used.has(t.id) && !links.some(link => link.transactionId === t.id));
   const preview = useMemo(() => {
     try {
       const flow: FundFlow = { id: flowId || "draft", kind, spaceId, currency: finance.settings.currency };
       const draftLinks: FundFlowLink[] = links.map(link => ({ ...link, id: link.transactionId, flowId: flow.id }));
-      const ledger = finance.transactions.map(t => ({ ...t, currency: accounts.get(t.accountId)?.currency || "", accountType: accounts.get(t.accountId)?.type, spaceId: accountSpace.get(t.accountId) || null }));
-      return { result: fundFlowAccounting([flow], draftLinks, ledger, "9999-12-31"), error: "" };
+      return { result: fundFlowAccounting([flow], draftLinks, ledger, "9999-12-31", history), error: "" };
     } catch { return { result: null, error: "Revisa dirección, fechas, espacio y límite de liquidación." }; }
-  }, [flowId, kind, spaceId, finance, links, accounts, accountSpace]);
+  }, [flowId, kind, spaceId, links, ledger, history]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!preview.result || busy || !spaceId || (!flowId && !links.length)) return;
@@ -78,7 +80,7 @@ function FundFlowDraft({ finance, flowId, close }: { finance: FinanceState; flow
   };
   return <form className="form" onSubmit={submit}>
     <h4>{existing ? "Revisar flujo" : "Preparar flujo"}</h4>
-    <p className="soft">Selecciona únicamente movimientos respaldados por evidencia. La propuesta requiere aprobación R3.</p>
+    <p className="soft">Selecciona únicamente movimientos respaldados por evidencia. La propuesta requiere aprobación R3. Solo se admiten pagos vinculados a obligaciones únicas, cerradas y completamente pagadas.</p>
     <label>Tipo<select value={kind} disabled={!!existing} onChange={e => setKind(e.target.value as FundFlow["kind"])}>
       <option value="third_party">Fondos de terceros</option><option value="own_transit">Fondos propios en tránsito</option></select></label>
     <label>Espacio<select value={spaceId} disabled={!!existing} onChange={e => { setSpaceId(e.target.value); setLinks([]); setTransactionId(""); }}>

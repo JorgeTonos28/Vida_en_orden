@@ -14,7 +14,7 @@
     "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "test:finance": "node --experimental-strip-types --test tests/finance-math.test.ts",
-    "test:mcp": "node --experimental-strip-types --test tests/mcp-*.test.ts",
+    "test:mcp": "node --experimental-strip-types --test --test-concurrency=1 tests/mcp-*.test.ts",
     "verify:independent": "node scripts/verify-independent-installation.mjs",
     "db:generate": "drizzle-kit generate",
     "audit:public": "node scripts/public-source-audit.mjs",
