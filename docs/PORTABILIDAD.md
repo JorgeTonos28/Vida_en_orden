@@ -38,6 +38,7 @@ El seguimiento general está en #105. Cada PR debe registrar decisiones, pruebas
 
 - [Auditoría inicial saneada](AUDITORIA_PORTABILIDAD_VIDA_EN_ORDEN.md)
 - [Resultado y reproducción de fase 0](PORTABILIDAD_FASE_0.md)
+- [Auditoría complementaria de origen v124](PORTABILIDAD_AUDITORIA_ORIGEN_V124.md)
 - [Arquitectura de la aplicación](ARCHITECTURE.md)
 - [Autorización MCP por riesgo](MCP_RISK_BASED_WRITE_AUTHORIZATION.md)
 

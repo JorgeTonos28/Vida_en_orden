@@ -15,6 +15,8 @@ La decisión de migrar requiere validar el hosting, la identidad, la continuidad
 
 Este documento resume la evidencia técnica. Se omiten identificadores privados de Sites, cuentas, hosts, rutas internas, credenciales y datos de usuarios.
 
+El [complemento de origen v124](PORTABILIDAD_AUDITORIA_ORIGEN_V124.md) distingue la evidencia productiva disponible de la reconstrucción local y documenta los bloqueos pendientes.
+
 ## Arquitectura actual
 
 | Componente | Estado y dependencia |
