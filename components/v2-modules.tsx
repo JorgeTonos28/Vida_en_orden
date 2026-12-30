@@ -1,6 +1,7 @@
 "use client";
 
 import { FundFlowPanel } from "./fund-flow-panel";
+import { economicTransactionsForSpace } from "@/lib/finance-space-attribution";
 import { financeSpaceScopeLabel } from "@/lib/finance-space-scope";
 import { economicMovementAmounts, unassignedEconomicExpenseMinor } from "@/lib/finance-economic-movements";
 
@@ -406,8 +407,7 @@ export function FinanceModule({ data, act, openTask, renderReminder, notificatio
   const closeTransactionModal = () => { setTransactionModal(false); setTransactionPreset(null); };
   const availableAfterIncome = calculateAfterIncomeAvailabilityMinor(f.summary.uncommittedMinor, f.obligations, f.occurrences, localToday().slice(0, 7));
   const fundPrincipalIds = new Set(f.fundFlowAccounting?.links.map(link => link.transactionId) || []);
-  const sourceAccountIds = new Set(f.accounts.map(account => account.id));
-  const monthlyEconomic = f.transactions.filter(x => sourceAccountIds.has(x.accountId) && x.status === "confirmed" && x.occurredOn <= localToday() && x.occurredOn.startsWith(monthKey()))
+  const monthlyEconomic = economicTransactionsForSpace(f).filter(x => x.status === "confirmed" && x.occurredOn <= localToday() && x.occurredOn.startsWith(monthKey()))
     .map(x => economicMovementAmounts(x, fundPrincipalIds));
   const expensesThisMonth = monthlyEconomic.reduce((sum, x) => sum + x.expenseMinor, 0);
   const incomeThisMonth = monthlyEconomic.reduce((sum, x) => sum + x.incomeMinor, 0);
@@ -1006,8 +1006,8 @@ function GoalForm({ data, act, close }: { data: AppData; act: ActionFn; close: (
 }
 
 function Reports({ data, exportCsv, scenario, includeUncertain, setIncludeUncertain, onClassify }: { data: AppData; exportCsv: () => void; scenario: ProjectionScenario; includeUncertain: boolean; setIncludeUncertain: (value: boolean) => void; onClassify: () => void }) {
-  const f = data.finance, sourceAccountIds = new Set(f.accounts.map(account => account.id));
-  const confirmed = f.transactions.filter((x) => sourceAccountIds.has(x.accountId) && x.status === "confirmed" && x.occurredOn <= localToday());
+  const f = data.finance;
+  const confirmed = economicTransactionsForSpace(f).filter((x) => x.status === "confirmed" && x.occurredOn <= localToday());
   const fundPrincipalIds = new Set(f.fundFlowAccounting?.links.map(link => link.transactionId) || []);
   const categorySpend = (transaction: FinanceTransaction, categoryId: string) => {
     const principal = transaction.type !== "expense" || fundPrincipalIds.has(transaction.id) ? 0 : transaction.distributions?.length

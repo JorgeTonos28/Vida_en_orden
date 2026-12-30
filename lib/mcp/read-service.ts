@@ -1,3 +1,4 @@
+import { economicRecordSpace, scopeFinanceState, transactionEconomicSpace } from "../finance-space-attribution.ts";
 import { readFundFlowAccounting } from "../domain/fund-flow-read.ts";
 import { calculateBudgetOtherIndicators } from "../finance-economic-movements.ts";
 import { isCalendarDate } from "../domain/validation.ts";
@@ -882,13 +883,13 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       query("SELECT id,name,color FROM finance_categories WHERE owner_id=? AND kind='expense' ORDER BY name").bind(ownerId).all<Row>(),
       query(`SELECT * FROM finance_budgets WHERE owner_id=? AND month=?${spaceId ? " AND space_id=?" : ""} ORDER BY created_at`).bind(...(spaceId ? [ownerId, month, spaceId] : [ownerId, month])).all<Row>(),
       query(`SELECT id,title,kind,active,reserved_minor,category_id,covered_by_budget,reserve_month,${optionalColumn(obligationConceptReady,"finance_obligations","concept_id")},${optionalColumn(obligationCoverageScopeReady,"finance_obligations","budget_coverage_scope")},${optionalColumn(obligationIncomeModeReady,"finance_obligations","income_payment_mode", "'fixed'")},${optionalColumn(obligationExpenseModeReady,"finance_obligations","expense_payment_mode", "'fixed'")},${optionalColumn(obligationStopsReady,"finance_obligations","stopped_from_month")},${optionalColumn(obligationSpaceReady,"finance_obligations","space_id")},${optionalColumn(obligationAccountReady,"finance_obligations","account_id")} FROM finance_obligations WHERE owner_id=?`).bind(ownerId).all<Row>(),
-      query(`SELECT o.id,o.obligation_id,o.due_date,o.expected_minor,o.paid_minor,o.status FROM finance_obligation_occurrences o WHERE o.owner_id=? AND ((o.due_date>=? AND o.due_date<?) OR ${transactionOccurrenceReady ? "EXISTS (SELECT 1 FROM finance_transactions p WHERE p.owner_id=o.owner_id AND p.obligation_occurrence_id=o.id AND p.status='confirmed' AND p.occurred_on>=? AND p.occurred_on<?)" : "0"}) ORDER BY o.due_date,o.created_at`).bind(...(transactionOccurrenceReady ? [ownerId, `${month}-01`, `${monthNext(month)}-01`, `${month}-01`, `${monthNext(month)}-01`] : [ownerId, `${month}-01`, `${monthNext(month)}-01`])).all<Row>(),
-      query(`SELECT id,type,account_id,${optionalColumn(await hasColumn("finance_transactions","destination_account_id"),"finance_transactions","destination_account_id")},amount_minor,${optionalColumn(await hasColumn("finance_transactions","fee_minor"),"finance_transactions","fee_minor","0")},${taxSelect},${optionalColumn(await hasColumn("finance_transactions","fee_category_id"),"finance_transactions","fee_category_id")},${optionalColumn(await hasColumn("finance_transactions","category_id"),"finance_transactions","category_id")},${optionalColumn(transactionConceptReady,"finance_transactions","concept_id")},occurred_on,status,${optionalColumn(await hasColumn("finance_transactions","obligation_coverage_snapshot"),"finance_transactions","obligation_coverage_snapshot")},${optionalColumn(transactionOccurrenceReady,"finance_transactions","obligation_occurrence_id")},${optionalColumn(transactionGoalReady,"finance_transactions","goal_id")},${optionalColumn(transactionGoalConsumedReady,"finance_transactions","goal_reservation_consumed_minor","0")},${optionalColumn(transactionTaskReady,"finance_transactions","task_id")} FROM finance_transactions WHERE owner_id=? AND status='confirmed'${spaceId ? " AND (account_id IN (SELECT account_id FROM finance_space_accounts WHERE owner_id=? AND space_id=?) OR destination_account_id IN (SELECT account_id FROM finance_space_accounts WHERE owner_id=? AND space_id=?))" : ""}`).bind(...(spaceId ? [ownerId, ownerId, spaceId, ownerId, spaceId] : [ownerId])).all<Row>(),
+      query(`SELECT o.id,o.obligation_id,o.due_date,o.expected_minor,o.paid_minor,o.status FROM finance_obligation_occurrences o WHERE o.owner_id=? AND ((o.due_date<? AND (o.due_date>=? OR o.status IN ('pending','partial'))) OR ${transactionOccurrenceReady ? "EXISTS (SELECT 1 FROM finance_transactions p WHERE p.owner_id=o.owner_id AND p.obligation_occurrence_id=o.id AND p.status='confirmed' AND p.occurred_on>=? AND p.occurred_on<?)" : "0"}) ORDER BY o.due_date,o.created_at`).bind(...(transactionOccurrenceReady ? [ownerId, `${monthNext(month)}-01`, `${month}-01`, `${month}-01`, `${monthNext(month)}-01`] : [ownerId, `${monthNext(month)}-01`, `${month}-01`])).all<Row>(),
+      query(`SELECT id,type,account_id,${optionalColumn(await hasColumn("finance_transactions","destination_account_id"),"finance_transactions","destination_account_id")},amount_minor,${optionalColumn(await hasColumn("finance_transactions","fee_minor"),"finance_transactions","fee_minor","0")},${taxSelect},${optionalColumn(await hasColumn("finance_transactions","fee_category_id"),"finance_transactions","fee_category_id")},${optionalColumn(await hasColumn("finance_transactions","category_id"),"finance_transactions","category_id")},${optionalColumn(transactionConceptReady,"finance_transactions","concept_id")},occurred_on,status,${optionalColumn(await hasColumn("finance_transactions","obligation_coverage_snapshot"),"finance_transactions","obligation_coverage_snapshot")},${optionalColumn(transactionOccurrenceReady,"finance_transactions","obligation_occurrence_id")},${optionalColumn(transactionGoalReady,"finance_transactions","goal_id")},${optionalColumn(transactionGoalConsumedReady,"finance_transactions","goal_reservation_consumed_minor","0")},${optionalColumn(transactionTaskReady,"finance_transactions","task_id")} FROM finance_transactions WHERE owner_id=? AND status='confirmed'`).bind(ownerId).all<Row>(),
       distributionSchemaReady ? query("SELECT transaction_id,category_id,concept_id,amount_minor,task_id,position FROM finance_transaction_distributions WHERE owner_id=?").bind(ownerId).all<Row>() : Promise.resolve({results:[] as Row[]}),
       query(`SELECT id,status,reserved_minor,category_id,covered_by_budget,${optionalColumn(goalSpaceReady,"finance_goals","space_id")},${optionalColumn(goalAccountReady,"finance_goals","account_id")} FROM finance_goals WHERE owner_id=?`).bind(ownerId).all<Row>(),
       query(`SELECT goal_id,amount_minor,occurred_on,${optionalColumn(goalEntryVoidedReady,"finance_goal_entries","voided_at")} FROM finance_goal_entries WHERE owner_id=?`).bind(ownerId).all<Row>(),
       query(`SELECT * FROM finance_accounts WHERE owner_id=?${spaceId && spaceSchemaReady ? " AND id IN (SELECT account_id FROM finance_space_accounts WHERE owner_id=? AND space_id=?)" : ""}`).bind(...(spaceId && spaceSchemaReady ? [ownerId, ownerId, spaceId] : [ownerId])).all<Row>(),
-      spaceSchemaReady ? query(`SELECT account_id,space_id FROM finance_space_accounts WHERE owner_id=?${spaceId ? " AND space_id=?" : ""}`).bind(...(spaceId ? [ownerId, spaceId] : [ownerId])).all<Row>() : Promise.resolve({results:[] as Row[]}),
+      spaceSchemaReady ? query("SELECT a.account_id,a.space_id FROM finance_space_accounts a JOIN finance_spaces s ON s.owner_id=a.owner_id AND s.id=a.space_id AND s.active=1 WHERE a.owner_id=?").bind(ownerId).all<Row>() : Promise.resolve({results:[] as Row[]}),
       query("SELECT safety_buffer_minor FROM finance_settings WHERE owner_id=?").bind(ownerId).first<Row>(),
       query(`SELECT COALESCE(SUM(assigned_minor),0) assigned_minor,COUNT(*) total FROM finance_budgets WHERE owner_id=? AND month=?${spaceId ? " AND space_id=?" : ""}`).bind(...(spaceId ? [ownerId, previousMonth(month), spaceId] : [ownerId, previousMonth(month)])).first<Row>(),
       query(`SELECT COUNT(*) total FROM finance_obligation_occurrences oo JOIN finance_obligations o ON o.id=oo.obligation_id AND o.owner_id=oo.owner_id WHERE oo.owner_id=? AND oo.due_date>=? AND oo.due_date<?${spaceId ? " AND (o.space_id=? OR o.account_id IN (SELECT account_id FROM finance_space_accounts WHERE owner_id=? AND space_id=?))" : ""}`).bind(...(spaceId ? [ownerId, `${previousMonth(month)}-01`, `${month}-01`, spaceId, ownerId, spaceId] : [ownerId, `${previousMonth(month)}-01`, `${month}-01`])).first<Row>(),
@@ -898,10 +899,15 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       query(`SELECT l.id allocation_id,l.task_id,l.budget_id,l.amount_minor,b.month,b.category_id,b.concept_id,b.allocation_type,${taskSpaceReady ? "b.space_id" : "NULL AS space_id"} FROM finance_task_budget_allocations l JOIN finance_budgets b ON b.id=l.budget_id AND b.owner_id=l.owner_id WHERE l.owner_id=?${spaceId ? " AND b.space_id=?" : ""}`).bind(...(spaceId ? [ownerId, spaceId] : [ownerId])).all<Row>(),
       query("SELECT id,task_id,occurred_on,amount_minor,recharge_tax_minor FROM finance_transactions WHERE owner_id=? AND type='expense' AND status='confirmed' AND occurred_on<=?").bind(ownerId, today()).all<Row>(),
     ]) : [{ results: [] as Row[] }, { results: [] as Row[] }, { results: [] as Row[] }];
+    const accountSpaceById = new Map(accountSpaceRows.results.map(row => [String(row.account_id), String(row.space_id)]));
+    const allObligations = obligations.results.slice();
+    const obligationSpaces = new Map(allObligations.map(row => [String(row.id), economicRecordSpace(nullableString(row.space_id), nullableString(row.account_id), accountSpaceById)]));
+    const occurrenceSpaces = new Map(occurrences.results.map(row => [String(row.id), obligationSpaces.get(String(row.obligation_id)) || null]));
+    const economicSpaceFor = (row: Row) => transactionEconomicSpace({ accountId: String(row.account_id), obligationOccurrenceId: nullableString(row.obligation_occurrence_id) }, accountSpaceById, occurrenceSpaces);
     if (spaceId) {
       const accountIds = new Set(accounts.results.map((row) => String(row.id)));
-      const obligationIds = new Set(obligations.results.filter((row) => String(row.space_id || "") === spaceId || !!row.account_id && accountIds.has(String(row.account_id))).map((row) => String(row.id)));
-      const goalIds = new Set(goals.results.filter((row) => String(row.space_id || "") === spaceId || !!row.account_id && accountIds.has(String(row.account_id))).map((row) => String(row.id)));
+      const obligationIds = new Set(obligations.results.filter((row) => obligationSpaces.get(String(row.id)) === spaceId).map((row) => String(row.id)));
+      const goalIds = new Set(goals.results.filter((row) => economicRecordSpace(nullableString(row.space_id), nullableString(row.account_id), accountSpaceById) === spaceId).map((row) => String(row.id)));
       obligations.results = obligations.results.filter((row) => obligationIds.has(String(row.id)));
       occurrences.results = occurrences.results.filter((row) => obligationIds.has(String(row.obligation_id)));
       goals.results = goals.results.filter((row) => goalIds.has(String(row.id)));
@@ -944,20 +950,22 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const spend = new Map<string, number>();
     const goalSpend = new Map<string, number>();
     const expenseSpends: Array<{ categoryId: string; amountMinor: number; conceptId?: string | null; spaceId?: string | null; taskId?: string | null; obligationOccurrenceId?: string | null; goalSpendMinor?: number }> = [];
-    const accountSpaceById = new Map(accountSpaceRows.results.map((row) => [String(row.account_id), String(row.space_id)]));
     const addBudgetSpend = (categoryValue: unknown, amountMinor: number, detail: Omit<(typeof expenseSpends)[number], "categoryId" | "amountMinor"> = {}) => {
-      if (!categoryValue || amountMinor <= 0) return;
+      if (!categoryValue || amountMinor <= 0 || spaceId && detail.spaceId !== spaceId) return;
       const category = String(categoryValue);
       expenseSpends.push({ categoryId: category, amountMinor, ...detail });
     };
     for (const row of transactions.results) {
       const occurredOn = String(row.occurred_on);
       if (occurredOn > asOf || !occurredOn.startsWith(month)) continue;
-      if (spaceId && !accountSpaceById.has(String(row.account_id))) continue;
-      const add = (id: unknown, amount: number) => { if (id && amount > 0) spend.set(String(id), (spend.get(String(id)) || 0) + amount); };
+      const economicSpace = economicSpaceFor(row);
+      const bankSpace = accountSpaceById.get(String(row.account_id)) || null;
+      const add = (id: unknown, amount: number, space: string | null = economicSpace) => {
+        if (id && amount > 0 && (!spaceId || space === spaceId)) spend.set(String(id), (spend.get(String(id)) || 0) + amount);
+      };
       if (String(row.type) === "expense" && fundPrincipalIds.has(String(row.id))) {
-        add(row.fee_category_id, Number(row.fee_minor || 0));
-        addBudgetSpend(row.fee_category_id, Number(row.fee_minor || 0), { spaceId: accountSpaceById.get(String(row.account_id)) || null });
+        add(row.fee_category_id, Number(row.fee_minor || 0), bankSpace);
+        addBudgetSpend(row.fee_category_id, Number(row.fee_minor || 0), { spaceId: bankSpace });
         continue;
       }
       if (String(row.type) === "expense") {
@@ -970,27 +978,28 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
             const goalSpendMinor = String(line.category_id || "") === String(row.category_id || "") ? Math.min(goalLeft, amount) : 0;
             goalLeft -= goalSpendMinor;
             add(line.category_id, amount);
-            addBudgetSpend(line.category_id, amount, { conceptId: nullableString(line.concept_id), spaceId: accountSpaceById.get(String(row.account_id)) || null,
+            addBudgetSpend(line.category_id, amount, { conceptId: nullableString(line.concept_id), spaceId: economicSpace,
               taskId: nullableString(line.task_id), obligationOccurrenceId: nullableString(row.obligation_occurrence_id), goalSpendMinor });
           }
           add(row.category_id,Number(row.recharge_tax_minor||0));
-          addBudgetSpend(row.category_id,Number(row.recharge_tax_minor||0), { conceptId: nullableString(row.concept_id), spaceId: accountSpaceById.get(String(row.account_id)) || null,
+          addBudgetSpend(row.category_id,Number(row.recharge_tax_minor||0), { conceptId: nullableString(row.concept_id), spaceId: economicSpace,
             taskId: nullableString(row.task_id), obligationOccurrenceId: nullableString(row.obligation_occurrence_id) });
         }
         else {
           const principal = Number(row.amount_minor || 0);
           add(row.category_id, principal); add(row.category_id, Number(row.recharge_tax_minor || 0));
-          addBudgetSpend(row.category_id, principal, { conceptId: nullableString(row.concept_id), spaceId: accountSpaceById.get(String(row.account_id)) || null,
+          addBudgetSpend(row.category_id, principal, { conceptId: nullableString(row.concept_id), spaceId: economicSpace,
             taskId: nullableString(row.task_id), obligationOccurrenceId: nullableString(row.obligation_occurrence_id), goalSpendMinor: Math.min(principal, goalAmount) });
-          addBudgetSpend(row.category_id, Number(row.recharge_tax_minor || 0), { conceptId: nullableString(row.concept_id), spaceId: accountSpaceById.get(String(row.account_id)) || null,
+          addBudgetSpend(row.category_id, Number(row.recharge_tax_minor || 0), { conceptId: nullableString(row.concept_id), spaceId: economicSpace,
             taskId: nullableString(row.task_id), obligationOccurrenceId: nullableString(row.obligation_occurrence_id) });
         }
-        add(row.fee_category_id, Number(row.fee_minor || 0));
-        addBudgetSpend(row.fee_category_id, Number(row.fee_minor || 0), { spaceId: accountSpaceById.get(String(row.account_id)) || null });
+        add(row.fee_category_id, Number(row.fee_minor || 0), bankSpace);
+        addBudgetSpend(row.fee_category_id, Number(row.fee_minor || 0), { spaceId: bankSpace });
         if (row.category_id && Number(row.goal_reservation_consumed_minor || 0) > 0) goalSpend.set(String(row.category_id), (goalSpend.get(String(row.category_id)) || 0) + Number(row.goal_reservation_consumed_minor));
-      } else if (String(row.type) === "transfer") { const feeCategory = row.fee_category_id || row.category_id; add(feeCategory, Number(row.fee_minor || 0)); addBudgetSpend(feeCategory, Number(row.fee_minor || 0), { spaceId: accountSpaceById.get(String(row.account_id)) || null }); }
+      } else if (String(row.type) === "transfer") { const feeCategory = row.fee_category_id || row.category_id; add(feeCategory, Number(row.fee_minor || 0), bankSpace); addBudgetSpend(feeCategory, Number(row.fee_minor || 0), { spaceId: bankSpace }); }
     }
-    const obligationSpaceFor = (row: Row) => nullableString(row.space_id) || (row.account_id ? accountSpaceById.get(String(row.account_id)) || null : null);
+    const obligationSpaceFor = (row: Row) => economicRecordSpace(nullableString(row.space_id), nullableString(row.account_id), accountSpaceById);
+    const historicalOccurrenceIds = new Set(fundFlowAccounting?.historicalOccurrenceIds || []);
     const commitment = calculateCommitments({
       month, liquidMinor, safetyMinor, thirdPartyOutstandingMinor: fundFlowAccounting?.thirdPartyOutstandingMinor || 0,
       budgets: budgets.results.map((row) => ({ id: String(row.id), categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor || 0), allocationType: String(row.allocation_type) === "additional" ? "additional" as const : "base" as const, conceptId: nullableString(row.concept_id), spaceId: nullableString(row.space_id) })),
@@ -999,8 +1008,8 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       goalSpendByCategory: goalSpend,
       taskBudgetAllocations: taskAllocationRows.results.filter((row) => String(row.month) === month).map((row) => ({ taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0) })),
       obligations: obligations.results.map((row) => ({ id: String(row.id), kind: String(row.kind), active: bool(row.active), reservedMinor: Number(row.reserved_minor || 0), categoryId: nullableString(row.category_id), conceptId: nullableString(row.concept_id), budgetCoverageScope: readBudgetCoverageScope(row.budget_coverage_scope), spaceId: obligationSpaceFor(row), coveredByBudget: bool(row.covered_by_budget), reserveMonth: String(row.reserve_month || ""), stoppedFromMonth: nullableString(row.stopped_from_month) })),
-      obligationOccurrences: occurrences.results.map((row) => ({ id: String(row.id), obligationId: String(row.obligation_id), dueDate: String(row.due_date), expectedMinor: Number(row.expected_minor || 0), paidMinor: Number(row.paid_minor || 0), status: String(row.status) })),
-      obligationPayments: transactions.results.filter((row) => row.obligation_occurrence_id).map((row) => ({ occurrenceId: String(row.obligation_occurrence_id), amountMinor: Number(row.amount_minor || 0), occurredOn: String(row.occurred_on), status: String(row.status), categoryId: nullableString(row.category_id), conceptId: nullableString(row.concept_id), spaceId: accountSpaceById.get(String(row.account_id)) || null, taskId: nullableString(row.task_id), coverageSnapshot: readPaymentCoverageSnapshot(row.obligation_coverage_snapshot) })),
+      obligationOccurrences: occurrences.results.filter(row => !historicalOccurrenceIds.has(String(row.id))).map((row) => ({ id: String(row.id), obligationId: String(row.obligation_id), dueDate: String(row.due_date), expectedMinor: Number(row.expected_minor || 0), paidMinor: Number(row.paid_minor || 0), status: String(row.status) })),
+      obligationPayments: transactions.results.filter((row) => row.obligation_occurrence_id && !historicalOccurrenceIds.has(String(row.obligation_occurrence_id))).map((row) => ({ occurrenceId: String(row.obligation_occurrence_id), amountMinor: Number(row.amount_minor || 0), occurredOn: String(row.occurred_on), status: String(row.status), categoryId: nullableString(row.category_id), conceptId: nullableString(row.concept_id), spaceId: economicSpaceFor(row), taskId: nullableString(row.task_id), coverageSnapshot: readPaymentCoverageSnapshot(row.obligation_coverage_snapshot) })),
       goals: goals.results.map((row) => ({ id: String(row.id), status: String(row.status), reservedMinor: Number(row.reserved_minor || 0), categoryId: nullableString(row.category_id), spaceId: obligationSpaceFor(row), coveredByBudget: bool(row.covered_by_budget) })),
       goalContributions: entries.results.filter((row) => !row.voided_at).map((row) => ({ goalId: String(row.goal_id), amountMinor: Number(row.amount_minor || 0), occurredOn: String(row.occurred_on), spaceId: (() => { const goal = goals.results.find((item) => String(item.id) === String(row.goal_id)); return goal ? obligationSpaceFor(goal) : null; })() })),
     });
@@ -1019,13 +1028,14 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const items = rows.slice(offset, offset + limit);
     const incomeRows = calculateIncomeBudgetRows(
       obligations.results.map((row) => ({ id: String(row.id), title: String(row.title || ""), kind: String(row.kind), categoryId: nullableString(row.category_id), active: bool(row.active), stoppedFromMonth: nullableString(row.stopped_from_month), incomePaymentMode: paymentMode(row.income_payment_mode), expensePaymentMode: paymentMode(row.expense_payment_mode) })),
-      occurrences.results.map((row) => ({ id: String(row.id), obligationId: String(row.obligation_id), dueDate: String(row.due_date), expectedMinor: Number(row.expected_minor || 0), paidMinor: Number(row.paid_minor || 0), status: String(row.status) })),
+      occurrences.results.filter(row => !historicalOccurrenceIds.has(String(row.id))).map((row) => ({ id: String(row.id), obligationId: String(row.obligation_id), dueDate: String(row.due_date), expectedMinor: Number(row.expected_minor || 0), paidMinor: Number(row.paid_minor || 0), status: String(row.status) })),
     ).filter((row) => row.month === month);
     const indicators = calculateBudgetOtherIndicators({
       rows: commitment.budgetRows, linked: fundPrincipalIds, month, throughDate: asOf,
-      accountIds: new Set(accounts.results.map(row => String(row.id))),
+      // Movements are attributed by their obligation when linked, otherwise by account.
+
       forecastOccurrenceIds: new Set(incomeRows.map(row => row.id.slice("income-".length))),
-      movements: transactions.results.map(row => ({
+      movements: transactions.results.filter(row => !spaceId || economicSpaceFor(row) === spaceId).map(row => ({
         id: String(row.id), accountId: String(row.account_id), type: String(row.type), status: String(row.status), occurredOn: String(row.occurred_on),
         amountMinor: Number(row.amount_minor || 0), feeMinor: Number(row.fee_minor || 0), rechargeTaxMinor: Number(row.recharge_tax_minor || 0),
         categoryId: nullableString(row.category_id), feeCategoryId: nullableString(row.fee_category_id),
@@ -1035,7 +1045,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     });
     const actualInMonth = (targetMonth: string, endDate?: string) => transactions.results.filter((row) => String(row.occurred_on).startsWith(targetMonth) && (!endDate || String(row.occurred_on) <= endDate)).reduce<{ received: number; spent: number; count: number }>((result, row) => {
       const occurredOn = String(row.occurred_on); if (occurredOn > asOf) return result;
-      if (spaceId && !accountSpaceById.has(String(row.account_id))) return result;
+      if (spaceId && economicSpaceFor(row) !== spaceId) return result;
       if (String(row.type) === "income" && !fundPrincipalIds.has(String(row.id))) result.received += Number(row.amount_minor || 0);
       if (String(row.type) === "expense") result.spent += (fundPrincipalIds.has(String(row.id)) ? 0 : Number(row.amount_minor || 0)) + Number(row.recharge_tax_minor || 0) + Number(row.fee_minor || 0);
       if (String(row.type) === "transfer") result.spent += Number(row.fee_minor || 0);
@@ -1138,22 +1148,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       linkedProjectId: nullableString(row.linked_project_id), status: String(row.status || "active"), createdAt: String(row.created_at || ""), updatedAt: String(row.updated_at || "") }));
     const goalEntries = goalEntryRows.map((row) => ({ id: String(row.id), goalId: String(row.goal_id), amountMinor: Number(row.amount_minor || 0), occurredOn: String(row.occurred_on),
       concept: String(row.concept || ""), note: String(row.note || ""), voidedAt: nullableString(row.voided_at), createdAt: String(row.created_at || ""), updatedAt: String(row.updated_at || "") }));
-    let scopedAuditRows = auditRows;
-    if (spaceId) {
-      const assignments = (await query("SELECT account_id FROM finance_space_accounts WHERE owner_id=? AND space_id=?").bind(ownerId, spaceId).all<Row>()).results;
-      const accountIds = new Set(assignments.map((row) => String(row.account_id)));
-      const obligationIds = new Set(obligationsRows.filter((row) => String(row.space_id || "") === spaceId || !!row.account_id && accountIds.has(String(row.account_id))).map((row) => String(row.id)));
-      const goalIds = new Set(goalRows.filter((row) => String(row.space_id || "") === spaceId || !!row.account_id && accountIds.has(String(row.account_id))).map((row) => String(row.id)));
-      const retain = <T,>(items: T[], predicate: (item: T) => boolean) => { for (let index = items.length - 1; index >= 0; index--) if (!predicate(items[index]!)) items.splice(index, 1); };
-      retain(accounts, (row) => accountIds.has(row.id));
-      retain(transactions, (row) => accountIds.has(row.accountId) || !!row.destinationAccountId && accountIds.has(row.destinationAccountId));
-      retain(obligations, (row) => obligationIds.has(row.id));
-      retain(occurrences, (row) => obligationIds.has(row.obligationId));
-      retain(goals, (row) => goalIds.has(row.id));
-      retain(goalEntries, (row) => goalIds.has(row.goalId));
-      const visibleIds = new Set([...accountIds, ...obligationIds, ...goalIds, ...transactions.map((row) => row.id), ...budgetRows.filter((row) => String(row.space_id || "") === spaceId).map((row) => String(row.id))]);
-      scopedAuditRows = auditRows.filter((row) => String(row.entity_type) === "finance_settings" || visibleIds.has(String(row.entity_id)));
-    }
+    const scopedAuditRows = auditRows;
     let transferBankFees: FinanceState["settings"]["transferBankFees"] = {};
     try {
       const raw = JSON.parse(String(settingRow?.transfer_bank_fees_json || "{}")) as Record<string, unknown>;
@@ -1177,14 +1172,16 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const currentDate = today();
     const currentLiquid = accounts.filter((account) => !account.archived && account.type !== "credit")
       .reduce((sum, account) => sum + calculateAccountBalance(account.id, account.openingBalanceMinor, account.openingBalanceDate, currentDate, balanceTransactions), 0);
-    const bufferSpaces = await hasColumn("finance_spaces", "safety_buffer_minor") ? (await query(`SELECT s.id,s.active,s.safety_buffer_minor,COALESCE(json_group_array(fsa.account_id) FILTER(WHERE fsa.account_id IS NOT NULL),'[]') account_ids FROM finance_spaces s LEFT JOIN finance_space_accounts fsa ON fsa.owner_id=s.owner_id AND fsa.space_id=s.id WHERE s.owner_id=?${spaceId ? " AND s.id=?" : ""} GROUP BY s.id,s.active,s.safety_buffer_minor`).bind(...(spaceId ? [ownerId, spaceId] : [ownerId])).all<Row>()).results : [];
+    const bufferSpaces = await hasColumn("finance_spaces", "safety_buffer_minor") ? (await query(`SELECT s.id,s.active,s.safety_buffer_minor,COALESCE(json_group_array(fsa.account_id) FILTER(WHERE fsa.account_id IS NOT NULL),'[]') account_ids FROM finance_spaces s LEFT JOIN finance_space_accounts fsa ON fsa.owner_id=s.owner_id AND fsa.space_id=s.id WHERE s.owner_id=? GROUP BY s.id,s.active,s.safety_buffer_minor`).bind(ownerId).all<Row>()).results : [];
     const spaceByAccount = new Map<string, string>();
     for (const row of bufferSpaces) {
+      if (!bool(row.active)) continue;
       try {
         const ids = JSON.parse(String(row.account_ids || "[]"));
         if (Array.isArray(ids)) for (const id of ids) spaceByAccount.set(String(id), String(row.id));
       } catch { /* malformed account lists do not establish coverage */ }
     }
+    for (const account of accounts) account.balanceMinor = calculateAccountBalance(account.id, account.openingBalanceMinor, account.openingBalanceDate, currentDate, balanceTransactions);
     const finance: FinanceState = {
       ...emptyFinance, accounts, transactions, budgetAllocations,
       obligations: obligations.map(item => ({ ...item, effectiveSpaceId: item.spaceId || (item.accountId ? spaceByAccount.get(item.accountId) : null) || null })),
@@ -1196,7 +1193,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       audits: scopedAuditRows.map((row) => ({ id: String(row.id), entityType: String(row.entity_type), entityId: String(row.entity_id), action: String(row.action), metadata: "", occurredAt: String(row.occurred_at || "") })),
     };
     finance.fundFlowAccounting = await readFundFlowAccounting(async (sql, ...bindings) => (await database.prepare(sql).bind(...bindings).all<Row>()).results, ownerId, spaceId, asOfDate);
-    const snapshot = calculateFinanceAvailabilityAtDate(finance, asOfDate, includeUncertain, currentDate);
+    const snapshot = calculateFinanceAvailabilityAtDate(scopeFinanceState(finance, spaceId), asOfDate, includeUncertain, currentDate);
     const cap = <T,>(items: T[]) => ({ items: items.slice(0, detailLimit), total: items.length, truncated: items.length > detailLimit });
     const incomeConsideredMinor = snapshot.expectedIncome.reduce((sum, item) => sum + item.remainingMinor, 0);
     const incomeExcludedMinor = snapshot.excludedIncome.reduce((sum, item) => sum + item.remainingMinor, 0);
@@ -1376,8 +1373,15 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
     const groupExpressions: Record<string, string> = { day: "substr(t.occurred_on,1,10)", month: "substr(t.occurred_on,1,7)", category: "COALESCE(c.name,'Sin categoría')", concept: conceptsReady ? "COALESCE(fc.concept,'Sin concepto')" : "'Sin concepto'", account: "COALESCE(a.name,'Sin cuenta')", project: "COALESCE(hp.name,'Sin proyecto')", task: "COALESCE(ht.title,'Sin tarea')", type: "t.type", status: "t.status" };
     const groupExpression = groupExpressions[groupBy];
     const { limit, offset } = page(input as PageInput); const clauses = ["t.owner_id=?"]; const bindings: unknown[] = [ownerId]; const from = dateValue(input.date_from, "La fecha inicial"); const to = dateValue(input.date_to, "La fecha final");
+    const linkedSpacesReady = await hasColumn("finance_transactions", "obligation_occurrence_id") && await hasColumn("finance_obligations", "space_id");
+    const reportSpace = (alias: string) => {
+      const bankSpace = `(SELECT sa.space_id FROM finance_space_accounts sa JOIN finance_spaces s ON s.owner_id=sa.owner_id AND s.id=sa.space_id AND s.active=1 WHERE sa.owner_id=${alias}.owner_id AND sa.account_id=${alias}.account_id)`;
+      if (!linkedSpacesReady) return bankSpace;
+      const obligationJoin = `FROM finance_obligation_occurrences oc JOIN finance_obligations o ON o.owner_id=oc.owner_id AND o.id=oc.obligation_id WHERE oc.owner_id=${alias}.owner_id AND oc.id=${alias}.obligation_occurrence_id`;
+      return `CASE WHEN EXISTS (SELECT 1 ${obligationJoin}) THEN (SELECT COALESCE((SELECT s.id FROM finance_spaces s WHERE s.owner_id=o.owner_id AND s.id=o.space_id AND s.active=1),(SELECT sa.space_id FROM finance_space_accounts sa JOIN finance_spaces s ON s.owner_id=sa.owner_id AND s.id=sa.space_id AND s.active=1 WHERE sa.owner_id=o.owner_id AND sa.account_id=o.account_id)) ${obligationJoin}) ELSE ${bankSpace} END`;
+    };
     if (accountId) { clauses.push("t.account_id=?"); bindings.push(accountId); }
-    if (spaceId) { clauses.push("EXISTS (SELECT 1 FROM finance_space_accounts scope WHERE scope.owner_id=t.owner_id AND scope.space_id=? AND scope.account_id=t.account_id)"); bindings.push(spaceId); }
+    if (spaceId) { clauses.push(`${reportSpace("t") }=?`); bindings.push(spaceId); }
     if (from) { clauses.push("t.occurred_on>=?"); bindings.push(from); } if (to) { clauses.push("t.occurred_on<=?"); bindings.push(to); }
     if (from && to && from > to) throw new McpReadError("La fecha inicial no puede ser posterior a la final.");
     const type = cleanText(input.type); if (type) { clauses.push("t.type=?"); bindings.push(type); }
@@ -1408,7 +1412,7 @@ export function createMcpReadService(database: McpReadDatabase, identity: McpIde
       const feeRows = `SELECT t.id transaction_id,t.owner_id,t.occurred_on,t.type,t.status,t.account_id,NULL task_id,NULL project_id,CASE WHEN t.type='transfer' THEN COALESCE(t.fee_category_id,t.category_id) ELSE t.fee_category_id END category_id,NULL concept_id,0 gross_minor,0 recharge_tax_minor,COALESCE(t.fee_minor,0) fees_minor,-COALESCE(t.fee_minor,0) net_cash_impact_minor FROM finance_transactions t WHERE t.type IN ('expense','transfer') AND COALESCE(t.fee_minor,0)>0`;
       const allocationWhere = ["x.owner_id=?"]; const allocationBindings: unknown[] = [ownerId];
       if (accountId) { allocationWhere.push("x.account_id=?"); allocationBindings.push(accountId); }
-      if (spaceId) { allocationWhere.push("EXISTS (SELECT 1 FROM finance_space_accounts scope WHERE scope.owner_id=x.owner_id AND scope.space_id=? AND scope.account_id=x.account_id)"); allocationBindings.push(spaceId); }
+      if (spaceId) { allocationWhere.push(`EXISTS (SELECT 1 FROM finance_transactions ft WHERE ft.owner_id=x.owner_id AND ft.id=x.transaction_id AND ${reportSpace("ft") }=?)`); allocationBindings.push(spaceId); }
       if (from) { allocationWhere.push("x.occurred_on>=?"); allocationBindings.push(from); } if (to) { allocationWhere.push("x.occurred_on<=?"); allocationBindings.push(to); }
       if (type) { allocationWhere.push("x.type=?"); allocationBindings.push(type); }
       if (status && status !== "all") { allocationWhere.push("x.status=?"); allocationBindings.push(status); } else if (input.include_voided !== true) allocationWhere.push("x.status!='voided'");

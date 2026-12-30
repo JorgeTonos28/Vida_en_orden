@@ -1,3 +1,9 @@
+# v124 · integridad financiera y conciliación histórica
+
+- Se admiten vínculos R3 de fondos con pagos históricos íntegros y cerrados. Se preservan movimientos, comisiones, estados y auditoría.
+- La atribución económica prioriza el espacio explícito. Las proyecciones distinguen propiedad económica y cuenta de cobro o pago.
+- Se conserva D1 v34 sin migraciones nuevas. Se verificaron la publicación y la aceptación funcional del propietario. Véase [la validación](docs/FINANCIAL_HISTORICAL_RECONCILIATION.md).
+
 # v123 · fondos en tránsito, navegación móvil y persistencia del espacio
 
 - D1 v34 incorpora la estructura aditiva para flujos explícitos y conciliación aprobada. Los históricos permanecen sin reclasificar.

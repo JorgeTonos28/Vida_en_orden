@@ -1,3 +1,4 @@
+import { calculationTransactions, cashflowScope } from "./finance-space-attribution.ts";
 import type { CashflowPoint, FinanceObligation, FinanceOccurrence, FinanceState } from "./app-types.ts";
 import { fundFlowAccountingForFinance } from "./finance-funds-in-transit.ts";
 import { obligationActiveForMonth } from "./finance-math.ts";
@@ -162,10 +163,11 @@ export function calculateCashflowProjectionThroughDate(
   if (asOfDate < today) return { status: "available", mode: "confirmed_history", asOfDate,
     openingLiquidMinor: historicalLiquidMinor, changeMinor: 0, balanceMinor: historicalLiquidMinor, events: [], truncated: false };
 
-  const obligations = new Map(finance.obligations.map((obligation) => [obligation.id, obligation]));
-  const occurrences = new Map(finance.occurrences.map((occurrence) => [occurrence.id, occurrence]));
+  const scope = cashflowScope(finance);
+  const obligations = new Map(scope.obligations.map((obligation) => [obligation.id, obligation]));
+  const occurrences = new Map(scope.occurrences.map((occurrence) => [occurrence.id, occurrence]));
   const futureLinkedPayments = new Map<string, number>();
-  for (const transaction of finance.transactions) {
+  for (const transaction of calculationTransactions(finance)) {
     if (transaction.status !== "confirmed" || transaction.occurredOn <= today || transaction.occurredOn > asOfDate || !transaction.obligationOccurrenceId) continue;
     const occurrence = occurrences.get(transaction.obligationOccurrenceId);
     const obligation = occurrence && obligations.get(occurrence.obligationId);
@@ -175,7 +177,7 @@ export function calculateCashflowProjectionThroughDate(
   }
 
   const events: CashflowEvent[] = [];
-  for (const occurrence of finance.occurrences) {
+  for (const occurrence of scope.occurrences) {
     const obligation = obligations.get(occurrence.obligationId);
     if (!obligation || occurrence.status === "paid" || occurrence.status === "cancelled") continue;
     const dueMonth = occurrence.dueDate.slice(0, 7);
@@ -219,7 +221,9 @@ export function calculateAfterIncomeAvailabilityMinor(
 
 /** Builds the display-only forecast used by both Finance Summary and Reports. */
 export function calculateProjectionScenario(finance: FinanceState, today: string, includeUncertain: boolean): ProjectionScenario {
-  const obligations = new Map(finance.obligations.map((obligation) => [obligation.id, obligation]));
+  const scope = cashflowScope(finance);
+  const obligations = new Map(scope.obligations.map((obligation) => [obligation.id, obligation]));
+  const occurrences = new Map(scope.occurrences.map(row => [row.id, row]));
   const projected = new Map<string, number>();
   const unclassified = new Set<string>();
   const futureLinkedPayments = new Map<string, number>();
@@ -229,9 +233,9 @@ export function calculateProjectionScenario(finance: FinanceState, today: string
     if (amount) projected.set(date, (projected.get(date) || 0) + amount);
   };
 
-  for (const transaction of finance.transactions) {
+  for (const transaction of calculationTransactions(finance)) {
     if (transaction.status !== "confirmed" || transaction.occurredOn <= today || !transaction.obligationOccurrenceId) continue;
-    const occurrence = finance.occurrences.find((item) => item.id === transaction.obligationOccurrenceId);
+    const occurrence = occurrences.get(transaction.obligationOccurrenceId);
     const obligation = occurrence && obligations.get(occurrence.obligationId);
     const matchesObligationKind = (obligation?.kind === "income" && transaction.type === "income")
       || (obligation?.kind === "expense" && transaction.type === "expense");
@@ -239,7 +243,7 @@ export function calculateProjectionScenario(finance: FinanceState, today: string
     futureLinkedPayments.set(occurrence.id, (futureLinkedPayments.get(occurrence.id) || 0) + transaction.amountMinor);
   }
 
-  for (const occurrence of finance.occurrences) {
+  for (const occurrence of scope.occurrences) {
     if (occurrence.status === "paid" || occurrence.status === "cancelled") continue;
     const obligation = obligations.get(occurrence.obligationId);
     if (!obligation) continue;

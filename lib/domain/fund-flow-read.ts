@@ -1,7 +1,32 @@
-import { fundFlowAccounting, type FundFlow, type FundFlowLink, type FundLedgerTransaction } from "../finance-funds-in-transit.ts";
+import { fundFlowAccounting, type FundFlow, type FundFlowLink, type FundLedgerTransaction, type FundHistory } from "../finance-funds-in-transit.ts";
 
 type Row = Record<string, unknown>;
 export type FundFlowQuery = (sql: string, ...bindings: unknown[]) => Promise<Row[]>;
+
+/** Shared normalization for the R3 validator, read model and backup validation. */
+export function fundHistoryFromRows(obligations: Row[], occurrences: Row[], accountSpaces: ReadonlyMap<string, string>, activeSpaces: ReadonlySet<string>): FundHistory {
+  return {
+    obligations: obligations.map(row => ({
+      id: String(row.id), kind: String(row.kind), frequency: String(row.frequency), active: Number(row.active) === 1,
+      reservedMinor: Number(row.reserved_minor || 0),
+      spaceId: activeSpaces.has(String(row.space_id || "")) ? String(row.space_id) : accountSpaces.get(String(row.account_id || "")) || null,
+    })),
+    occurrences: occurrences.map(row => ({
+      id: String(row.id), obligationId: String(row.obligation_id), status: String(row.status),
+      expectedMinor: Number(row.expected_minor), paidMinor: Number(row.paid_minor),
+      transactionId: row.transaction_id ? String(row.transaction_id) : null,
+    })),
+  };
+}
+
+export async function readFundFlowHistory(query: FundFlowQuery, ownerId: string, accountSpaces: ReadonlyMap<string, string>) {
+  const [obligations, occurrences, spaces] = await Promise.all([
+    query("SELECT id,kind,frequency,active,reserved_minor,space_id,account_id FROM finance_obligations WHERE owner_id=?", ownerId),
+    query("SELECT id,obligation_id,status,expected_minor,paid_minor,transaction_id FROM finance_obligation_occurrences WHERE owner_id=?", ownerId),
+    query("SELECT id FROM finance_spaces WHERE owner_id=? AND active=1", ownerId),
+  ]);
+  return fundHistoryFromRows(obligations, occurrences, accountSpaces, new Set(spaces.map(row => String(row.id))));
+}
 
 /** Reads only owner-scoped records. No matching by amount or description. */
 export async function readFundFlowAccounting(query: FundFlowQuery, ownerId: string, spaceId: string | null, throughDate: string) {
@@ -39,5 +64,6 @@ export async function readFundFlowAccounting(query: FundFlowQuery, ownerId: stri
     taskId: row.task_id ? String(row.task_id) : null, projectId: row.project_id ? String(row.project_id) : null,
     goalId: row.goal_id ? String(row.goal_id) : null, distributions: distributed.has(String(row.id)) ? [true] : [],
   }));
-  return fundFlowAccounting(flows, flowLinks, ledger, throughDate);
+  const history = ledger.some(row => row.obligationOccurrenceId) ? await readFundFlowHistory(query, ownerId, spaceByAccount) : undefined;
+  return fundFlowAccounting(flows, flowLinks, ledger, throughDate, history);
 }

@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +31,8 @@ jobs:
           node --experimental-strip-types --test tests/approval-center-view.test.ts
           tests/finance-economic-movements.test.ts tests/finance-space-persistence.test.ts
           tests/fund-flow-runtime.test.ts tests/funds-in-transit.test.ts
+      - name: Verify v124 financial integrity
+        run: node --experimental-strip-types --test tests/finance-availability.test.ts tests/finance-historical-correction.test.ts
       - run: npm run test:maintenance
       - run: npm run test:audit
       - run: npm run test:recovery

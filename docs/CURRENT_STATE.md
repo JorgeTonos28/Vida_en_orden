@@ -1,3 +1,9 @@
+## v124 · integridad financiera
+
+- D1 v34 permanece sin cambios. La conciliación histórica requiere autorización R3 y conserva las referencias y comisiones originales.
+- Las previsiones se atribuyen una sola vez y el flujo de caja sigue la cuenta efectiva. Se validaron UI, MCP y escenarios sintéticos entre espacios.
+- La conciliación de datos de una instalación es independiente de la publicación del código.
+
 # Estado actual · v123
 
 - La instalación del propietario opera con D1 v34 y MCP en fase 3. Las escrituras se reabrieron después de renovar R1/R2 para el release.

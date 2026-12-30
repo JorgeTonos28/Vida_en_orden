@@ -1,5 +1,6 @@
+import { economicRecordSpace, financeScopeContext, transactionEconomicSpace } from "../finance-space-attribution.ts";
 import { isCalendarDate } from "./validation.ts";
-import { readFundFlowAccounting } from "./fund-flow-read.ts";
+import { readFundFlowAccounting, readFundFlowHistory } from "./fund-flow-read.ts";
 import { fundFlowAccounting as calculateFundFlows, type FundFlow, type FundFlowLink, type FundLedgerTransaction } from "../finance-funds-in-transit.ts";
 import { domainDatabase, domainNow, isProposalDomainExecution, type DomainDatabase } from "./context.ts";
 import { DomainReferenceError, DomainValidationError } from "./errors.ts";
@@ -569,6 +570,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   const allSpaceAccountRows = accounts.results.slice();
   const allSpaceBudgetRows = budgets.results.slice();
   const allSpaceObligationRows = obligations.results.slice();
+  const allOccurrenceRows = occurrences.results.slice();
   const allSpaceGoalRows = goals.results.slice();
   const unassignedSpaceCounts = {
     accounts: accounts.results.filter((row) => Number(row.archived) !== 1 && !spaceAccountRows.results.some((assignment) => String(assignment.account_id) === String(row.id) && !!validSpace(assignment.space_id))).length,
@@ -586,7 +588,6 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     const allowedObligationIds = new Set(allSpaceObligationRows.filter((row) => effectiveRecordSpace(row) === selectedSpaceId).map((row) => String(row.id)));
     const allowedGoalIds = new Set(allSpaceGoalRows.filter((row) => effectiveRecordSpace(row) === selectedSpaceId).map((row) => String(row.id)));
     accounts.results = accounts.results.filter((row) => allowedAccountIds.has(String(row.id)));
-    transactions.results = transactions.results.filter((row) => allowedAccountIds.has(String(row.account_id)) || !!row.destination_account_id && allowedAccountIds.has(String(row.destination_account_id)));
     budgets.results = budgets.results.filter((row) => String(row.space_id || "") === selectedSpaceId);
     obligations.results = obligations.results.filter((row) => allowedObligationIds.has(String(row.id)));
     occurrences.results = occurrences.results.filter((row) => allowedObligationIds.has(String(row.obligation_id)));
@@ -600,7 +601,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   const distributionRows = distributionSchemaReady
     ? await database.prepare("SELECT * FROM finance_transaction_distributions WHERE owner_id=? ORDER BY transaction_id,position,id").bind(ownerId).all<Row>()
     : { results: [] as Row[] };
-  const distributionMap = new Map<string, TransactionDistributionLine[]>();
+  const distributionMap = new Map<string, import("../app-types.ts").FinanceDistributionLine[]>();
   for (const row of distributionRows.results) {
     const transactionId = String(row.transaction_id);
     const lines = distributionMap.get(transactionId) || [];
@@ -672,7 +673,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
   const taskSpendByMonth = new Map<string, number>();
   const projectSpend = new Map<string, number>();
   const addSpend = (categoryId: string | null, occurredOn: string, amount: number, detail: Omit<BudgetExpenseCommitment, "categoryId" | "amountMinor"> = {}) => {
-    if (categoryId === null || amount <= 0) return;
+    if (categoryId === null || amount <= 0 || selectedSpaceId && !options.includeAllFinanceSpacesForBackup && detail.spaceId !== selectedSpaceId) return;
     if (occurredOn.startsWith(month)) spendByCategory.set(categoryId, (spendByCategory.get(categoryId) || 0) + amount);
     const key = `${occurredOn.slice(0, 7)}|${categoryId}`;
     spendByPeriod.set(key, (spendByPeriod.get(key) || 0) + amount);
@@ -680,9 +681,10 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     periodRows.push({ categoryId, amountMinor: amount, ...detail });
     expenseSpendsByPeriod.set(occurredOn.slice(0, 7), periodRows);
   };
+  const allObligationSpaces = new Map(allSpaceObligationRows.map(row => [String(row.id), effectiveRecordSpace(row)]));
+  const occurrenceSpaces = new Map(allOccurrenceRows.map(row => [String(row.id), allObligationSpaces.get(String(row.obligation_id)) || null]));
+  const economicSpaceFor = (t: (typeof tx)[number]) => transactionEconomicSpace(t, spaceByAccount, occurrenceSpaces);
   for (const t of confirmed.filter((x) => x.type === "expense" || (x.type === "transfer" && x.feeMinor > 0))) {
-    // An incoming transfer is visible in the destination space, but its fee belongs to the source.
-    if (selectedSpaceId && !options.includeAllFinanceSpacesForBackup && spaceByAccount.get(t.accountId) !== selectedSpaceId) continue;
     if (t.type === "expense" && principalIds.has(t.id)) {
       addSpend(t.feeCategoryId, t.occurredOn, t.feeMinor, { spaceId: spaceByAccount.get(t.accountId) || null });
       continue;
@@ -693,13 +695,14 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       for (const line of lines) {
         const goalSpendMinor = t.categoryId === line.categoryId ? Math.min(goalRemainingMinor, line.amountMinor) : 0;
         goalRemainingMinor -= goalSpendMinor;
-        addSpend(line.categoryId, t.occurredOn, line.amountMinor, { conceptId: line.conceptId, spaceId: spaceByAccount.get(t.accountId) || null,
+        addSpend(line.categoryId, t.occurredOn, line.amountMinor, { conceptId: line.conceptId, spaceId: economicSpaceFor(t),
           taskId: line.taskId, obligationOccurrenceId: t.obligationOccurrenceId, goalSpendMinor });
       }
       addSpend(t.categoryId || (t.obligationOccurrenceId ? "" : null), t.occurredOn, t.rechargeTaxMinor || 0,
-        { conceptId: t.conceptId, spaceId: spaceByAccount.get(t.accountId) || null, taskId: t.taskId, obligationOccurrenceId: t.obligationOccurrenceId });
+        { conceptId: t.conceptId, spaceId: economicSpaceFor(t), taskId: t.taskId, obligationOccurrenceId: t.obligationOccurrenceId });
       addSpend(t.feeCategoryId, t.occurredOn, t.feeMinor, { spaceId: spaceByAccount.get(t.accountId) || null });
     } else addSpend(t.feeCategoryId || t.categoryId, t.occurredOn, t.feeMinor, { spaceId: spaceByAccount.get(t.accountId) || null });
+    if (selectedSpaceId && !options.includeAllFinanceSpacesForBackup && economicSpaceFor(t) !== selectedSpaceId) continue;
     if (t.type === "expense") {
       const allocations = effectiveTransactionDistributions(t, t.distributions);
       for (const line of allocations) {
@@ -744,9 +747,10 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     id: String(row.id), obligationId: String(row.obligation_id), dueDate: String(row.due_date),
     expectedMinor: Number(row.expected_minor), paidMinor: Number(row.paid_minor), status: String(row.status),
   }));
-  const obligationPaymentInputs = tx.filter((row) => row.obligationOccurrenceId).map((row) => ({
+  const historicalOccurrenceIds = new Set(fundFlowAccounting?.historicalOccurrenceIds || []);
+  const obligationPaymentInputs = tx.filter((row) => row.obligationOccurrenceId && !historicalOccurrenceIds.has(row.obligationOccurrenceId)).map((row) => ({
     occurrenceId: String(row.obligationOccurrenceId), amountMinor: row.amountMinor, occurredOn: row.occurredOn, status: row.status,
-    categoryId: row.categoryId, conceptId: row.conceptId, spaceId: spaceByAccount.get(row.accountId) || null, taskId: row.taskId, coverageSnapshot: row.obligationCoverageSnapshot,
+    categoryId: row.categoryId, conceptId: row.conceptId, spaceId: economicSpaceFor(row), taskId: row.taskId, coverageSnapshot: row.obligationCoverageSnapshot,
   }));
   const goalInputs = goals.results.map((row) => ({
     id: String(row.id), status: String(row.status), reservedMinor: Number(row.reserved_minor),
@@ -766,7 +770,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     taskBudgetAllocations: taskAllocations.results.filter((row) => String(allSpaceBudgetRows.find((budget) => String(budget.id) === String(row.budget_id))?.month || "") === month)
       .map((row) => ({ taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0) })),
     obligations: obligationInputs,
-    obligationOccurrences: occurrenceInputs,
+    obligationOccurrences: occurrenceInputs.filter(row => !historicalOccurrenceIds.has(row.id)),
     obligationPayments: obligationPaymentInputs,
     goals: goalInputs,
     goalContributions: goalContributionInputs,
@@ -803,7 +807,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       taskBudgetAllocations: taskAllocations.results.filter((row) => String(allSpaceBudgetRows.find((budget) => String(budget.id) === String(row.budget_id))?.month || "") === budgetMonth)
         .map((row) => ({ taskId: String(row.task_id), budgetId: String(row.budget_id), amountMinor: Number(row.amount_minor || 0) })),
       obligations: obligationInputs,
-      obligationOccurrences: occurrenceInputs,
+      obligationOccurrences: occurrenceInputs.filter(row => !historicalOccurrenceIds.has(row.id)),
       obligationPayments: obligationPaymentInputs,
       goals: goalInputs,
       goalContributions: goalContributionInputs,
@@ -820,7 +824,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       stoppedFromMonth: row.stopped_from_month ? String(row.stopped_from_month) : null,
       incomePaymentMode: String(row.income_payment_mode || "fixed"),
     })),
-    occurrenceInputs.map((row) => ({
+    occurrenceInputs.filter(row => !historicalOccurrenceIds.has(row.id)).map((row) => ({
       id: row.id, obligationId: row.obligationId, dueDate: row.dueDate,
       expectedMinor: row.expectedMinor, paidMinor: row.paidMinor, status: row.status,
     })),
@@ -833,7 +837,8 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     const projectionDate = String(r.due_date) < today() ? today() : String(r.due_date);
     projected.set(projectionDate, (projected.get(projectionDate) || 0) + signed);
   }
-  for (const t of tx.filter((x) => x.status === "confirmed" && x.occurredOn > today())) {
+  for (const t of tx.filter((x) => x.status === "confirmed" && x.occurredOn > today()
+      && (!selectedSpaceId || options.includeAllFinanceSpacesForBackup || spaceByAccount.get(x.accountId) === selectedSpaceId))) {
     const signed = t.type === "income" || t.type === "adjustment" ? t.amountMinor : t.type === "expense" ? -(t.amountMinor + (t.rechargeTaxMinor || 0) + t.feeMinor) : t.type === "transfer" ? -t.feeMinor : 0;
     if (signed) projected.set(t.occurredOn, (projected.get(t.occurredOn) || 0) + signed);
   }
@@ -842,6 +847,13 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     running += changeMinor;
     return { date: dateValue, changeMinor, balanceMinor: running };
   });
+
+  const mapObligations = (rows: Row[]) => rows.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), conceptId: r.concept_id ? String(r.concept_id) : null, budgetCoverageScope: readBudgetCoverageScope(r.budget_coverage_scope), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" as const : "fixed" as const, expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" as const : "fixed" as const, incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") }));
+  const mapOccurrences = (rows: Row[]) => rows.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") }));
+  const projectionContext = financeScopeContext(mapObligations(allSpaceObligationRows), mapOccurrences(allOccurrenceRows), tx, spaceByAccount,
+    options.includeAllFinanceSpacesForBackup ? null : selectedSpaceId);
+  const visibleTx = selectedSpaceId && !options.includeAllFinanceSpacesForBackup
+    ? tx.filter(row => spaceByAccount.get(row.accountId) === selectedSpaceId || !!row.destinationAccountId && spaceByAccount.get(row.destinationAccountId) === selectedSpaceId) : tx;
 
   return {
     areas: areas.results.map((r) => ({ id: String(r.id), name: String(r.name), color: String(r.color), order: Number(r.order_index) })),
@@ -861,10 +873,10 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
     })),
     finance: {
       accounts: accountRows,
-      fundFlowAccounting,
+      fundFlowAccounting, projectionContext,
       accountBufferSchemaReady, legacySafetyBufferMinor: Number(settings?.safety_buffer_minor || 0),
       spaceAccounts: allSpaceAccountRows.map((row) => ({ id: String(row.id), name: String(row.name), type: String(row.type), bankName: String(row.bank_name || ""), bankId: row.bank_id ? String(row.bank_id) : null, archived: Number(row.archived) === 1, currency: String(row.currency || "DOP") })),
-      spaceObligations: allSpaceObligationRows.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), conceptId: r.concept_id ? String(r.concept_id) : null, budgetCoverageScope: readBudgetCoverageScope(r.budget_coverage_scope), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      spaceObligations: allSpaceObligationRows.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), conceptId: r.concept_id ? String(r.concept_id) : null, budgetCoverageScope: readBudgetCoverageScope(r.budget_coverage_scope), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" as const : "fixed" as const, expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" as const : "fixed" as const, incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       spaceGoals: allSpaceGoalRows.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       spaceBudgetAllocations: allSpaceBudgetRows.map((row) => ({ id: String(row.id), month: String(row.month), categoryId: String(row.category_id), assignedMinor: Number(row.assigned_minor), concept: String(row.concept || "Asignación base"), allocationDetail: String(row.allocation_detail || ""), allocationType: String(row.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: row.concept_id ? String(row.concept_id) : null, sourceTaskId: row.source_task_id ? String(row.source_task_id) : null, spaceId: row.space_id ? String(row.space_id) : null })),
       banks: bankRows.results.map((row) => ({ id: String(row.id), displayName: String(row.display_name), active: Number(row.active) === 1, transferFees: transferOverrides(row) })),
@@ -876,7 +888,7 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
       categories: categories.results.map((r) => ({ id: String(r.id), name: String(r.name), kind: String(r.kind), color: String(r.color) })),
       concepts: concepts.results.map((r) => ({ id: String(r.id), concept: String(r.concept), active: Number(r.active ?? 1) === 1 })),
       conceptCategories: conceptCategories.results.map((r) => ({ id: String(r.id), conceptId: String(r.concept_id), categoryId: String(r.category_id), active: Number(r.active) === 1 })),
-      transactions: tx,
+      transactions: visibleTx,
       budgets: computedBudgets,
       budgetAllocations: budgets.results.map((r) => ({ id: String(r.id), month: String(r.month), categoryId: String(r.category_id), assignedMinor: Number(r.assigned_minor), concept: String(r.concept || "Asignación base"), allocationDetail: String(r.allocation_detail || ""), allocationType: String(r.allocation_type || "base") === "additional" ? "additional" : "base", conceptId: r.concept_id ? String(r.concept_id) : null, sourceTaskId: r.source_task_id ? String(r.source_task_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || ""), spaceId: r.space_id ? String(r.space_id) : null })),
       taskBudgetAllocations: taskAllocations.results.map((r) => {
@@ -884,8 +896,8 @@ export async function v2StateFor(ownerId: string, options: { includeAllAuditsFor
         return { id: String(r.id), taskId: String(r.task_id), budgetId: String(r.budget_id), amountMinor: Number(r.amount_minor), month: String(budget?.month || ""), categoryId: String(budget?.category_id || ""), conceptId: budget?.concept_id ? String(budget.concept_id) : null, allocationType: String(budget?.allocation_type || "base") === "additional" ? "additional" as const : "base" as const, spaceId: budget?.space_id ? String(budget.space_id) : null };
       }),
       incomeBudgets: incomeBudgetRows,
-      obligations: obligations.results.map((r) => ({ id: String(r.id), title: String(r.title), concept: String(r.concept || r.title || ""), conceptId: r.concept_id ? String(r.concept_id) : null, budgetCoverageScope: readBudgetCoverageScope(r.budget_coverage_scope), kind: String(r.kind), expectedAmountMinor: Number(r.expected_amount_minor), reservedMinor: Number(r.reserved_minor), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), frequency: String(r.frequency), coveredByBudget: Number(r.covered_by_budget) === 1, reserveMonth: String(r.reserve_month || ""), incomePaymentMode: String(r.income_payment_mode || "fixed") === "variable" ? "variable" : "fixed", expensePaymentMode: String(r.expense_payment_mode || "fixed") === "variable" ? "variable" : "fixed", incomeReliable: r.income_reliable == null ? null : Number(r.income_reliable) === 1, nextDueDate: String(r.next_due_date), active: Number(r.active) === 1, stoppedFromMonth: r.stopped_from_month ? String(r.stopped_from_month) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
-      occurrences: occurrences.results.map((r) => ({ id: String(r.id), obligationId: String(r.obligation_id), dueDate: String(r.due_date), expectedMinor: Number(r.expected_minor), paidMinor: Number(r.paid_minor), status: String(r.status), transactionId: r.transaction_id ? String(r.transaction_id) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
+      obligations: mapObligations(obligations.results),
+      occurrences: mapOccurrences(occurrences.results),
       goals: goals.results.map((r) => ({ id: String(r.id), title: String(r.title), targetMinor: Number(r.target_minor), reservedMinor: Number(r.reserved_minor), usedMinor: Number(r.used_minor || 0), targetDate: String(r.target_date || ""), priority: String(r.priority), accountId: r.account_id ? String(r.account_id) : null, categoryId: r.category_id ? String(r.category_id) : null, spaceId: validSpace(r.space_id) ? String(r.space_id) : null, effectiveSpaceId: effectiveRecordSpace(r), coveredByBudget: Number(r.covered_by_budget) === 1, linkedTaskId: r.linked_task_id ? String(r.linked_task_id) : null, linkedProjectId: r.linked_project_id ? String(r.linked_project_id) : null, status: String(r.status), createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       goalEntries: goalEntries.results.map((r) => ({ id: String(r.id), goalId: String(r.goal_id), amountMinor: Number(r.amount_minor), occurredOn: String(r.occurred_on), concept: String(r.concept || ""), note: String(r.note || ""), voidedAt: r.voided_at ? String(r.voided_at) : null, createdAt: String(r.created_at || ""), updatedAt: String(r.updated_at || "") })),
       settings: { currency: String(settings?.currency || "DOP"), timezone: String(settings?.timezone || "America/Santo_Domingo"), safetyBufferMinor: safety, rechargeTaxRateBps: Number(settings?.recharge_tax_rate_bps ?? 20), rechargeSchemaReady: rechargeReady, schemaV18Ready, obligationConceptSchemaReady, distributionSchemaReady, updatedAt: String(settings?.updated_at || ""), ...settingsTransferFees(settings), bankTransferFees: Object.fromEntries(bankRows.results.map((row) => [String(row.id), transferOverrides(row)])) },
@@ -952,21 +964,21 @@ async function reconcileFundFlowProposal(ownerId: string, body: Record<string, u
     database.prepare("SELECT * FROM finance_fund_flow_links WHERE owner_id=?").bind(ownerId).all<Row>(),
     database.prepare("SELECT transaction_id FROM finance_transaction_distributions WHERE owner_id=?").bind(ownerId).all<Row>(),
   ]);
-  const txById = new Map(transactionRows.results.map(row => [String(row.id), row]));
   const accounts = new Map(accountRows.results.map(row => [String(row.id), row]));
   const spaces = new Map(assignmentRows.results.map(row => [String(row.account_id), String(row.space_id)]));
   const priorLinks = new Map(linkRows.results.map(row => [String(row.transaction_id), row]));
   const distributed = new Set(distributions.results.map(row => String(row.transaction_id)));
-  const ledger: FundLedgerTransaction[] = requested.map(item => {
-    const row = txById.get(item.transactionId);
-    const account = row && accounts.get(String(row.account_id));
+  const requestedIds = new Set(requested.map(item => item.transactionId));
+  const ledger: FundLedgerTransaction[] = transactionRows.results.map(row => {
+    const item = { transactionId: String(row.id) };
+    const account = accounts.get(String(row.account_id));
     const prior = priorLinks.get(item.transactionId);
-    if (!row || !account || account.type === "credit" || row.payment_method === "recharge" || Number(row.recharge_tax_minor || 0) !== 0 ||
+    if (requestedIds.has(item.transactionId) && (!account || account.type === "credit" || row.payment_method === "recharge" || Number(row.recharge_tax_minor || 0) !== 0 ||
         (row.type === "income" && Number(row.fee_minor || 0) !== 0) ||
-        (prior && String(prior.flow_id) !== flowId)) throw new DomainValidationError("invalid_fund_link", "El movimiento no es elegible o ya pertenece a otro flujo.");
+        (prior && String(prior.flow_id) !== flowId))) throw new DomainValidationError("invalid_fund_link", "El movimiento no es elegible o ya pertenece a otro flujo.");
     return { id: item.transactionId, type: String(row.type), status: String(row.status), amountMinor: Number(row.amount_minor),
-      occurredOn: String(row.occurred_on), currency: String(account.currency), spaceId: spaces.get(String(row.account_id)) || null,
-      accountType: String(account.type), paymentMethod: String(row.payment_method || "standard"),
+      occurredOn: String(row.occurred_on), currency: String(account?.currency || ""), spaceId: spaces.get(String(row.account_id)) || null,
+      accountType: String(account?.type || ""), paymentMethod: String(row.payment_method || "standard"),
       rechargeTaxMinor: Number(row.recharge_tax_minor || 0), feeMinor: Number(row.fee_minor || 0),
       obligationOccurrenceId: row.obligation_occurrence_id ? String(row.obligation_occurrence_id) : null,
       taskId: row.task_id ? String(row.task_id) : null, projectId: row.project_id ? String(row.project_id) : null,
@@ -976,7 +988,13 @@ async function reconcileFundFlowProposal(ownerId: string, body: Record<string, u
   const stamp = existing ? new Date(Math.max(Date.parse(now()), Date.parse(String(existing.updated_at)) + 1)).toISOString() : now();
   const links: FundFlowLink[] = requested.map(item => ({ ...item, flowId, id: priorLinks.get(item.transactionId) ? String(priorLinks.get(item.transactionId)!.id) : uid() }));
   let result: ReturnType<typeof calculateFundFlows>;
-  try { result = calculateFundFlows([flow], links, ledger, "9999-12-31"); }
+  try {
+    const history = ledger.some(row => row.obligationOccurrenceId && requestedIds.has(row.id))
+      ? await readFundFlowHistory(async (sql, ...args) => (await database.prepare(sql).bind(...args).all<Row>()).results, ownerId, spaces) : undefined;
+    if (ledger.some(row => requestedIds.has(row.id) && row.occurredOn > today() && row.obligationOccurrenceId))
+      throw new Error("El pago vinculado aún no es histórico.");
+    result = calculateFundFlows([flow], links, ledger, "9999-12-31", history);
+  }
   catch (error) { throw new DomainValidationError("invalid_fund_link", error instanceof Error ? error.message : "Vínculos inválidos."); }
   const statements: D1PreparedStatement[] = [];
   if (existing) {
@@ -2349,7 +2367,7 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     return;
   }
   if (action === "finance.budget.delete") {
-    const id=text(body.id,"El presupuesto",true),existing=await database.prepare("SELECT id FROM finance_budgets WHERE id=? AND owner_id=?").bind(id,ownerId).first<Row>();
+    const id=text(body.id,"El presupuesto",true),existing=await database.prepare("SELECT * FROM finance_budgets WHERE id=? AND owner_id=?").bind(id,ownerId).first<Row>();
     if(!existing)throw new DomainReferenceError("Asignación presupuestaria no encontrada");
     if(schemaV18Ready){
       const linked=await database.prepare("SELECT COUNT(*) AS total FROM finance_task_budget_allocations WHERE owner_id=? AND budget_id=?").bind(ownerId,id).first<Row>();
@@ -2357,7 +2375,12 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
     }
     await database.batch([
       database.prepare("DELETE FROM finance_budgets WHERE id=? AND owner_id=?").bind(id,ownerId),
-      database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"deleted",JSON.stringify({}),stamp),
+      database.prepare("INSERT INTO audit_log (id,owner_id,entity_type,entity_id,action,metadata,occurred_at) VALUES (?,?,?,?,?,?,?)").bind(uid(),ownerId,"budget",id,"deleted",JSON.stringify({
+        month: String(existing.month), categoryId: String(existing.category_id), conceptId: existing.concept_id || null,
+        concept: String(existing.concept || ""), allocationType: String(existing.allocation_type || "base"),
+        assignedMinor: Number(existing.assigned_minor || 0), spaceId: existing.space_id || null,
+        sourceTaskId: existing.source_task_id || null, allocationDetail: String(existing.allocation_detail || ""),
+      }),stamp),
     ]);
     return;
   }
@@ -2780,7 +2803,13 @@ export async function v2Action(ownerId: string, body: Record<string, unknown>, o
         distributions: Array.isArray(row.distributions) ? row.distributions : [],
       }));
       calculateFundFlows(fundFlows.map(row => ({ id: String(row.id), kind: String(row.kind) as FundFlow["kind"], currency: String(row.currency), spaceId: String(row.spaceId) })),
-        fundLinks.map(row => ({ id: String(row.id), flowId: String(row.flowId), transactionId: String(row.transactionId), role: String(row.role) as FundFlowLink["role"] })), ledger, "9999-12-31");
+        fundLinks.map(row => ({ id: String(row.id), flowId: String(row.flowId), transactionId: String(row.transactionId), role: String(row.role) as FundFlowLink["role"] })), ledger, "9999-12-31", {
+          obligations: rows(finance.obligations).map(row => ({ id: String(row.id), kind: String(row.kind), frequency: String(row.frequency),
+            active: row.active === true, reservedMinor: Number(row.reservedMinor || 0),
+            spaceId: row.spaceId ? String(row.spaceId) : accountSpace.get(String(row.accountId)) || null })),
+          occurrences: rows(finance.occurrences).map(row => ({ id: String(row.id), obligationId: String(row.obligationId), status: String(row.status),
+            expectedMinor: Number(row.expectedMinor), paidMinor: Number(row.paidMinor), transactionId: row.transactionId ? String(row.transactionId) : null })),
+        });
     }
 
     const conceptIds = ids(finance.concepts, "Los conceptos");

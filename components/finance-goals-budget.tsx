@@ -9,6 +9,7 @@ import { deriveTaskForecasts } from "@/lib/task-financial-planning";
 import { attributeBudgetActuals } from "@/lib/budget-line-attribution";
 import { effectiveTransactionDistributions } from "@/lib/domain/transaction-distribution";
 import { FinanceSpaceSelect } from "@/components/finance-space-select";
+import { economicTransactionsForSpace } from "@/lib/finance-space-attribution";
 import { calculateBudgetOtherIndicators } from "@/lib/finance-economic-movements";
 
 const minor = (value: string) => Math.round((Number(value) || 0) * 100);
@@ -216,9 +217,8 @@ export function BudgetPanel({ data, act, month, setMonth, manageCategories, assi
   const fundPrincipalIds = new Set(data.finance.fundFlowAccounting?.links.map(link => link.transactionId) || []);
   const indicatorsFor = (targetMonth: string, rows: FinanceBudget[]) => {
     const forecastOccurrences = new Set(data.finance.incomeBudgets.filter((item) => item.month === targetMonth).map((item) => item.id.slice("income-".length)));
-    return calculateBudgetOtherIndicators({ rows, movements: data.finance.transactions, linked: fundPrincipalIds,
-      forecastOccurrenceIds: forecastOccurrences, month: targetMonth, throughDate: localToday(),
-      accountIds: new Set(data.finance.accounts.map(account => account.id)) });
+    return calculateBudgetOtherIndicators({ rows, movements: economicTransactionsForSpace(data.finance), linked: fundPrincipalIds,
+      forecastOccurrenceIds: forecastOccurrences, month: targetMonth, throughDate: localToday() });
   };
   const currentIndicators = indicatorsFor(month, monthBudgetRows);
   const previousIndicators = indicatorsFor(priorMonth, previousBudgetRows);

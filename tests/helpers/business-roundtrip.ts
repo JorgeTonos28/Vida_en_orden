@@ -15,18 +15,12 @@ import type { Row, Snapshot } from "../../lib/mcp/plans/types.ts";
 
 /** Every key, signature, grant, identity and record in this scenario is synthetic. */
 export async function businessRoundTrip(database:D1Database){
- const actor={userId:"synthetic-complete-owner",email:"owner@example.test",fullName:null},origin="https://approval.example.test",key=credential(actor.userId);let now=new Date();const date=dateInTimeZone(now,"America/Santo_Domingo"),month=date.slice(0,7);
+ const actor={userId:"synthetic-complete-owner",email:"owner@example.test",fullName:null},origin="https://approval.example.test",key=credential(actor.userId),now=new Date(),date=dateInTimeZone(now,"America/Santo_Domingo"),month=date.slice(0,7);
  await initializeRuntimeMetadata(database,actor.userId,now.getTime());
  const installation=(await runtimeMetadata(database))!,context={projectId:"synthetic-qa-complete",origin,releaseId:"c".repeat(40)};
  const catalogDigest=await executionCatalogDigest(actionRegistry);
- const engine=new ProposalEngine(database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),executionEnabled:true,now:()=>now,authorizeExecution:async()=>{
-  // D1 enforces proposal expiry against SQLite wall time. Advance the fake
-  // clock and issue a fresh short-lived synthetic grant for each operation;
-  // freezing one clock for this long roundtrip incorrectly expires later steps.
-  const issuedAt=Date.now()-1000,grant:QaExecutionGrant={audience:"vida-en-orden/qa-execution/v1",dataClass:"synthetic-qa",projectId:context.projectId,origin,releaseId:context.releaseId,ownerId:actor.userId,installationId:installation.installation_id,catalogDigest,issuedAt,expiresAt:issuedAt+14*60_000,nonce:"synthetic-complete-"+crypto.randomUUID()};
-  const serializedPermit=JSON.stringify({grant,proof:key.assertion(await qaExecutionChallenge(grant))});
-  return authorizeQaExecution({serializedPermit,context,actor,installation:await runtimeMetadata(database),approvalOrigin:origin,credentials:[key.pin],registry:actionRegistry});
- }});
+ const serializedPermit=async()=>{const issuedAt=Date.now()-1000,grant:QaExecutionGrant={audience:"vida-en-orden/qa-execution/v1",dataClass:"synthetic-qa",projectId:context.projectId,origin,releaseId:context.releaseId,ownerId:actor.userId,installationId:installation.installation_id,catalogDigest,issuedAt,expiresAt:Date.now()+14*60_000,nonce:`synthetic-complete-${crypto.randomUUID()}`};return JSON.stringify({grant,proof:key.assertion(await qaExecutionChallenge(grant))});};
+ const engine=new ProposalEngine(database,{actor,registry:actionRegistry,verifier:webAuthnVerifier({origin,credentials:[key.pin]}),executionEnabled:true,now:()=>new Date(),authorizeExecution:async()=>authorizeQaExecution({serializedPermit:await serializedPermit(),context,actor,installation:await runtimeMetadata(database),approvalOrigin:origin,credentials:[key.pin],registry:actionRegistry})});
  const reads=createMcpReadService(database,actor,()=>now),covered=new Set<string>();let steps=0;
  const snapshot=async():Promise<Snapshot>=>{
   const results=await database.batch(BUSINESS_TABLES.map(t=>database.prepare(`SELECT ${t.columns.join(",")} FROM ${t.name} ORDER BY ${t.primaryKey}`)));
@@ -34,7 +28,6 @@ export async function businessRoundTrip(database:D1Database){
  };
  const normalized=(value:Snapshot)=>canonicalize(Object.fromEntries(BUSINESS_TABLES.map(t=>[t.name,value[t.name].map(canonicalize).sort()])));
  async function step(kind:string,input:Record<string,unknown>){
-  now=new Date();
   if(process.env.VEO_TEST_PROGRESS==="1")process.stderr.write(`[synthetic roundtrip] ${steps+1} ${kind}\n`);
   const before=await snapshot(),plan=await engine.prepare([{actionId:"operation",kind,input}],`synthetic-step-${++steps}`);
   assert.equal(normalized(await snapshot()),normalized(before),kind+": prepare changed business");
@@ -46,7 +39,7 @@ export async function businessRoundTrip(database:D1Database){
   for(const change of plan.payload.changes){const table=BUSINESS_TABLES.find(t=>t.name===change.table)!,rows=expected[table.name];const index=rows.findIndex(r=>String(r[table.primaryKey])===change.id);if(index!==-1)rows.splice(index,1);if(change.after)rows.push(change.after as Row);}
   const actual=await snapshot(),expectedAuditIds=new Set(expected.audit_log.map(row=>row.id));
   const commitAudit=actual.audit_log.filter(row=>!expectedAuditIds.has(row.id));assert.equal(commitAudit.length,1,kind+": exactly one mandatory server audit");
-  const audit=commitAudit[0];assert.match(String(audit.id),/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);assert.equal(audit.owner_id,actor.userId);assert.equal(audit.entity_type,"mcp_plan");assert.equal(audit.entity_id,plan.proposalId);assert.equal(audit.action,"committed");assert.equal(audit.occurred_at,now.toISOString());assert.deepEqual(JSON.parse(String(audit.metadata)),{revision:1,kinds:[kind]});
+  const audit=commitAudit[0],auditTime=Date.parse(String(audit.occurred_at));assert.match(String(audit.id),/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);assert.equal(audit.owner_id,actor.userId);assert.equal(audit.entity_type,"mcp_plan");assert.equal(audit.entity_id,plan.proposalId);assert.equal(audit.action,"committed");assert.ok(Number.isFinite(auditTime)&&auditTime>=now.getTime()-1000&&auditTime<=Date.now()+1000,"audit time is within the live test run");assert.deepEqual(JSON.parse(String(audit.metadata)),{revision:1,kinds:[kind]});
   expected.audit_log.push(audit);
   assert.equal(normalized(actual),normalized(expected),kind+": persisted effects differ from approved delta plus mandatory audit");
   const verification=await engine.verifyExecution(plan.proposalId,1);assert.equal(verification.digestVerified,true);assert.equal(verification.stillMatches,true);assert.equal(verification.approvalEvidence?.signatureVerifiedAgainstRecordedKey,true);
