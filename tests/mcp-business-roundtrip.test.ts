@@ -1,5 +1,4 @@
 import test from "node:test";
-import {testDatabase} from "./helpers/d1.ts";
 import {businessRoundTrip} from "./helpers/business-roundtrip.ts";
 import {mkdtempSync,writeFileSync,readFileSync,readdirSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -7,8 +6,39 @@ import {join,resolve,sep} from "node:path";
 import assert from "node:assert/strict";
 import {getPlatformProxy,unstable_splitSqlQuery} from "wrangler";
 import { MCP_SCHEMA_MANIFEST } from "../lib/mcp/schema/manifest.generated.ts";
-test("all proposal actions: signed proposal, execution, exact persistence, read-back, audit and replay (SQLite isolated)",async()=>{
- const f=testDatabase();try{await businessRoundTrip(f.database);}finally{f.close();}
+import { createHash } from "node:crypto";
+import { createSqliteD1 } from "../platform/sqlite/d1.ts";
+import { createSyntheticBackup, restoreSyntheticBackup } from "../platform/sqlite/backup.ts";
+import { initializeSyntheticStore, type SyntheticStore } from "../platform/sqlite/store.ts";
+
+function tableDigests(store: SyntheticStore) {
+ const tables=store.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+ return Object.fromEntries(tables.map(({name})=>{
+  const table=String(name),quoted='"'+table.replaceAll('"','""')+'"';
+  const rows=store.sqlite.prepare("SELECT * FROM "+quoted).all().map(row=>JSON.stringify(row)).sort();
+  return [table,{count:rows.length,digest:createHash("sha256").update(JSON.stringify(rows)).digest("hex")}];
+ }));
+}
+
+test("all proposal actions and full synthetic backup preserve every table (persistent SQLite)",async()=>{
+ const root=mkdtempSync(join(tmpdir(),"veo-domain-recovery-"));
+ const live=initializeSyntheticStore(join(root,"live"));
+ let restored: SyntheticStore | undefined;
+ try {
+  await businessRoundTrip(createSqliteD1(live.sqlite));
+  const before=tableDigests(live);
+  for(const name of ["finance_transactions","finance_transaction_distributions","finance_obligations","finance_fund_flows","audit_log"]) {
+   assert.ok(before[name]?.count > 0, "Expected synthetic rows in "+name);
+  }
+  const backup=join(root,"backup");
+  await createSyntheticBackup(live,backup);
+  restored=await restoreSyntheticBackup(backup,join(root,"restored"));
+  assert.deepEqual(tableDigests(restored),before);
+ } finally {
+  restored?.close();live.close();
+  const target=resolve(root);assert.ok(target.startsWith(resolve(tmpdir())+sep)&&target.includes("veo-domain-recovery-"));
+  rmSync(target,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+ }
 });
 test("all proposal actions persist the approved delta under real local D1/workerd",async(t)=>{
  const root=mkdtempSync(join(tmpdir(),"veo-all-operations-")),config=join(root,"wrangler.json");let proxy;
