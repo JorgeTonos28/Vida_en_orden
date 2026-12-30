@@ -6,7 +6,7 @@ Node.js y SQLite permiten ejecutar localmente la interfaz Next.js, las API y el 
 
 El resultado acredita reutilización local. La publicación en PremiumHosting sigue pendiente de una prueba de ejecución persistente, recursos y HTTPS en una cuenta autorizada. La conexión de ChatGPT con OAuth y las aprobaciones WebAuthn en el dominio definitivo siguen pendientes.
 
-No se desplegó nada, no se consultaron filas reales y no se modificaron Sites, DNS, cuentas cPanel, Core ni el plugin. Los cambios permanecen en la rama local `portabilidad/node-sqlite-fase-0`, basada en [v124 de GitHub](https://github.com/JorgeTonos28/Vida_en_orden/tree/5710fb6d9cb0f411e61eee9a706b0d963a2e16b2). La igualdad byte a byte con la fuente privada de Sites no está acreditada.
+No se desplegó nada, no se consultaron filas reales y no se modificaron Sites, DNS, cuentas cPanel, Core ni el plugin. Los cambios se publicaron en la rama `portabilidad/node-sqlite-fase-0` para revisión en el [PR #112](https://github.com/JorgeTonos28/Vida_en_orden/pull/112), basada en [v124 de GitHub](https://github.com/JorgeTonos28/Vida_en_orden/tree/5710fb6d9cb0f411e61eee9a706b0d963a2e16b2). La igualdad byte a byte con la fuente privada de Sites no está acreditada.
 
 ## Evidencia y alcance
 
