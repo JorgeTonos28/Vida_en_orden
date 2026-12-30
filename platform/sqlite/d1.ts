@@ -5,6 +5,9 @@ type Options = { beforeStatement?: (sql: string) => void };
 type Result<T> = { results: T[]; success: true; meta: { changes: number; last_row_id: number; duration: number } };
 
 function inputValue(value: unknown): SQLInputValue {
+  if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    throw new RangeError("Unsafe SQLite integer binding");
+  }
   if (value === null || typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) return value;
   if (typeof value === "boolean") return Number(value);
   if (value instanceof ArrayBuffer) return new Uint8Array(value);

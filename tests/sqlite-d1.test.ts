@@ -62,5 +62,6 @@ test("money remains integer minor units and statements cannot cross databases", 
     await assert.rejects(first.db.batch([second.db.prepare("SELECT 1")]));
     await assert.rejects(first.db.prepare("BEGIN").run());
     assert.throws(() => first.db.prepare("SELECT ?").bind(undefined));
+    assert.throws(() => first.db.prepare("SELECT ?").bind(Number.MAX_SAFE_INTEGER + 1), /Unsafe SQLite integer/);
   } finally { first.sqlite.close(); second.sqlite.close(); }
 });
