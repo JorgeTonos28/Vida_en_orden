@@ -15,7 +15,7 @@ export async function startSyntheticServer({ key, cert, bootstrapToken, mcpToken
   if (Reflect.has(globalThis, runtimeKey)) throw new Error("A synthetic runtime is already active");
   const { sqlite, database } = createSyntheticDatabase();
   const userId = "synthetic-owner";
-  const email = "owner@example.invalid";
+  const email = "owner@example.test";
   const runtime = {
     DB: database,
     MCP_OWNER_USER_ID: userId,

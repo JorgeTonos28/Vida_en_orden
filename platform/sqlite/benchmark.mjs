@@ -27,7 +27,7 @@ for (const count of [100, 1000, 5000]) {
     sqlite.exec("BEGIN");
     for (let index = 0; index < count; index++) insert.run("synthetic-" + index, HOUSEHOLD_SCOPE, "Synthetic task " + index, stamp, index);
     sqlite.exec("COMMIT");
-    const reads = createMcpReadService(database, { userId: "synthetic-owner", email: "owner@example.invalid", fullName: null });
+    const reads = createMcpReadService(database, { userId: "synthetic-owner", email: "owner@example.test", fullName: null });
     const state = await measure(() => runWithDomainDatabase(database, () => stateFor()));
     const search = await measure(() => reads.searchTasks({ query: "Synthetic task", limit: 50 }));
     console.log(JSON.stringify({ syntheticTasks: count, state, search }));
