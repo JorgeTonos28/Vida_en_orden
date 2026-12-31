@@ -82,6 +82,7 @@ export async function startPersistentRuntime(config) {
     runtime.MCP_APPROVAL_ORIGIN = origin;
     if (config.identityMode === "oauth") {
       runtime.MCP_CATALOG_PROPOSALS_DISABLED = "true";
+      runtime.MCP_STREAMABLE_LEGACY_ENABLED = "true";
       const syntheticCaona = createSyntheticCaona(origin, config.bootstrapToken);
       let authorization;
       const web = createWebIdentity({
