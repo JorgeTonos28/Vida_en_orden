@@ -5,7 +5,7 @@
   "description": "Aplicación personal de tareas, planificación, finanzas y bitácora con servidor MCP de solo lectura.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.16.0"
   },
   "scripts": {
     "install:ci": "node scripts/install-ci.mjs",
@@ -14,10 +14,15 @@
     "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
     "poc:build": "node platform/node/build.mjs",
     "poc:start": "node --experimental-strip-types platform/node/server.mjs",
-    "test:sqlite": "node --experimental-strip-types --test tests/sqlite-*.test.ts",
+    "runtime:build": "node platform/node/build.mjs --runtime",
+    "runtime:start": "node --experimental-strip-types platform/node/runtime.mjs",
+    "runtime:storage": "node --experimental-strip-types platform/node/storage-cli.ts",
+    "test:runtime": "node --experimental-strip-types --test tests/node-runtime-config.test.ts tests/node-runtime.test.mjs",
+    "test:sqlite": "node --experimental-strip-types --test --test-concurrency=1 tests/sqlite-*.test.ts",
     "test:poc": "node --experimental-strip-types --test tests/node-poc-smoke.test.mjs",
     "test:identity-poc": "node --experimental-strip-types --test tests/caona-identity-poc.test.ts",
     "benchmark:sqlite": "node --experimental-strip-types platform/sqlite/benchmark.mjs",
+    "benchmark:runtime": "node --experimental-strip-types platform/sqlite/benchmark-persistent.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "test:finance": "node --experimental-strip-types --test tests/finance-math.test.ts",
     "test:mcp": "node --experimental-strip-types --test --test-concurrency=1 tests/mcp-*.test.ts",
