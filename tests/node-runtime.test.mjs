@@ -11,10 +11,11 @@ import { initializeSyntheticStore, openSyntheticStore, verifyIntegrity } from ".
 
 function send(origin, path, cert, options = {}) {
   return new Promise((accept, reject) => {
-    const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+    const body = options.form ? new URLSearchParams(options.form).toString() :
+      options.body === undefined ? undefined : JSON.stringify(options.body);
     const req = request(new URL(path, origin), {
       method: options.method || "GET", ca: cert, agent: false,
-      headers: { ...options.headers, ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}) },
+      headers: { ...options.headers, ...(body ? { "content-type": options.form ? "application/x-www-form-urlencoded" : "application/json", "content-length": Buffer.byteLength(body) } : {}) },
       lookup: (_host, settings, callback) => settings.all
         ? callback(null, [{ address: "127.0.0.1", family: 4 }]) : callback(null, "127.0.0.1", 4),
     }, res => {
@@ -29,6 +30,9 @@ function send(origin, path, cert, options = {}) {
 }
 
 function cookies(response) { return (response.headers["set-cookie"] || []).map(value => value.split(";")[0]).join("; "); }
+function namedCookie(response, name) {
+  return (response.headers["set-cookie"] || []).find(value => value.startsWith(name + "="))?.split(";")[0] || "";
+}
 
 async function launch(environment) {
   const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
@@ -126,6 +130,26 @@ test("persistent Node UI and MCP enforce boundaries across restart", { timeout: 
     assert.match(state.body, /Synthetic runtime task 2/);
     const inspection = openSyntheticStore(directory);
     try { verifyIntegrity(inspection.sqlite); } finally { inspection.close(); }
+    const previous = runtime;
+    runtime = undefined;
+    await previous.close();
+    runtime = await launch({ ...config, VEO_SYNTHETIC_IDENTITY: "oauth" });
+    const oauthOrigin = runtime.origin;
+    const oauthLogin = await send(oauthOrigin, "/identity/login", cert);
+    assert.equal(oauthLogin.status, 303);
+    const flow = namedCookie(oauthLogin, "__Host-veo-login");
+    const approved = await send(oauthOrigin, oauthLogin.headers.location, cert, { method: "POST",
+      headers: { origin: oauthOrigin }, form: { credential: bootstrapToken } });
+    assert.equal(approved.status, 303);
+    const callback = await send(oauthOrigin, approved.headers.location, cert, { headers: { cookie: flow } });
+    assert.equal(callback.status, 303);
+    const authenticated = namedCookie(callback, "__Host-veo-session");
+    assert.ok(authenticated);
+    const persisted = await send(oauthOrigin, "/api/state", cert, { headers: { cookie: authenticated } });
+    assert.equal(persisted.status, 200, persisted.body);
+    assert.match(persisted.body, /Synthetic runtime task 2/);
+    assert.equal((await send(oauthOrigin, "/mcp", cert, { method: "POST",
+      headers: { authorization: "Bearer " + mcpToken }, body: rpc })).status, 401);
   } finally {
     try { if (runtime) await runtime.close(); } finally {
       if (dirname(resolve(root)) !== resolve(tmpdir()) || !basename(root).startsWith("veo-runtime-test-")) throw Error("Unexpected temporary path");

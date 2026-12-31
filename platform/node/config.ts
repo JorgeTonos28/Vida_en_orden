@@ -21,6 +21,8 @@ export function syntheticDirectory(env: Environment) {
 
 export function syntheticRuntimeConfig(env: Environment) {
   const directory = syntheticDirectory(env);
+  const identityMode = env.VEO_SYNTHETIC_IDENTITY ?? "bootstrap";
+  if (!["bootstrap", "oauth"].includes(identityMode)) throw new Error("Invalid synthetic identity mode");
   if (env.VEO_BIND_HOST && env.VEO_BIND_HOST !== "127.0.0.1") throw new Error("Synthetic runtime must bind to loopback");
   const portText = env.VEO_PORT ?? "3443";
   if (!/^\d{1,5}$/.test(portText) || Number(portText) > 65535) throw new Error("Invalid runtime port");
@@ -34,7 +36,7 @@ export function syntheticRuntimeConfig(env: Environment) {
   if (!bootstrapToken || !mcpToken || !/^[a-f0-9]{64}$/.test(bootstrapToken) || !/^[a-f0-9]{64}$/.test(mcpToken) || bootstrapToken === mcpToken) {
     throw new Error("Distinct synthetic runtime tokens are required");
   }
-  return { directory, port: Number(portText), keyFile, certFile, bootstrapToken, mcpToken };
+  return { directory, port: Number(portText), keyFile, certFile, bootstrapToken, mcpToken, identityMode };
 }
 
 export type SyntheticRuntimeConfig = ReturnType<typeof syntheticRuntimeConfig>;

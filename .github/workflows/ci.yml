@@ -49,6 +49,7 @@ jobs:
         run: |
           npm run test:sqlite
           npm run test:identity-poc
+          npm run test:identity
           npm run runtime:build
           npm run test:poc
           npm run test:runtime

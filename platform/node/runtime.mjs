@@ -7,6 +7,10 @@ import { createSqliteD1 } from "../sqlite/d1.ts";
 import { openSyntheticStore, verifyMigrations, verifySyntheticMetadata } from "../sqlite/store.ts";
 import { syntheticRuntimeConfig } from "./config.ts";
 import { createSyntheticGateway } from "./gateway.mjs";
+import { createCaonaClient, createWebIdentity } from "../identity/web-identity.mjs";
+import { createIdentityGateway } from "../identity/identity-gateway.mjs";
+import { createMcpAuthorization } from "../identity/mcp-authorization.mjs";
+import { createSyntheticCaona } from "../identity/synthetic-caona.mjs";
 
 const runtimeKey = Symbol.for("vida-en-orden.node-poc.runtime");
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -15,7 +19,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 export async function startPersistentRuntime(config) {
   if (Reflect.has(globalThis, runtimeKey)) throw new Error("A Node runtime is already active");
   const store = openSyntheticStore(config.directory);
-  let app, server, handler, origin = "", stopping = false, closePromise;
+  let app, server, handler, gateway, origin = "", stopping = false, closePromise;
   const sockets = new Set();
   try {
     verifyMigrations(store.sqlite);
@@ -29,11 +33,6 @@ export async function startPersistentRuntime(config) {
     Reflect.set(globalThis, runtimeKey, runtime);
     process.env.VEO_NODE_BUILD = "1";
     process.env.NEXT_TELEMETRY_DISABLED = "1";
-    const gateway = createSyntheticGateway({
-      bootstrapToken: config.bootstrapToken, mcpToken: config.mcpToken,
-      origin: () => origin, userId: runtime.MCP_OWNER_USER_ID, email: runtime.MCP_OWNER_EMAIL,
-      sessionPath: "/__synthetic/session", cookieName: "__Host-veo-synthetic-session",
-    });
     server = createServer({ key: readFileSync(config.keyFile), cert: readFileSync(config.certFile), minVersion: "TLSv1.2" }, (req, res) => {
       const reply = (status, value) => {
         res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -53,11 +52,14 @@ export async function startPersistentRuntime(config) {
           return reply(200, { status: "ok" });
         }
         if (stopping || !handler) return reply(503, { error: "unavailable" });
-        gateway(req, res, (request, response) => {
+        Promise.resolve(gateway(req, res, (request, response) => {
           Promise.resolve(handler(request, response)).catch(() => {
             if (!response.headersSent) response.writeHead(500, { "cache-control": "no-store" });
             response.end();
           });
+        })).catch(() => {
+          if (!res.headersSent) reply(503, { error: "identity_unavailable" });
+          else res.end();
         });
       } catch {
         if (!res.headersSent) reply(503, { error: "unavailable" });
@@ -77,6 +79,26 @@ export async function startPersistentRuntime(config) {
     if (!address || typeof address === "string") throw new Error("Unexpected listener address");
     origin = "https://localhost:" + address.port;
     runtime.MCP_APPROVAL_ORIGIN = origin;
+    if (config.identityMode === "oauth") {
+      runtime.MCP_CATALOG_PROPOSALS_DISABLED = "true";
+      const syntheticCaona = createSyntheticCaona(origin, config.bootstrapToken);
+      let authorization;
+      const web = createWebIdentity({
+        caona: createCaonaClient(syntheticCaona.config, syntheticCaona.transport),
+        links: [{ caonaId: syntheticCaona.subject, userId: runtime.MCP_OWNER_USER_ID, email: runtime.MCP_OWNER_EMAIL,
+          tenantId: runtime.MCP_OWNER_USER_ID, role: "owner" }],
+        onRevoke: id => authorization?.revokeSession(id),
+      });
+      authorization = createMcpAuthorization({ origin, web, ownerId: runtime.MCP_OWNER_USER_ID });
+      gateway = createIdentityGateway({ origin, web, oauth: authorization, ownerId: runtime.MCP_OWNER_USER_ID,
+        ownerEmail: runtime.MCP_OWNER_EMAIL, syntheticCaona });
+    } else {
+      gateway = createSyntheticGateway({
+        bootstrapToken: config.bootstrapToken, mcpToken: config.mcpToken,
+        origin: () => origin, userId: runtime.MCP_OWNER_USER_ID, email: runtime.MCP_OWNER_EMAIL,
+        sessionPath: "/__synthetic/session", cookieName: "__Host-veo-synthetic-session",
+      });
+    }
     app = next({ dev: false, dir: root, hostname: "localhost", port: address.port });
     await app.prepare();
     handler = app.getRequestHandler();

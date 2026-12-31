@@ -21,6 +21,7 @@
     "test:sqlite": "node --experimental-strip-types --test --test-concurrency=1 tests/sqlite-*.test.ts",
     "test:poc": "node --experimental-strip-types --test tests/node-poc-smoke.test.mjs",
     "test:identity-poc": "node --experimental-strip-types --test tests/caona-identity-poc.test.ts",
+    "test:identity": "node --experimental-strip-types --test --test-concurrency=1 tests/web-identity.test.mjs tests/mcp-identity.test.mjs tests/mcp-identity-catalog.test.ts",
     "benchmark:sqlite": "node --experimental-strip-types platform/sqlite/benchmark.mjs",
     "benchmark:runtime": "node --experimental-strip-types platform/sqlite/benchmark-persistent.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
