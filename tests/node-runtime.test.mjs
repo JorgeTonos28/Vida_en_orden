@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, fork } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { tmpdir } from "node:os";
@@ -150,6 +150,67 @@ test("persistent Node UI and MCP enforce boundaries across restart", { timeout: 
     assert.match(persisted.body, /Synthetic runtime task 2/);
     assert.equal((await send(oauthOrigin, "/mcp", cert, { method: "POST",
       headers: { authorization: "Bearer " + mcpToken }, body: rpc })).status, 401);
+    const jar = new Map();
+    function remember(response) {
+      for (const raw of response.headers["set-cookie"] || []) {
+        const [value, ...attributes] = raw.split(";").map(item => item.trim());
+        const name = value.split("=")[0], path = attributes.find(item => /^path=/i.test(item))?.slice(5) || "/";
+        const key = name + ":" + path;
+        if (value.endsWith("=") || attributes.some(item => /^max-age=0$/i.test(item))) jar.delete(key);
+        else jar.set(key, { value, path });
+      }
+      return response;
+    }
+    remember(callback);
+    async function browser(path, options = {}) {
+      const url = new URL(path, oauthOrigin);
+      assert.equal(url.origin, oauthOrigin);
+      const cookie = [...jar.values()].filter(item => url.pathname.startsWith(item.path)).map(item => item.value).join("; ");
+      return remember(await send(oauthOrigin, url.href, cert, { ...options, headers: { ...options.headers, cookie } }));
+    }
+    const verifier = randomBytes(32).toString("base64url");
+    const authorize = new URL("/oauth/authorize", oauthOrigin);
+    authorize.search = new URLSearchParams({ response_type: "code", client_id: "synthetic-chatgpt",
+      redirect_uri: "https://chatgpt.example.test/oauth/callback", scope: "mcp:read", resource: oauthOrigin + "/mcp",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+      state: randomBytes(32).toString("base64url") });
+    let pagePath = authorize.href, page = await browser(pagePath);
+    for (let i = 0; i < 8 && [302, 303].includes(page.status); i++) {
+      pagePath = page.headers.location;
+      page = await browser(pagePath);
+    }
+    assert.equal(page.status, 200, page.body.slice(0, 120));
+    const csrf = /name="csrf" value="([^"]+)"/.exec(page.body)?.[1];
+    assert.ok(csrf);
+    assert.ok(new URL(pagePath, oauthOrigin).pathname.startsWith("/identity/interaction/"));
+    page = await browser(pagePath, { method: "POST", headers: { origin: oauthOrigin }, form: { csrf, decision: "allow" } });
+    assert.equal(page.status, 303);
+    for (let i = 0; i < 8 && [302, 303].includes(page.status); i++) {
+      const next = new URL(page.headers.location, oauthOrigin);
+      if (next.origin !== oauthOrigin) { page = { redirect: next }; break; }
+      page = await browser(next.href);
+    }
+    const code = page.redirect?.searchParams.get("code");
+    assert.ok(code);
+    const exchanged = await send(oauthOrigin, "/oauth/token", cert, { method: "POST", form: {
+      grant_type: "authorization_code", client_id: "synthetic-chatgpt", redirect_uri: "https://chatgpt.example.test/oauth/callback",
+      resource: oauthOrigin + "/mcp", code, code_verifier: verifier } });
+    assert.equal(exchanged.status, 200, exchanged.body);
+    const access = JSON.parse(exchanged.body).access_token;
+    const mcp = (method, params, version) => send(oauthOrigin, "/mcp", cert, { method: "POST",
+      headers: { authorization: "Bearer " + access, ...(version ? { "MCP-Protocol-Version": version } : {}) },
+      body: { jsonrpc: "2.0", id: 1, method, params } });
+    const init = await mcp("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "synthetic", version: "1" } });
+    assert.equal(JSON.parse(init.body).result.protocolVersion, "2025-11-25");
+    const list = await mcp("tools/list", {}, "2025-11-25");
+    assert.equal(JSON.parse(list.body).result.tools.length, 50);
+    const deniedWrite = await mcp("tools/call", { name: "commit_approved_change_plan", arguments: {} }, "2025-11-25");
+    assert.equal(deniedWrite.status, 403);
+    const stateResponse = await browser("/identity/session");
+    const logout = await browser("/identity/logout", { method: "POST", headers: { origin: oauthOrigin },
+      form: { csrf: JSON.parse(stateResponse.body).csrf } });
+    assert.equal(logout.status, 303);
+    assert.equal((await mcp("tools/list", {}, "2025-11-25")).status, 401);
   } finally {
     try { if (runtime) await runtime.close(); } finally {
       if (dirname(resolve(root)) !== resolve(tmpdir()) || !basename(root).startsWith("veo-runtime-test-")) throw Error("Unexpected temporary path");
