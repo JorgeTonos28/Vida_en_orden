@@ -8,9 +8,10 @@ import { openSyntheticStore, verifyMigrations, verifySyntheticMetadata } from ".
 import { syntheticRuntimeConfig } from "./config.ts";
 import { createSyntheticGateway } from "./gateway.mjs";
 import { createCaonaClient, createWebIdentity } from "../identity/web-identity.mjs";
-import { createIdentityGateway } from "../identity/identity-gateway.mjs";
+import { createIdentityGateway, createLocalAccessPolicy } from "../identity/identity-gateway.mjs";
 import { createMcpAuthorization } from "../identity/mcp-authorization.mjs";
 import { createSyntheticCaona } from "../identity/synthetic-caona.mjs";
+import { HOUSEHOLD_SCOPE } from "../../lib/data-scopes.ts";
 
 const runtimeKey = Symbol.for("vida-en-orden.node-poc.runtime");
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -90,8 +91,10 @@ export async function startPersistentRuntime(config) {
         onRevoke: id => authorization?.revokeSession(id),
       });
       authorization = createMcpAuthorization({ origin, web, ownerId: runtime.MCP_OWNER_USER_ID });
+      const authorizeWeb = createLocalAccessPolicy(store.sqlite, { ownerId: runtime.MCP_OWNER_USER_ID,
+        ownerEmail: runtime.MCP_OWNER_EMAIL, householdScope: HOUSEHOLD_SCOPE });
       gateway = createIdentityGateway({ origin, web, oauth: authorization, ownerId: runtime.MCP_OWNER_USER_ID,
-        ownerEmail: runtime.MCP_OWNER_EMAIL, syntheticCaona });
+        ownerEmail: runtime.MCP_OWNER_EMAIL, authorizeWeb, syntheticCaona });
     } else {
       gateway = createSyntheticGateway({
         bootstrapToken: config.bootstrapToken, mcpToken: config.mcpToken,

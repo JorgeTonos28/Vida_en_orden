@@ -11,7 +11,7 @@ export function createSyntheticCaona(origin, bootstrapToken) {
   const redirect = origin + "/identity/callback", codes = new Map(), tokens = new Map();
   const subject = "0".repeat(25) + "1";
   const config = { authorizeUrl: base + "/authorize", tokenUrl: base + "/token", profileUrl: base + "/me",
-    redirectUrl: redirect, clientId, clientSecret };
+    revokeUrl: base + "/revoke", redirectUrl: redirect, clientId, clientSecret };
   function valid(params) {
     return params.get("client_id") === clientId && params.get("redirect_uri") === redirect &&
       params.get("response_type") === "code" && params.get("scope") === "read:me" &&
@@ -65,6 +65,14 @@ export function createSyntheticCaona(origin, bootstrapToken) {
         const bearer = new Headers(options.headers).get("authorization") || "";
         if (!tokens.has(bearer.slice(7))) return Response.json({ error: "invalid_token" }, { status: 401 });
         return Response.json({ data: { caona_user_id: subject, email: { verified: true }, account: { type: "individual", status: "active" } } });
+      }
+      if (String(url) === base + "/revoke" && options.method === "POST") {
+        const form = new URLSearchParams(options.body);
+        if (form.get("client_id") !== clientId || !equal(form.get("client_secret"), clientSecret)) {
+          return Response.json({ error: "invalid_client" }, { status: 401 });
+        }
+        tokens.delete(form.get("token"));
+        return new Response(null, { status: 200 });
       }
       throw new Error("Unexpected synthetic endpoint");
     },

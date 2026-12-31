@@ -56,7 +56,7 @@ export function createMcpAuthorization({ origin, web, ownerId, clientId = "synth
       grant_types: ["authorization_code"], token_endpoint_auth_method: "none" }],
     cookies: { keys: [random()], long: { secure: true, httpOnly: true, sameSite: "lax" },
       short: { secure: true, httpOnly: true, sameSite: "lax" } },
-    pkce: { required: () => true }, responseTypes: ["code"], scopes: ["openid"],
+    pkce: { required: () => true }, responseTypes: ["code"], scopes: ["openid"], clientAuthMethods: ["none"],
     loadExistingGrant: async ctx => ctx.oidc.result?.consent?.grantId ?
       ctx.oidc.provider.Grant.find(ctx.oidc.result.consent.grantId) : undefined,
     findAccount: async (_ctx, accountId) => accountId === ownerId ? { accountId, claims: async () => ({ sub: accountId }) } : undefined,
@@ -94,6 +94,16 @@ export function createMcpAuthorization({ origin, web, ownerId, clientId = "synth
       }
     },
     async handle(req, res, url, sessionToken, readForm) {
+      if (url.pathname === "/.well-known/oauth-authorization-server") {
+        if (req.method !== "GET") return fail(res, 405, "method_not_allowed");
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        return res.end(JSON.stringify({ issuer: origin, authorization_endpoint: origin + "/oauth/authorize",
+          token_endpoint: origin + "/oauth/token", revocation_endpoint: origin + "/oauth/revoke",
+          response_types_supported: ["code"], grant_types_supported: ["authorization_code"],
+          token_endpoint_auth_methods_supported: ["none"], revocation_endpoint_auth_methods_supported: ["none"],
+          code_challenge_methods_supported: ["S256"], scopes_supported: ["mcp:read"],
+          authorization_response_iss_parameter_supported: true }));
+      }
       if (url.pathname === "/.well-known/oauth-protected-resource" || url.pathname === "/.well-known/oauth-protected-resource/mcp") {
         if (req.method !== "GET") return fail(res, 405, "method_not_allowed");
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });

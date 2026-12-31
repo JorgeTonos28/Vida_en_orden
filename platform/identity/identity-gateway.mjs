@@ -33,10 +33,23 @@ export function identityRedirect(res, location, cookies = []) {
   res.end();
 }
 
+/** Recheck local membership on every request, including after a session was issued. */
+export function createLocalAccessPolicy(database, { ownerId, ownerEmail, householdScope }) {
+  const membership = database.prepare("SELECT tenant_id, status FROM app_users WHERE user_id = ? AND email = ? LIMIT 1");
+  return session => {
+    if (!session) return false;
+    if (session.role === "owner") return session.userId === ownerId && session.email === ownerEmail && session.tenantId === ownerId;
+    if (session.role !== "member" || session.userId === ownerId || !session.tenantId || session.tenantId === householdScope) return false;
+    const row = membership.get(session.userId, session.email);
+    return !!row && row.status === "active" && row.tenant_id === session.tenantId;
+  };
+}
+
 /** The only path to the Next handler. Client-supplied identity headers never cross it. */
-export function createIdentityGateway({ origin, web, oauth, ownerId, ownerEmail, syntheticCaona }) {
-  const authPaths = new Set(["/oauth/authorize", "/oauth/token", "/oauth/revoke", "/jwks",
-    "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration",
+export function createIdentityGateway({ origin, web, oauth, ownerId, ownerEmail, authorizeWeb, syntheticCaona }) {
+  if (typeof authorizeWeb !== "function") throw new Error("A local access policy is required");
+  const authPaths = new Set(["/oauth/authorize", "/oauth/token", "/oauth/revoke",
+    "/.well-known/oauth-authorization-server",
     "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]);
   const challenge = 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource", scope="mcp:read"';
   return async function gateway(req, res, next) {
@@ -44,7 +57,8 @@ export function createIdentityGateway({ origin, web, oauth, ownerId, ownerEmail,
     const url = new URL(req.url || "/", origin);
     if (url.origin !== origin) return identityReply(res, 400, { error: "invalid_origin" });
     const token = getCookie(req, sessionCookie);
-    const session = web.session(token);
+    const candidate = web.session(token);
+    const session = candidate && authorizeWeb(candidate) ? candidate : null;
     if (url.pathname === "/identity/login" && req.method === "GET") {
       try {
         const flow = await web.begin(url.searchParams.get("returnTo") || "/");

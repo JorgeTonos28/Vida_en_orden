@@ -39,7 +39,8 @@ async function fixture() {
     links: [{ caonaId: synthetic.subject, userId: "owner", email: "owner@example.test", tenantId: "home", role: "owner" }],
     onRevoke: id => oauth.revokeSession(id) });
   oauth = createMcpAuthorization({ origin, web, ownerId: "owner" });
-  gateway = createIdentityGateway({ origin, web, oauth, ownerId: "owner", ownerEmail: "owner@example.test", syntheticCaona: synthetic });
+  gateway = createIdentityGateway({ origin, web, oauth, ownerId: "owner", ownerEmail: "owner@example.test",
+    authorizeWeb: session => session.role === "owner" && session.userId === "owner", syntheticCaona: synthetic });
   const jar = new Map();
   async function call(path, { method = "GET", form, headers = {}, cookies = true } = {}) {
     const url = new URL(path, origin);
@@ -103,6 +104,7 @@ async function fixture() {
     const callback = new URL(end.path, origin);
     assert.equal(callback.origin, new URL(oauth.redirectUri).origin, "OAuth response: " + callback.pathname + " status " + end.status +
       " body " + (end.body || "").slice(0, 140) + " " + callback.searchParams.get("error"));
+    assert.equal(callback.searchParams.get("iss"), origin);
     assert.ok(callback.searchParams.get("code"), "authorization code missing: " + callback.searchParams.get("error"));
     return callback.searchParams.get("code");
   }
@@ -121,6 +123,8 @@ test("synthetic OAuth flow binds owner, resource, PKCE, consent and revocation",
     const discovery = JSON.parse((await f.call("/.well-known/oauth-authorization-server")).body);
     assert.equal(discovery.issuer, f.origin);
     assert.equal(discovery.code_challenge_methods_supported.includes("S256"), true);
+    assert.deepEqual(discovery.scopes_supported, ["mcp:read"]);
+    assert.deepEqual(discovery.token_endpoint_auth_methods_supported, ["none"]);
     const denied = await f.call("/mcp", { headers: { "oai-authenticated-user-id": "owner" } });
     assert.equal(denied.status, 401);
     assert.match(denied.headers["www-authenticate"], /resource_metadata=/);

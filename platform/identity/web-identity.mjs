@@ -17,12 +17,14 @@ function secureEndpoint(value) {
 export function createCaonaClient(config, transport = fetch) {
   const authorize = secureEndpoint(config.authorizeUrl), token = secureEndpoint(config.tokenUrl);
   const profile = secureEndpoint(config.profileUrl), redirect = secureEndpoint(config.redirectUrl);
-  if (authorize.origin !== token.origin || token.origin !== profile.origin || !config.clientId || !config.clientSecret) {
+  const revoke = secureEndpoint(config.revokeUrl || new URL("/oauth/revoke", authorize.origin).href);
+  if (authorize.origin !== token.origin || token.origin !== profile.origin || profile.origin !== revoke.origin ||
+      !config.clientId || !config.clientSecret) {
     throw new Error("Inconsistent Core identity configuration");
   }
-  const server = { issuer: authorize.origin, authorization_endpoint: authorize.href, token_endpoint: token.href };
+  const server = { issuer: authorize.origin, authorization_endpoint: authorize.href, token_endpoint: token.href, revocation_endpoint: revoke.href };
   const client = { client_id: config.clientId };
-  const options = { [oauth.customFetch]: transport };
+  const options = { [oauth.customFetch]: (url, init) => transport(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10000) }) };
   return {
     async begin() {
       const state = oauth.generateRandomState(), verifier = oauth.generateRandomCodeVerifier();
@@ -43,12 +45,17 @@ export function createCaonaClient(config, transport = fetch) {
       if (grant.scope !== undefined && grant.scope !== "read:me" || !Number.isFinite(grant.expires_in) || grant.expires_in <= 0) {
         throw new Error("Invalid Core grant");
       }
-      const result = await oauth.protectedResourceRequest(grant.access_token, "GET", profile, undefined, undefined, options);
-      if (!result.ok) throw new Error("Core profile unavailable");
-      const data = record(record(await result.json()).data), account = record(data.account), email = record(data.email);
-      if (typeof data.caona_user_id !== "string" || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(data.caona_user_id) ||
-          account.type !== "individual" || account.status !== "active" || email.verified !== true) throw new Error("Invalid Core identity");
-      return data.caona_user_id;
+      try {
+        const result = await oauth.protectedResourceRequest(grant.access_token, "GET", profile, undefined, undefined, options);
+        if (!result.ok) throw new Error("Core profile unavailable");
+        const data = record(record(await result.json()).data), account = record(data.account), email = record(data.email);
+        if (typeof data.caona_user_id !== "string" || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(data.caona_user_id) ||
+            account.type !== "individual" || account.status !== "active" || email.verified !== true) throw new Error("Invalid Core identity");
+        return data.caona_user_id;
+      } finally {
+        const revoked = await oauth.revocationRequest(server, client, oauth.ClientSecretPost(config.clientSecret), grant.access_token, options);
+        await oauth.processRevocationResponse(revoked);
+      }
     },
   };
 }
@@ -57,7 +64,8 @@ export function createCaonaClient(config, transport = fetch) {
 export function createWebIdentity({ caona, links, now = Date.now, onRevoke = () => {} }) {
   const flows = new Map(), sessions = new Map(), secret = randomBytes(32);
   const bySubject = new Map(links.map(link => [link.caonaId, Object.freeze({ ...link })]));
-  if (bySubject.size !== links.length || links.some(link => !link.caonaId || !link.userId || !link.email || !link.tenantId ||
+  if (bySubject.size !== links.length || new Set(links.map(link => link.userId)).size !== links.length ||
+      links.some(link => !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(link.caonaId) || !link.userId || !link.email || !link.tenantId ||
       !["owner", "member"].includes(link.role))) throw new Error("Invalid identity links");
   const prune = map => { for (const [key, item] of map) if (item.expires <= now()) map.delete(key); };
   const csrf = token => createHmac("sha256", secret).update(token).digest("base64url");
@@ -74,6 +82,7 @@ export function createWebIdentity({ caona, links, now = Date.now, onRevoke = () 
       prune(flows);
       if (flows.size >= 128) throw new Error("Too many login attempts");
       const flow = await caona.begin(), cookie = random();
+      if (flows.size >= 128) throw new Error("Too many login attempts");
       flows.set(hash(cookie), { ...flow, returnTo, expires: now() + 300_000 });
       return { url: flow.url, cookie };
     },
@@ -83,7 +92,7 @@ export function createWebIdentity({ caona, links, now = Date.now, onRevoke = () 
       flows.delete(key);
       if (!flow || flow.expires <= now()) throw new Error("Expired login flow");
       const caonaId = await caona.complete(callback, flow), link = bySubject.get(caonaId);
-      if (!link) throw new Error("Identity is not linked");
+      if (!link || flow.expires <= now()) throw new Error("Identity is not linked or flow expired");
       prune(sessions);
       if (sessions.size >= 128) throw new Error("Too many sessions");
       if (previousToken) this.logout(previousToken);
