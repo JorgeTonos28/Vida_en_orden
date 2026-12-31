@@ -14,19 +14,19 @@ La rama de integración es `portabilidad/node-sqlite`. Cada fase trabaja en una 
 | Dominio | Conservar servicios y contratos financieros y MCP |
 | Runtime | Node.js con Next.js y ciclo de vida local validado. Supervisión del hosting pendiente |
 | Persistencia | SQLite persistente con WAL, migraciones verificadas y adaptador D1 |
-| Identidad | Evaluar Caona Identity para web y un contrato OAuth interoperable para MCP |
+| Identidad | Cliente web del contrato Passport de Core y pasarela OAuth MCP separada, ambos en ensayo sintético |
 | Seguridad | Preservar WebAuthn, privacidad y controles R1/R2/R3 |
 | Recuperación | Copias consistentes, cifradas y restauraciones ensayadas |
 
-Las fases 0 y 1 usan datos sintéticos. El servidor de fase 1 escucha en loopback y mantiene cerrada la ejecución MCP de negocio. No se han verificado OAuth real, reinicios del hosting ni autenticadores en el nuevo dominio.
+Las fases 0 a 2 usan datos sintéticos. El servidor escucha en loopback y mantiene cerrada la ejecución MCP de negocio. No se han verificado OAuth real, reinicios del hosting ni autenticadores en el nuevo dominio.
 
 ## Fases y seguimiento
 
 | Fase | Estado | Seguimiento |
 | --- | --- | --- |
 | 0 · Prueba de concepto | Integrada mediante PR #112 | [Informe](PORTABILIDAD_FASE_0.md) |
-| 1 · Runtime y SQLite | Implementación local lista para revisión | #106 y [evidencia](PORTABILIDAD_FASE_1.md) |
-| 2 · Identidad web y OAuth MCP | Pendiente | #107 |
+| 1 · Runtime y SQLite | Integrada mediante PR #113 | #106 y [evidencia](PORTABILIDAD_FASE_1.md) |
+| 2 · Identidad web y OAuth MCP | Implementación sintética en revisión | #107 y [evidencia](PORTABILIDAD_FASE_2.md) |
 | 3 · WebAuthn, privacidad y autorizaciones | Pendiente | #108 |
 | 4 · Exportación e importación | Pendiente | #109 |
 | 5 · Hosting y recuperación | Pendiente de autorización y ensayo | #110 |
@@ -40,6 +40,7 @@ El seguimiento general está en #105. Cada PR debe registrar decisiones, pruebas
 - [Resultado y reproducción de fase 0](PORTABILIDAD_FASE_0.md)
 - [Auditoría complementaria de origen v124](PORTABILIDAD_AUDITORIA_ORIGEN_V124.md)
 - [Runtime y recuperación de fase 1](PORTABILIDAD_FASE_1.md)
+- [Identidad web y OAuth MCP de fase 2](PORTABILIDAD_FASE_2.md)
 - [Arquitectura de la aplicación](ARCHITECTURE.md)
 - [Autorización MCP por riesgo](MCP_RISK_BASED_WRITE_AUTHORIZATION.md)
 
