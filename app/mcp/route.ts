@@ -1,6 +1,7 @@
 import { guardEnvironment, writesSuspended, type WriteEnvironment } from "@/lib/maintenance/write-suspension";
 import { env } from "cloudflare:workers";
 import { handleMcpRequest } from "@/lib/mcp/server";
+import { handleLegacyMcpRequest } from "@/lib/mcp/streamable-legacy";
 import { approvalConfiguration, resolveProposalExecutionConfiguration, runtimeProposalEngine, type ProposalEnvironment } from "@/lib/mcp/plans/runtime";
 import { proposalExecutionRelease } from "@/lib/mcp/plans/execution-config";
 import { MCP_BUILD_RELEASE_ID } from "@/lib/mcp/plans/build-release";
@@ -13,14 +14,17 @@ type McpRuntimeEnvironment = ProposalEnvironment & {
   DB?: D1Database;
   MCP_OWNER_USER_ID?: string;
   MCP_OWNER_EMAIL?: string;
+  MCP_CATALOG_PROPOSALS_DISABLED?: string;
+  MCP_STREAMABLE_LEGACY_ENABLED?: string;
   MCP_SITE_PROJECT_ID?: string;
 };
 
 export async function POST(request: Request) {
   const runtimeEnv = guardEnvironment(env as unknown as McpRuntimeEnvironment);
-  return handleMcpRequest(request, {
+  const dependencies: Parameters<typeof handleMcpRequest>[1] = {
     database: runtimeEnv.DB,
     extendedReadsEnabled: runtimeEnv.MCP_EXTENDED_READS_ENABLED === "true",
+    catalogProposalsDisabled: runtimeEnv.MCP_CATALOG_PROPOSALS_DISABLED === "true",
     ...(runtimeEnv.MCP_PROPOSALS_ENABLED === "true" && runtimeEnv.DB && !writesSuspended(runtimeEnv as WriteEnvironment) ? {
       createProposalEngine: (actor) => {
         const approval = approvalConfiguration(runtimeEnv);
@@ -38,7 +42,12 @@ export async function POST(request: Request) {
       ownerUserId: runtimeEnv.MCP_OWNER_USER_ID,
       ownerEmail: runtimeEnv.MCP_OWNER_EMAIL,
     },
-  });
+  };
+  if (runtimeEnv.MCP_STREAMABLE_LEGACY_ENABLED === "true") {
+    const legacy = await handleLegacyMcpRequest(request, dependencies);
+    if (legacy) return legacy;
+  }
+  return handleMcpRequest(request, dependencies);
 }
 
 export function GET() {

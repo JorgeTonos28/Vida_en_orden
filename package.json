@@ -21,6 +21,7 @@
     "test:sqlite": "node --experimental-strip-types --test --test-concurrency=1 tests/sqlite-*.test.ts",
     "test:poc": "node --experimental-strip-types --test tests/node-poc-smoke.test.mjs",
     "test:identity-poc": "node --experimental-strip-types --test tests/caona-identity-poc.test.ts",
+    "test:identity": "node --experimental-strip-types --test --test-concurrency=1 tests/web-identity.test.mjs tests/mcp-identity.test.mjs tests/mcp-identity-catalog.test.ts",
     "benchmark:sqlite": "node --experimental-strip-types platform/sqlite/benchmark.mjs",
     "benchmark:runtime": "node --experimental-strip-types platform/sqlite/benchmark-persistent.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
@@ -60,6 +61,8 @@
     "lucide-react": "^1.31.0",
     "next": "16.4.6",
     "next-themes": "^0.4.6",
+    "oauth4webapi": "3.8.9",
+    "oidc-provider": "9.16.4",
     "radix-ui": "^1.6.7",
     "react": "19.3.1",
     "react-day-picker": "^10.0.1",
@@ -99,7 +102,8 @@
     "miniflare": {
       "sharp": "0.35.5"
     },
-    "ws": "8.23.1",
+    "ws": "8.23.4",
+    "js-yaml": "4.3.3",
     "esbuild": "0.28.2",
     "satori": {
       "fflate": "0.7.5"
